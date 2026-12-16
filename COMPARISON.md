@@ -1,0 +1,200 @@
+# Qt 版 0.1.0 与 Electron 1.8.1 功能对照表
+
+> 2026-12-16 实读 qt-native 全部文档与代码后逐项核对。状态四档：**完整**（代码+本机/CI 测试）／**部分**（有但不全）／**缺失**（没有入口或未接）／**已写未真机验**（本机/CI 验过，Win/Mac/ProPresenter/PowerPoint 真机未验）。字节一致不等于渲染正确。
+
+## 汇总
+
+共 86 项：完整 33、部分 19、缺失 15、已写未真机验 19。
+
+结论：Qt 0.1.0 不是 Electron 1.8.1 的功能等价版。core 层（清理/分页/拼音/装饰/四导出/34 主题/五语数据）对齐度高且有新增铁律；实质缺口在搜索正文抓取、GitHub 同步/共享歌库、AI 翻译多提供方、预览背景/演示窗、菜单空项、设置自动落盘不完整；全部导出与界面渲染未真机验证。
+
+
+## 导入
+
+| 功能 | Electron 1.8.1 | Qt 0.1.0 状态 | 差异与缺口 | 依据 |
+|---|---|---|---|---|
+| 粘贴/剪贴板粘贴/清空 | 粘贴歌词、剪贴板、清空 | 完整 | 界面入口已接，连接测试覆盖 | USER_GUIDE.md:22-33；app/mainwindow_import.cpp |
+| 文本/字幕文件导入 | txt/md/srt/vtt/lrc/ass，内容识别 | 完整 | 多格式解析与对齐测试通过 | README.md:30；tests/test_import.cpp |
+| 文件编码 | UTF-8/UTF-16/GBK 等 | 完整 | Windows 中文路径宽字符打开已修，CI 通过 | CHANGELOG.md OCR/CI 条；tests/test_import.cpp |
+| 图片 OCR 只取歌词 | 多引擎 OCR（快速/Paddle/云端） | 部分 | 仅随包 tesseract 5.5.3 简体+英文；无繁体/日韩语言包、无 Paddle/云端引擎；Mac gif 不支持；真实歌谱未验 | OCR_PACKAGING.md:98-100,166,216-233；DECISIONS.md:46-50 |
+| PDF 歌谱提取 | PDF 提取歌词 | 部分 | 内置最小文本提取，文本型可提；加密/扫描型降级转 OCR；不做版面分栏还原；真实生成器 PDF 样本不足 | OCR_PACKAGING.md PDF 节；RELEASE_CHECKLIST.md:106 |
+| 导入 .pro / 导入主题样式 | 菜单 importPro、导入主题/版式 | 缺失 | Qt 界面无导入 .pro、导入 .proTheme/主题样式入口（文案表有 key，功能未接） | UI_ALIGN.md:136,144,153；app/mainwindow_import.cpp 无对应入口 |
+| 载入示例 | 菜单 demo 载入示例 | 缺失 | 菜单空项，界面无示例入口 | UI_ALIGN.md:136；USER_GUIDE.md:124-125 |
+
+## 校对
+
+| 功能 | Electron 1.8.1 | Qt 0.1.0 状态 | 差异与缺口 | 依据 |
+|---|---|---|---|---|
+| 智能清理/谱面整理/智能整理三入口 | cleanLyrics/organizeSheetLyrics/organizeLyrics 逐条规则 | 完整 | 213 项对齐测试；一处 Electron 注释与正则不符按实跑实现 | ELECTRON_RULES.md:35-180；tests/test_clean_align.cpp |
+| 清理六开关 | 删简谱/和弦/谱头/标点/括号拼音等 | 完整 | 开关接 core 并进连接测试 | USER_GUIDE.md:34-43 |
+| 和弦/谱头/乱码识别 | 和弦行、谱头、乱码行过滤 | 完整 | 规则移植并测试 | ELECTRON_RULES.md:85-115 |
+| 段落标记识别 | 主歌/副歌等三套口径 | 完整 | 三套口径保留未合并，重复行不删 | ELECTRON_RULES.md:116-168 |
+| 转简体/转繁体 | 短语层+OpenCC 台湾口径 | 完整 | 171/171 与 Electron 流水线一致；祢不转禰为用户决定差异 | CHANGELOG.md 简繁条；DECISIONS.md:24 |
+| 语义错字建议 | 语义建议（错字） | 缺失 | 规则文档有提取，Qt 界面/core 无对应功能入口 | ELECTRON_RULES.md:201-207；app/ 无入口 |
+
+## 拆页
+
+| 功能 | Electron 1.8.1 | Qt 0.1.0 状态 | 差异与缺口 | 依据 |
+|---|---|---|---|---|
+| 自动分页 | 默认 24 字、整行装页、段落分组 | 完整 | 整块入画布校验，分页测试通过 | USER_GUIDE.md:44-50；tests/test_connection.cpp |
+| 每页字数/行数设置 | 可调 | 完整 | 设置持久化字段含分页参数 | USER_GUIDE.md:46-47 |
+| 生成歌名页开关 | 歌名页生成 | 完整 | 开关与导出联动 | USER_GUIDE.md:48 |
+
+## 字体
+
+| 功能 | Electron 1.8.1 | Qt 0.1.0 状态 | 差异与缺口 | 依据 |
+|---|---|---|---|---|
+| 系统字体枚举/推荐清单 | 字体选择 | 已写未真机验 | QFontDatabase 枚举+Windows/WPS 清单推荐；用户电脑字体可用性未验 | README.md:33；USER_GUIDE.md:51-60 |
+| 字号/颜色/粗斜/对齐/行距 | 逐项设置贯通导出 | 完整 | 贯通 .pro/.pptx，连接测试覆盖 | USER_GUIDE.md:54-60 |
+
+## 段落
+
+| 功能 | Electron 1.8.1 | Qt 0.1.0 状态 | 差异与缺口 | 依据 |
+|---|---|---|---|---|
+| 段落增删改名排序 | 段落管理 | 完整 | 界面接 core | USER_GUIDE.md:61-71 |
+| 逐段对齐/行距 | 逐段样式 | 完整 | 贯通两导出器 | USER_GUIDE.md:64 |
+| 逐句/逐字格式 | 逐句逐字颜色粗斜字号字体 | 已写未真机验 | 模型+界面+.pro 多段 RTF+.pptx 多 run 已通；ProPresenter/PowerPoint 真机渲染未验；渐变时逐字颜色让位 | USER_GUIDE.md:65-71；tests/test_char_format_export.cpp |
+| 歌名/歌手逐字格式 | 歌名页逐字 | 已写未真机验 | 已贯通预览/.pro/.pptx，真机未验 | CHANGELOG.md 歌名页逐字条 |
+
+## 样式
+
+| 功能 | Electron 1.8.1 | Qt 0.1.0 状态 | 差异与缺口 | 依据 |
+|---|---|---|---|---|
+| 34 个幻灯片主题 | 24 命名+10 gen-* | 完整 | 从 Electron 代码实抽，跨主题一致性测试 | README.md:35；tests/test_style.cpp |
+| 装饰五选一 | 无/横线/竖线/四角/边框 | 已写未真机验 | 几何本机回验全在画布，真机观感未验 | USER_GUIDE.md:72-84；samples/验证清单.md |
+| 装饰随字号/最长行统一/防溢出 | Electron 旧口径较弱 | 完整 | Qt 新增铁律：臂长线宽间距随字号、整首最长行统一、外扩包住、包不住缩字号，100/160 两档测试 | USER_GUIDE.md:76-81；tests/test_decoration.cpp |
+| 样式模板保存/应用/删除 | 模板复用 | 部分 | 功能已接；但自动落盘不完整（见设置行），关机不丢的说法须以实际保存触发为准 | USER_GUIDE.md:82-84,154-160；app/mainwindow_settings.cpp |
+| 歌名页跟随/不跟随最长行 | Electron 无此两档 | 已写未真机验 | Qt 新增；两档几何差异测试过，真机未验 | USER_GUIDE.md:145-153；tests/test_title_style.cpp |
+| 歌名页样式同步 | 字体/渐变/描边/阴影/滚动同步 | 已写未真机验 | 逐字段断言两档一致；渐变双处写 angle=315；真机未验 | CHANGELOG.md 歌名页样式条 |
+
+## 翻译·拼音
+
+| 功能 | Electron 1.8.1 | Qt 0.1.0 状态 | 差异与缺口 | 依据 |
+|---|---|---|---|---|
+| 逐字拼音一一对应 | 整行拼音为主 | 完整 | Qt 新增逐字居中、长音节缩字号，繁体表 15440 字 | USER_GUIDE.md:99-104；tests/test_pinyin_trad.cpp |
+| 拼音带调开关 | 带调拼音 | 完整 | 默认带调，可关；祢 nǐ、一/不变调 | USER_GUIDE.md:102-104 |
+| 拼音/译文紧贴整块入画布 | 对照排版 | 已写未真机验 | 整块算高、放不下缩字号，本机几何验过，真机未验 | USER_GUIDE.md:105-106 |
+| 机翻（Google/MyMemory） | 无密钥机翻 | 已写未真机验 | 直连优先、MyMemory 兜底、401 不回退；真实接口未联调 | CHANGELOG.md:66-90 |
+| AI 翻译多提供方 | 9 家 AI 提供方+模型选择 | 部分 | Qt 只有可选 API 密钥入口与注入点，无 9 家提供方/模型列表界面；无密钥降级机翻 | app/translate_client.hpp:14；CHANGELOG.md:66-90 |
+| 翻译目标语言 | 14 种 | 完整 | 下拉 14 语言贯通，译文可编辑填入、行数不一致拒绝；说明文档只列 4 种已过时 | CHANGELOG.md:66-90；USER_GUIDE.md:87 |
+
+## 预览
+
+| 功能 | Electron 1.8.1 | Qt 0.1.0 状态 | 差异与缺口 | 依据 |
+|---|---|---|---|---|
+| 分页预览/翻页/缩放 | 逐页预览、选中放大 | 部分 | 逐页/翻页/字号缩放有；选中页弹层放大、流程步骤颜色跟随主题等 1.8.1 预览细节未逐项证实对齐 | USER_GUIDE.md:107-113 |
+| 预览背景图片/视频 | pvBg 背景图/视频循环 | 缺失 | 文案 key 已收，Qt 界面无背景设置入口，预览纯色底 | core/src/i18n.cpp pvBg*；app/ 无入口 |
+| 演示窗/输出屏幕演示 | 演示窗、多显示器、全屏 | 缺失 | 文案 key 已收，Qt 无演示窗功能；首启画布向导只是选画布尺寸，不等于演示输出 | core/src/i18n.cpp demo*；ELECTRON_RULES.md:390-397 |
+| 复制分页文本 | copyPaged 复制分页 | 缺失 | 菜单/界面无入口 | UI_ALIGN.md:136,153 |
+
+## 歌库
+
+| 功能 | Electron 1.8.1 | Qt 0.1.0 状态 | 差异与缺口 | 依据 |
+|---|---|---|---|---|
+| 多级分类树/增改删 | 分类管理 | 完整 | 含子树过滤 | USER_GUIDE.md:114-118；tests/test_library_ops.cpp |
+| 搜索含简繁变体评分 | 歌名/歌手/分类/歌词评分 | 完整 | 评分口径对齐，1200 首约 6ms/次 | CHANGELOG.md 性能条 |
+| 歌库 JSON 导入导出互通 | Electron 格式互通 | 完整 | 247 项互通测试，读入写出再读相等 | ELECTRON_RULES.md:208-280；tests/test_library.cpp |
+| 文件夹按分类导出+版权确认 | 层级导出 | 完整 | txt/pro/pptx 三格式，同名加序号 | USER_GUIDE.md:116-118 |
+| 去重（歌词为主） | 同步去重口径 | 部分 | core 同步骨架含冲突保留双方；界面去重入口未证实 | ELECTRON_RULES.md:281-288；ARCHITECTURE.md:63 |
+| GitHub 手动同步 | 手动建仓/索引拉取/冲突保留/删除不同步 | 缺失 | core 只有共享歌库同步骨架（不真发），app 界面无 GitHub 同步入口、无 PAT 设置 | core/include/lyriccore/services.hpp:10,139-144；ELECTRON_RULES.md:356-368 |
+| 中央共享歌库 | 共享歌库拉取 | 缺失 | 骨架未接生产端点，界面无入口 | ARCHITECTURE.md:63；services.hpp:139 |
+
+## 搜索
+
+| 功能 | Electron 1.8.1 | Qt 0.1.0 状态 | 差异与缺口 | 依据 |
+|---|---|---|---|---|
+| 四引擎直连搜索 | Bing/DDG/百度/Google 直连+浏览器头 | 已写未真机验 | 本机冒烟 DDG 稳、百度/Bing 不稳定、Google 受限；住宅 IP 稳定性未验 | CHANGELOG.md:7-40；SEARCH_ALIGN.md:151-167 |
+| 备用线路兜底 | 中转兜底 | 部分 | 注入点已备但默认空、生产路由未定案，实际只有直连 | CHANGELOG.md:7-40；DECISIONS.md:58-62 |
+| 候选正文抓取 | 点开候选抓正文三级降级 | 缺失 | needsFetch 点开抓正文未接，候选只有标题/片段，无正文不能填入 | CHANGELOG.md:34-37；core/include/lyriccore/search.hpp:43,72 |
+| 共识高亮推荐 | 多来源比对推荐只推荐不覆盖 | 部分 | 聚类口径已对齐；真实候选无正文时推荐呈现未验 | SEARCH_ALIGN.md:76-118；CHANGELOG.md:36-37 |
+| 停止/暂停/继续 | 阶段边界生效 | 完整 | 状态机+界面接线，假服务端测试 | CHANGELOG.md:7-40 |
+| 受限提示 | 候选<3 且受限才提示 | 完整 | 界面提示接线，两情形断言 | CHANGELOG.md:7-40 |
+| 登录后抓歌词源 | 穷尽技术手段才弹登录 | 缺失 | 无登录抓取流程 | app/search_client.cpp 无登录流程 |
+
+## 导出
+
+| 功能 | Electron 1.8.1 | Qt 0.1.0 状态 | 差异与缺口 | 依据 |
+|---|---|---|---|---|
+| .txt 段落名行 | H7 格式 | 完整 | 空白页不导出，矩阵 36/36 | USER_GUIDE.md:130-140 |
+| .pro | ProPresenter 文稿 | 已写未真机验 | 21.4.2 口径、分组/转场/媒体引用/装饰/多段 RTF，schema 回验逐字节；真机导入未验 | PRO_EXPORT_GAPS.md；RELEASE_CHECKLIST.md:62 |
+| .pptx | 真实 OOXML | 已写未真机验 | 三重验证+python-pptx 读回；PowerPoint/WPS/手机真机未验 | RELEASE_CHECKLIST.md:64-65 |
+| .proTheme 各页分别文件 | 各页 .proTheme | 已写未真机验 | 7/7 回验；每份含 15 slide 口径与 application_version 7.11 待真机确认 | DECISIONS.md:100-110 |
+| .pro6 | Electron 有导出 pro6 | 缺失 | 用户决定砍掉，不做（有意缺失） | DECISIONS.md:24；UI_ALIGN.md:136 |
+| .probundle | Electron 有 probundle | 缺失 | Qt 无此导出 | UI_ALIGN.md:136,153 |
+| 背景图/视频进导出 | 预览背景写入导出 | 缺失 | 无预览背景功能，导出不含背景媒体（歌名页媒体引用为占位口径） | core/include/lyriccore/export_options.hpp:72-74 |
+| 四导出批量矩阵 | — | 完整 | 36 组合 144 文件回验 108/108+txt 36/36 | CHANGELOG.md 矩阵条 |
+
+## 界面
+
+| 功能 | Electron 1.8.1 | Qt 0.1.0 状态 | 差异与缺口 | 依据 |
+|---|---|---|---|---|
+| 五语文案表 | 845 条五语 | 完整 | Qt 1420 条+动态模板 336 条，超 Electron；补译未经母语校对 | UI_ALIGN.md:302-354 |
+| 语言切换实时刷新 | 五语切换 | 已写未真机验 | offscreen 五语截图断言，真机字体度量未验 | NOTES.md:124-143 |
+| 回退链 | 请求语→en→zh-CN | 部分 | Qt 请求语→zh-CN，themeSuffix 回退 en 未复刻 | UI_ALIGN.md:99-100,288-289 |
+| 5 界面主题色值 | 27 CSS 变量/主题 | 完整 | 逐值对齐，49 格修正 | UI_ALIGN.md:13-73 |
+| 液态玻璃/渐变渲染 | backdrop blur+渐变 | 部分 | 数据齐全，渲染层为近似，未证真 blur/渐变 | UI_ALIGN.md:75-87,283-287；NOTES.md:142 |
+| 菜单六项 | 文件/歌词/编辑/视图/语言/帮助全项 | 部分 | 歌词/编辑两菜单为空项；撤销重做/剪切复制/缩放/全屏/刷新/使用说明/运行日志/关于等菜单入口缺失 | USER_GUIDE.md:119-128；UI_ALIGN.md:136 |
+| 快捷键 | 菜单快捷键口径 | 部分 | 文档未声明快捷键对齐 | UI_ALIGN.md 菜单节 |
+| app 内使用说明入口 | 帮助菜单 usage | 缺失 | 帮助只有检查更新/反馈，说明在仓库文件 | USER_GUIDE.md:128 |
+| 运行日志查看 | runlog 菜单+日志 | 缺失 | core 日志骨架有，界面无查看入口 | core/include/lyriccore/log.hpp:5；UI_ALIGN.md:136 |
+
+## 设置
+
+| 功能 | Electron 1.8.1 | Qt 0.1.0 状态 | 差异与缺口 | 依据 |
+|---|---|---|---|---|
+| 67 字段设置/预设 | SETTINGS_FIELDS 白名单 | 完整 | 字段/默认值/预设增删改名，317 checks | ELECTRON_RULES.md:289-331；tests/test_settings.cpp |
+| 设置/歌库/模板自动落盘 | localStorage 自动保存 | 部分 | 载入已接，但 saveSettingsNow 只在画布选择时调用，无 closeEvent/变更自动保存；改设置/歌库后直接关机可能不落盘，与说明「自动保存关机不丢」不符 | app/mainwindow_settings.cpp:21,289；USER_GUIDE.md:154-160 |
+| 密钥不落盘 | 密钥键隔离 | 完整 | 翻译密钥独立键、不进 snapshot、不回显；非加密保险库已如实说明 | CHANGELOG.md:66-90 |
+| 数据 version | — | 完整 | tqQtVersion=1，旧格式兼容 | DECISIONS.md:19 |
+
+## 新增
+
+| 功能 | Electron 1.8.1 | Qt 0.1.0 状态 | 差异与缺口 | 依据 |
+|---|---|---|---|---|
+| 首启画布向导 | Electron 无 | 已写未真机验 | 720p/1080p/1440p/4K/4:3/自定义，预览与四导出按画布重算；真机渲染未验 | CHANGELOG.md:41-65 |
+
+## 服务
+
+| 功能 | Electron 1.8.1 | Qt 0.1.0 状态 | 差异与缺口 | 依据 |
+|---|---|---|---|---|
+| 更新检查 | GitHub→pluwen→备用多线路+下载 | 部分 | 只直连 GitHub Releases 提示、手动下载；无 pluwen 线路、无自动下载、备用基址默认空、真实端点未验 | USER_GUIDE.md:128；DECISIONS.md:58-62 |
+| 意见反馈 | Worker+D1+Issues 镜像+TG/邮件 | 部分 | 仅 GitHub Issues 预填浏览器提交；无 D1 主存/回执/TG 邮件；真机形态待确认 | DECISIONS.md:17 |
+
+## 打包
+
+| 功能 | Electron 1.8.1 | Qt 0.1.0 状态 | 差异与缺口 | 依据 |
+|---|---|---|---|---|
+| Win NSIS+便携 | 安装包可选路径+便携 | 已写未真机验 | CI 双绿生成，安装/卸载/SmartScreen/图标待真机 | PACKAGING.md:170-172；RELEASE_CHECKLIST.md:44-47 |
+| Mac universal .app zip | arm64+x64 分包 | 已写未真机验 | universal 单包 CI 生成，真机启动/Gatekeeper/Intel 切片待验 | PACKAGING.md:173-175 |
+| 代码签名 | 未签名 | 部分 | 与 Electron 相同未签名（非倒退）；购证书待决定 | DECISIONS.md:118-122 |
+| 应用图标 | LOGO 图标 | 已写未真机验 | ico/icns 接入 CI 编译，实际显示待真机 | PACKAGING.md:178-180 |
+| OCR 随包 | Electron 多引擎 | 部分 | tesseract 随包 CI 冒烟 HELLO；真实歌谱、Mac gif、繁日韩包缺口见导入行 | OCR_PACKAGING.md:216-233 |
+| 分发渠道 | GitHub+pluwen 第9分享+TG | 部分 | Qt 只定 GitHub Releases；pluwen/TG 路线未定（0.1.0 包已应用户要求发 TG 一次） | DECISIONS.md:40-44 |
+
+## 文档
+
+| 功能 | Electron 1.8.1 | Qt 0.1.0 状态 | 差异与缺口 | 依据 |
+|---|---|---|---|---|
+| 使用说明五语 | 应用内说明 | 部分 | 五语章节齐，zh-TW/en/ja/ko 机器翻译未经母语校对；部分内容已过时（翻译语言数） | DECISIONS.md:23；USER_GUIDE.md:87 |
+| README/CHANGELOG | 只写当前版+历史 | 完整 | 按模块记录，补丁流程已定 | README.md；ARCHITECTURE.md 补丁节 |
+
+## 真机
+
+| 功能 | Electron 1.8.1 | Qt 0.1.0 状态 | 差异与缺口 | 依据 |
+|---|---|---|---|---|
+| ProPresenter 21.4.2 导入 | Electron 版已实机使用 | 已写未真机验 | 样件 15 份本机回验，教会电脑未验 | VERIFY_PACKAGE.md；RELEASE_CHECKLIST.md:58-69 |
+| Win/Mac 真机安装渲染 | Electron 版已实机使用 | 已写未真机验 | 仅 CI+offscreen 截图 | RELEASE_CHECKLIST.md:44-49,70-71 |
+
+## 主要缺口清单（按影响排序）
+
+1. 搜索候选正文抓取未接：搜得到标题/片段，点不开正文，共识推荐在真实候选下无正文可用。
+2. 设置/歌库/模板自动落盘不完整：只在画布选择时保存，改完直接关机可能丢，与使用说明说法不符。
+3. GitHub 同步与中央共享歌库只有 core 骨架，界面无入口。
+4. 菜单空项：歌词/编辑无菜单项，撤销/缩放/全屏/使用说明/运行日志/关于等入口缺。
+5. 预览背景（图/视频）与演示窗缺失。
+6. AI 翻译多提供方/模型选择缺失，只有密钥入口+机翻降级。
+7. OCR 只有简体+英文 tesseract，无繁体/日韩包、无 Paddle/云端，Mac gif 不支持。
+8. 导入 .pro/主题、复制分页、probundle、语义错字建议缺失（.pro6 为用户决定砍掉）。
+9. 更新无自动下载、无 pluwen 线路，备用线路默认空；反馈只有 Issues 预填。
+10. 全线真机未验：Win/Mac 安装渲染、ProPresenter 导入、PowerPoint/WPS、OCR 真谱、搜索/翻译真接口。
+11. 液态玻璃/渐变渲染为近似；四语使用说明机器翻译未校对且个别内容过时。
