@@ -39,6 +39,7 @@ auto* btn = new QPushButton(QString::fromUtf8(modules[i]), central);
 btn->setObjectName(QStringLiteral("nav%1").arg(i));
 btn->setProperty("class", "modtab");
 btn->setCheckable(true);
+btn->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
 if (i == 0) btn->setChecked(true);
 navGroup->addButton(btn, i);
 nav->addWidget(btn);

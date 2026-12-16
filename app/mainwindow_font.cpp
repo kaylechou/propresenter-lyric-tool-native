@@ -59,6 +59,9 @@ return page;
 
 QStringList MainWindow::systemFontFamilies() const {
 QStringList fams = QFontDatabase::families();
+if (fams.isEmpty())  // offscreen/无字体库环境：退回 Windows/WPS 自带清单，不给空下拉
+  fams = {"Microsoft YaHei", "SimHei", "SimSun", "KaiTi", "FangSong",
+          "DengXian", "Arial", "Calibri", "Times New Roman"};
 fams.sort(Qt::CaseInsensitive);
 return fams;
 }

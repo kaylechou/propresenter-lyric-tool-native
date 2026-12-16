@@ -43,8 +43,24 @@ std::string extensionOf(const std::string& path) {
     return "";
   return toLower(path.substr(dot + 1));
 }
+#if defined(_WIN32)
+// core 路径一律 UTF-8 std::string；Windows 窄路径按 ANSI 代码页解，
+// 中文文件名会打不开（CI Win 实证）——统一转宽字符再开。
+std::wstring widePath(const std::string& utf8) {
+  int n = MultiByteToWideChar(CP_UTF8, 0, utf8.data(),
+                              static_cast<int>(utf8.size()), nullptr, 0);
+  std::wstring w(static_cast<size_t>(n > 0 ? n : 0), L'\0');
+  if (n > 0) MultiByteToWideChar(CP_UTF8, 0, utf8.data(),
+                                 static_cast<int>(utf8.size()), &w[0], n);
+  return w;
+}
+#endif
 bool readFileBytes(const std::string& path, std::vector<uint8_t>* out) {
+#if defined(_WIN32)
+  std::ifstream in(widePath(path), std::ios::binary);
+#else
   std::ifstream in(path, std::ios::binary);
+#endif
   if (!in) return false;
   in.seekg(0, std::ios::end);
   std::streamoff size = in.tellg();
@@ -469,7 +485,11 @@ std::vector<std::string> splitLanguages(const std::string& languages) {
   return out;
 }
 bool fileNonEmpty(const std::string& path) {
+#if defined(_WIN32)
+  std::ifstream in(widePath(path), std::ios::binary | std::ios::ate);
+#else
   std::ifstream in(path, std::ios::binary | std::ios::ate);
+#endif
   return in && in.tellg() > 0;
 }
 std::string joinPath(const std::string& dir, const std::string& leaf) {
@@ -513,13 +533,17 @@ OcrResult UnavailableOcrEngine::recognize(const std::string&) {
 namespace {
 bool fileExecutable(const std::string& path) {
 #if defined(_WIN32)
-  return _access(path.c_str(), 0) == 0;
+  return _waccess(widePath(path).c_str(), 0) == 0;
 #else
   return access(path.c_str(), X_OK) == 0;
 #endif
 }
 bool fileExists(const std::string& path) {
+#if defined(_WIN32)
+  std::ifstream in(widePath(path), std::ios::binary);
+#else
   std::ifstream in(path, std::ios::binary);
+#endif
   return static_cast<bool>(in);
 }
 std::string quoteArg(const std::string& arg, bool* ok) {
@@ -581,6 +605,13 @@ std::string findInPathEnv(const std::string& pathEnv, OcrPlatform platform) {
     size_t end = pathEnv.find(sep, start);
     std::string dir = pathEnv.substr(
         start, end == std::string::npos ? std::string::npos : end - start);
+    // Posix 口径在 Windows 宿主上测时，盘符冒号会被 ':' 切开——单字母段与下一段拼回。
+    if (sep == ':' && dir.size() == 1 && end != std::string::npos) {
+      size_t end2 = pathEnv.find(sep, end + 1);
+      dir = pathEnv.substr(start, (end2 == std::string::npos
+                                       ? pathEnv.size() : end2) - start);
+      end = end2;
+    }
     if (!dir.empty()) {
       for (const std::string& name : names) {
         std::string cand = joinPath(dir, name);
