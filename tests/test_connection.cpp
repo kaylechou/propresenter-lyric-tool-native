@@ -30,7 +30,7 @@
 static int failures = 0;
 // [translate] 离线假机翻服务端：记录请求、回 Google gtx 数组形状。
 struct FakeTranslateServer : QObject {
-  QTcpServer server; int hits = 0; QByteArray lastRequest;
+  QTcpServer server; int hits = 0; QByteArray lastRequest; int status = 200;
   QByteArray body = QByteArrayLiteral(
       "[[[\"amazing grace\\n\",\"x\"],[\"how sweet\",\"y\"]],null,\"zh-CN\"]");
   FakeTranslateServer() {
@@ -41,7 +41,7 @@ struct FakeTranslateServer : QObject {
           lastRequest += sock->readAll();
           if (!lastRequest.contains("\r\n\r\n")) return;
           const QByteArray resp =
-              "HTTP/1.1 200 X\r\nContent-Type: application/json\r\n"
+              "HTTP/1.1 " + QByteArray::number(status) + " X\r\nContent-Type: application/json\r\n"
               "Content-Length: " + QByteArray::number(body.size()) +
               "\r\nConnection: close\r\n\r\n" + body;
           sock->write(resp); sock->flush(); sock->disconnectFromHost();
@@ -230,10 +230,12 @@ CHECK(win.findChild<QListWidget*>("themeList") != nullptr);
   CHECK(win.exportPptxTo(pptxPath));
   QFile fx(pptxPath); CHECK(fx.open(QIODevice::ReadOnly));
   CHECK(fx.readAll().contains("Corner"));
-  // [translate] 离线：机翻两腿注入本机关闭端口，绝不真连外网；
+  // [translate] 离线：机翻两腿注入本机假服务端 503（Windows 上
+  // 127.0.0.1:1 关闭端口连接超时可达整腿 15s×2，CI 实证），绝不真连外网；
   // 失败状态须回界面（原文保留）。
-  win.setTranslateMachineEndpoints(QStringLiteral("http://127.0.0.1:1/v1"),
-                                   QStringLiteral("http://127.0.0.1:1/v1"));
+  FakeTranslateServer failFake; failFake.status = 503;
+  CHECK(failFake.listen());
+  win.setTranslateMachineEndpoints(failFake.baseUrl(), failFake.baseUrl());
   CHECK(win.translateCurrent());
   for (int i = 0; i < 50 && win.translateStatus().contains(
            QStringLiteral("正在翻译")); ++i)
