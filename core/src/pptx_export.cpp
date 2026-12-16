@@ -621,7 +621,11 @@ std::string relsXml(const std::vector<std::array<std::string, 3>>& rels) {
 std::string nowUtc() {
   std::time_t t = std::time(nullptr);
   std::tm tmv{};
+#if defined(_WIN32)
+  gmtime_s(&tmv, &t);
+#else
   gmtime_r(&t, &tmv);
+#endif
   char buf[32];
   std::strftime(buf, sizeof buf, "%Y-%m-%dT%H:%M:%SZ", &tmv);
   return buf;

@@ -33,7 +33,11 @@ std::vector<uint8_t> zipStored(const std::vector<ZipEntry>& entries,
   if (!fixedTimestamp) {
     std::time_t now = std::time(nullptr);
     std::tm tmv{};
+#if defined(_WIN32)
+    localtime_s(&tmv, &now);
+#else
     localtime_r(&now, &tmv);
+#endif
     dosTime = static_cast<uint32_t>((tmv.tm_hour << 11) | (tmv.tm_min << 5) |
                                     (tmv.tm_sec / 2));
     dosDate = static_cast<uint32_t>(((tmv.tm_year - 80) << 9) |
