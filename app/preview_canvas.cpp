@@ -11,6 +11,7 @@
 #include "lyriccore/char_format.hpp"
 #include "lyriccore/paginate.hpp"
 #include "lyriccore/pinyin.hpp"
+#include "lyriccore/extras040.hpp"
 
 namespace {
 QColor qcolor(const std::string& hex, const QColor& fallback) {
@@ -61,6 +62,10 @@ bool PreviewCanvas::setBackgroundImage(const QString& path) {
   return true;
 }
 
+void PreviewCanvas::setBackgroundFrame(const QPixmap& frame) {
+  bgFrame_ = frame;
+  update();
+}
 void PreviewCanvas::paintEvent(QPaintEvent*) {
   QPainter p(this);
   p.setRenderHint(QPainter::Antialiasing, true);
@@ -94,12 +99,13 @@ void PreviewCanvas::paintEvent(QPaintEvent*) {
   }
   const bool lightText = luminance(textColor) > 0.55;
   const QRectF full = rect();
-  if (!bg_.isNull()) {
-    const QSizeF scaled = bg_.size().scaled(full.size().toSize(),
+  const QPixmap& bgPix = !bgFrame_.isNull() ? bgFrame_ : bg_;
+  if (!bgPix.isNull()) {
+    const QSizeF scaled = bgPix.size().scaled(full.size().toSize(),
                                             Qt::KeepAspectRatioByExpanding);
     QRectF target(QPointF((full.width() - scaled.width()) / 2,
                           (full.height() - scaled.height()) / 2), scaled);
-    p.drawPixmap(target, bg_, QRectF(bg_.rect()));
+    p.drawPixmap(target, bgPix, QRectF(bgPix.rect()));
     // 轻压暗/提亮保证文字可读（背景图不抢歌词）
     p.fillRect(full, lightText ? QColor(0, 0, 0, 70)
                                : QColor(255, 255, 255, 70));
@@ -165,6 +171,67 @@ void PreviewCanvas::paintEvent(QPaintEvent*) {
     textW = std::max(textW, w * m.zhSize);
   }
   const double blockTop = (ch - m.totalHeight) / 2;
+  // 主题形状 + 通用形状（底层，几何同导出 themeShapes/shapeRectFor）
+  auto drawShape = [&](const QString& kind, double x, double y, double w,
+                       double h, const QColor& fill, bool strokeOn,
+                       double strokeW, const QColor& strokeColor) {
+    QRectF r(X(x), Y(y), S(w), S(h));
+    p.setBrush(fill);
+    p.setPen(strokeOn ? QPen(strokeColor, std::max(1.0, S(strokeW)))
+                      : QPen(Qt::NoPen));
+    if (kind == "ellipse" || kind == "circle") p.drawEllipse(r);
+    else if (kind == "round") p.drawRoundedRect(r, S(24 * s), S(24 * s));
+    else if (kind == "triangle" || kind == "rtriangle" || kind == "diamond" ||
+             kind == "star" || kind == "polygon" || kind == "arrow") {
+      QPolygonF poly;
+      if (kind == "triangle")
+        poly << QPointF(r.center().x(), r.top()) << r.bottomLeft() << r.bottomRight();
+      else if (kind == "rtriangle")
+        poly << r.topLeft() << r.bottomLeft() << r.bottomRight();
+      else if (kind == "diamond")
+        poly << QPointF(r.center().x(), r.top()) << QPointF(r.right(), r.center().y())
+             << QPointF(r.center().x(), r.bottom()) << QPointF(r.left(), r.center().y());
+      else if (kind == "arrow")
+        poly << QPointF(r.left(), r.top() + r.height() * 0.3)
+             << QPointF(r.left() + r.width() * 0.7, r.top() + r.height() * 0.3)
+             << QPointF(r.left() + r.width() * 0.7, r.top())
+             << QPointF(r.right(), r.center().y())
+             << QPointF(r.left() + r.width() * 0.7, r.bottom())
+             << QPointF(r.left() + r.width() * 0.7, r.bottom() - r.height() * 0.3)
+             << QPointF(r.left(), r.bottom() - r.height() * 0.3);
+      else {
+        const int sides = kind == "star" ? 10 : 6;
+        for (int i = 0; i < sides; ++i) {
+          const double ang = -3.14159265 / 2 + i * 2 * 3.14159265 / sides;
+          const double rad = (kind == "star" && i % 2) ? 0.45 : 1.0;
+          poly << QPointF(r.center().x() + std::cos(ang) * r.width() / 2 * rad,
+                          r.center().y() + std::sin(ang) * r.height() / 2 * rad);
+        }
+      }
+      p.drawPolygon(poly);
+    } else p.drawRect(r);
+  };
+  for (const auto& sh : lyriccore::themeShapes(opt_.themeId.toStdString())) {
+    QColor fill = qcolor(sh.fillHex, Qt::black);
+    fill.setAlphaF(std::clamp(sh.fillAlpha, 0.0, 1.0));
+    drawShape(QString::fromUtf8(sh.kind == "frame" || sh.kind == "vbar" ||
+                                sh.kind == "line" ? "rect" : sh.kind),
+              sh.x * cw / 1920.0, sh.y * ch / 1080.0, sh.w * cw / 1920.0,
+              sh.h * ch / 1080.0, fill, sh.strokeOn, sh.strokeW * s,
+              qcolor(sh.strokeHex, Qt::white));
+  }
+  if (opt_.shapeKind != "none" && !opt_.shapeKind.isEmpty()) {
+    auto rect = lyriccore::shapeRectFor(opt_.shapePos.toStdString(), cw, ch,
+                                        textW, m.totalHeight, 0, 0);
+    QColor fill(opt_.shapeFill);
+    if (!fill.isValid()) fill = Qt::black;
+    fill.setAlphaF(std::clamp(opt_.shapeFillAlpha, 0.0, 1.0));
+    double ry = opt_.shapePos == "text"
+        ? blockTop + m.totalHeight / 2 - rect.h / 2 : rect.y;
+    drawShape(opt_.shapeKind, rect.x, ry, rect.w, rect.h, fill,
+              opt_.shapeStrokeOn, opt_.shapeStrokeW * s,
+              QColor(opt_.shapeStrokeColor));
+  }
   // 装饰图形（主题色，半透明以免压字）
   if (decoration_ != lyriccore::DecorationKind::None) {
     auto deco = lyriccore::fitDecorationCentered(
@@ -341,5 +408,17 @@ void PreviewCanvas::paintEvent(QPaintEvent*) {
       y += enBoxH;
     }
     if (i + 1 < page_.lines.size()) y += m.lineGap;
+  }
+  if (!opt_.nextLine.isEmpty() && !page_.isTitlePage) {
+    QFont f(family);
+    f.setPixelSize(std::max(9, int(S(36 * s))));
+    p.setFont(f);
+    QColor nc = textColor;
+    nc.setAlpha(190);
+    p.setPen(nc);
+    p.drawText(QRectF(X(70 * s), Y(ch - 84 * s), S(cw - 140 * s), S(50 * s)),
+               align == 0 ? Qt::AlignLeft : align == 1 ? Qt::AlignRight
+                                                       : Qt::AlignCenter,
+               opt_.nextLine);
   }
 }

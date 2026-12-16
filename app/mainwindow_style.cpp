@@ -72,7 +72,8 @@ return page;
 int MainWindow::themeCount() const { return themeList_ ? themeList_->count() : 0; }
 void MainWindow::setThemeId(const QString& id) {
   themeId_ = id;
-  if (auto* t = lyriccore::themeById(id.toUtf8().toStdString()))
+  fontPageTouched_ = false;  // 新选主题：主题样式为准，之后字体页改动再优先
+  if (auto* t = resolveTheme(id))
     fontFamily_ = QString::fromUtf8(t->fontFamily);
   refreshPreview();
   scheduleAutoSave();
@@ -86,7 +87,7 @@ void MainWindow::setDecorationKind(int kind) {
 bool MainWindow::exportProThemeTo(const QString& dirPath) {
   // 各页分别文件（不要 zip 打包多页）：每页一个 .proTheme，生效层示例
   // 文本取该页首行，字体/字号取当前设置。
-  auto* t = lyriccore::themeById(themeId_.toUtf8().toStdString());
+  auto* t = resolveTheme(themeId_);
   if (!t) { setErrorKey(QStringLiteral("qt.selectTheme")); return false; }
   if (pages_.empty()) { setErrorKey(QStringLiteral("qt.noPages")); return false; }
   QDir dir(dirPath);
@@ -127,6 +128,19 @@ bool MainWindow::saveStyleTemplate(const QString& name) {
   tpl.bold = bold_; tpl.italic = italic_;
   tpl.align = align_ == 0 ? "left" : align_ == 1 ? "right" : "center";
   tpl.lh = lineHeight_;
+  if (adv_.strokeOn) {
+    tpl.strokeW = adv_.strokeWidth;
+    tpl.strokeColor = adv_.strokeColor;
+  }
+  if (adv_.shadowOn) {
+    lyriccore::JsonValue sh = lyriccore::JsonValue::makeObject();
+    sh.set("angle", lyriccore::JsonValue(adv_.shadowAngle));
+    sh.set("offset", lyriccore::JsonValue(adv_.shadowOffset));
+    sh.set("radius", lyriccore::JsonValue(adv_.shadowRadius));
+    sh.set("opacity", lyriccore::JsonValue(adv_.shadowOpacity));
+    sh.set("color", lyriccore::JsonValue(adv_.shadowColor));
+    tpl.shadowJson = lyriccore::stringifyJson(sh, -1);
+  }
   templates_.erase(std::remove_if(templates_.begin(), templates_.end(),
       [&](const lyriccore::SectionStyleTemplate& t){ return t.name == tpl.name; }),
       templates_.end());
@@ -149,6 +163,23 @@ bool MainWindow::applyStyleTemplateByName(const QString& name) {
     if (t.bold) bold_ = *t.bold;
     if (t.italic) italic_ = *t.italic;
     if (t.lh) lineHeight_ = *t.lh;
+    if (t.strokeW || t.strokeColor) {
+      adv_.strokeOn = true;
+      if (t.strokeW) adv_.strokeWidth = *t.strokeW;
+      if (t.strokeColor) adv_.strokeColor = *t.strokeColor;
+    }
+    if (t.shadowJson) {
+      if (auto v = lyriccore::parseJson(*t.shadowJson); v && v->isObject()) {
+        adv_.shadowOn = true;
+        auto num = [&](const char* k, double& dst) {
+          if (auto* x = v->find(k); x && x->isNumber()) dst = x->numberValue;
+        };
+        num("angle", adv_.shadowAngle); num("offset", adv_.shadowOffset);
+        num("radius", adv_.shadowRadius); num("opacity", adv_.shadowOpacity);
+        if (auto* x = v->find("color"); x && x->isString())
+          adv_.shadowColor = x->stringValue;
+      }
+    }
     if (t.align) align_ = *t.align == "left" ? 0 : *t.align == "right" ? 1 : 2;
     for (int i = 0; i < sectionCount(); ++i)
       lyriccore::applySectionStyleTemplate(song_, i, t);

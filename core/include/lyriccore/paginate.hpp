@@ -1,10 +1,18 @@
 #pragma once
 #include "lyriccore/model.hpp"
+#include <string>
 namespace lyriccore {
 struct PaginateOptions {
   int maxCharsPerPage = 24;   // 默认 24 字（整行装页不拆行）
   int maxLinesPerPage = 2;    // 真实样件每页通常 2 行
   bool titlePage = true;      // 歌名页开关
+  // 0.4.0 拆页模式（Electron pageBy/mode/labelAsTag）：
+  // pageBy: "both"=行数+字数（旧行为默认）/"lines"=只按行数/"chars"=只按字数
+  // mode: "section"=按段落不跨页（旧行为）/"flow"=连续拆页跨段排满
+  // labelAsTag: true=段落名作标签不上屏（旧行为）/false=段落名作正文首行
+  std::string pageBy = "both";
+  std::string mode = "section";
+  bool labelAsTag = true;
 };
 // 整行装页：逐行累加字数，超上限或超行数则新起一页；单行本身超上限时
 // 独占一页（不拆行，由导出层缩字号处理）。空白页不产生。

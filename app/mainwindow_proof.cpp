@@ -3,6 +3,7 @@
 #include "mainwindow_internal.hpp"
 #include <QLineEdit>
 #include <QCheckBox>
+#include <QDialog>
 #include <QHBoxLayout>
 #include <QPlainTextEdit>
 #include <QPushButton>
@@ -48,7 +49,21 @@ tradBtn->setObjectName("toTrad");
 connect(tradBtn, &QPushButton::clicked, this, [this]{
   input_->setPlainText(QString::fromUtf8(lyriccore::toTraditional(
       input_->toPlainText().toUtf8().toStdString()))); });
+auto* semBtn = new QPushButton(QStringLiteral("疑似错字检查"), page);
+semBtn->setObjectName("semanticBtn");
+connect(semBtn, &QPushButton::clicked, this, [this] {
+  runSemanticCheck();
+  createSemanticDialog()->exec();
+});
+auto* garbleBtn = new QPushButton(QStringLiteral("乱码清单明细"), page);
+garbleBtn->setObjectName("garbleBtn");
+connect(garbleBtn, &QPushButton::clicked, this, [this] {
+  showStatus(garbleLines_.isEmpty()
+      ? QStringLiteral("最近一次清理没有乱码记录。")
+      : garbleLines_.join(QStringLiteral("；")));
+});
 convRow->addWidget(simpBtn); convRow->addWidget(tradBtn);
+convRow->addWidget(semBtn); convRow->addWidget(garbleBtn);
 convRow->addStretch(); pl->addLayout(convRow); pl->addStretch();
 return page;
 }
@@ -71,6 +86,11 @@ std::string out; QString note;
 if (which == QStringLiteral("clean")) {
 std::vector<lyriccore::GarbleHit> garble;
 out = lyriccore::cleanLyrics(raw, opt, &garble);
+garbleLines_.clear();
+for (const auto& g : garble)
+  garbleLines_ << QStringLiteral("原行：%1｜删掉：%2｜结果：%3")
+      .arg(QString::fromUtf8(g.orig), QString::fromUtf8(g.removed),
+           QString::fromUtf8(g.result));
 note = QString();  // 状态走 key 模板（见下方）
 input_->setPlainText(QString::fromUtf8(out));
 pages_.clear();

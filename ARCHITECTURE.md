@@ -328,3 +328,8 @@ C3 分文件（补丁 C）、C7 生成链入仓+全链重跑验证（§5）。�
 | samples/验证清单.md | 15 份真机样件清单与回验命令 |
 | NOTES.md / CHANGELOG.md | 细节问题记录 / 按版本变更（今后条目标 [模块名]，见 §6） |
 | 本文件 ARCHITECTURE.md | 模块边界/依赖/补丁流程/测试标签/耦合清单 |
+
+## 0.4.0 模块补充
+
+- `core/src/extras040.cpp`：语义建议/导入 .pro/.proTheme/.probundle/主题形状几何（纯 C++，词表 `semantic_wordlist.inc` 由 `tools/gen_semantic_wordlist.py` 生成，勿手改）。
+- `app/mainwindow_040.cpp`：高级设置/逐页主题/预设/语义/背景视频（Qt Multimedia）/演示窗/右键菜单与无障碍；CI install-qt-action 加 `modules: qtmultimedia`。

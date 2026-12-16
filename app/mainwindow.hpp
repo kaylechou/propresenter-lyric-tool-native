@@ -10,6 +10,11 @@
 #include "lyriccore/char_format.hpp"
 #include "lyriccore/services.hpp"
 #include "lyriccore/log.hpp"
+#include "lyriccore/settings.hpp"
+#include "lyriccore/theme.hpp"
+#include "lyriccore/extras040.hpp"
+#include "lyriccore/export_options.hpp"
+#include <map>
 #include <functional>
 #include <QStringList>
 class QPlainTextEdit;
@@ -278,6 +283,39 @@ class MainWindow : public QMainWindow {
   bool printLyricsToPdf(const QString& path);
   bool printLyrics();
   void gotoModule(int idx);
+  // ---- 0.4.0 收尾批 ----
+  QDialog* createAdvancedSettingsDialog();  // 描边/阴影/渐变/字距/段距/边距/大小写/歌名页单独/形状/逐行/下一句/段落名/转场媒体滚动/CCLI
+  lyriccore::Settings& advSettings() { return adv_; }
+  void applyAdvancedToExports();  // 标记高级设置已改（导出/预览刷新）
+  bool setPageTheme(int pageIdx, const QString& themeId);  // 空=清除逐页主题
+  QString pageThemeId(int pageIdx) const;
+  bool importProFile(const QString& path);
+  bool importProThemeFile(const QString& path);
+  int importedThemeCount() const { return (int)importedThemes_.size(); }
+  bool exportProBundleTo(const QString& path);
+  int runSemanticCheck();  // 返回建议数；只建议不自动改
+  int semanticSuggestionCount() const { return (int)semantic_.size(); }
+  bool acceptSemanticSuggestion(int idx);
+  bool ignoreSemanticSuggestion(int idx);
+  QDialog* createSemanticDialog();
+  QDialog* createPresetsDialog();
+  bool saveSettingsPreset(const QString& name);
+  bool applySettingsPreset(const QString& name);
+  bool deleteSettingsPreset(const QString& name);
+  QStringList settingsPresetNames() const;
+  bool setNewSongPreset(const QString& name);  // 空=默认设置
+  QString newSongPresetName() const { return newSongPreset_; }
+  bool setPreviewBackgroundVideo(const QString& path);  // 空=清除
+  QString previewBackgroundVideo() const { return previewBgVideoPath_; }
+  bool backgroundVideoPlaying() const;
+  void toggleBackgroundVideo();
+  QDialog* createPresentDialog();  // 演示窗（选输出屏幕/翻页同步）
+  bool presentToScreen(int screenIdx);
+  void presentSetPage(int idx);
+  int presentPage() const { return presentPage_; }
+  void closePresentWindow();
+  QStringList garbleDetailLines() const { return garbleLines_; }
+  void setupContextMenusAndAccessibility();
  signals:
   void statusMessage(const QString& msg);
   void pipelineFinished(int pageCount);
@@ -465,4 +503,22 @@ class MainWindow : public QMainWindow {
                            const QByteArray& body = QByteArray());
   QString githubApiBase() const;
   QStringList categoryNamesForSong(const lyriccore::LibSong& song) const;
+  // ---- 0.4.0 状态 ----
+  lyriccore::Settings adv_;  // 高级设置（67 字段口径，预设共用）
+  bool fontPageTouched_ = false;  // 字体页改动后优先于主题
+  std::map<int, QString> pageThemes_;  // 页序->主题 id（逐页主题）
+  std::vector<lyriccore::ThemeStyle> importedThemes_;
+  QString previewBgVideoPath_;
+  void* bgPlayer_ = nullptr;      // QMediaPlayer（040 文件内管理）
+  void* bgVideoSink_ = nullptr;   // QVideoSink
+  QStringList garbleLines_;
+  std::vector<lyriccore::SemanticSuggestion> semantic_;
+  std::vector<lyriccore::SettingsPreset> presets_;
+  QString newSongPreset_;
+  QWidget* presentWindow_ = nullptr;
+  int presentPage_ = -1;
+  void refreshPresentWindow();
+  const lyriccore::ThemeStyle* resolveTheme(const QString& id) const;
+  void applyAdvToProOptions(lyriccore::ProOptions& opt) const;
+  void applyAdvToPptxOptions(lyriccore::PptxOptions& opt) const;
 };

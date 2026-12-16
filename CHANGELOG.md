@@ -1,5 +1,15 @@
 # CHANGELOG
 
+## 0.4.0（2026-12-16，pre-release 收尾批）
+- [core] 新增 extras040 模块：语义错字建议（移植 semantic-check.js，词表 tools/gen_semantic_wordlist.py 生成 45605 词/107 常用单字，只建议不自动改）、导入 .pro（每页取最大字号段、分组/CCLI/快捷键）、导入 .proTheme 文字样式、zip 读取（stored/deflate/zip64）、.probundle 打包（Media/+PDF/+歌名.pro）、主题形状几何（gen-* 10 主题 1920×1080 设计坐标）、通用形状矩形。依据 Electron proParsePro/impElementStyle/buildProBundle/TQ17_BUILTIN_SHAPES。
+- [paginate] 拆页模式 pageBy（both/lines/chars）/mode（section/flow）/labelAsTag，默认口径不变，拆页页控件+持久化。
+- [export-pro] 形状元素（通用+主题形状）、逐行 ChildBuild/逐词滚动、下一句、CCLI 写出、段落名颜色/快捷键覆盖、逐页主题样式、字距/段距/边距/大小写/歌名页字号倍率、背景视频每页挂载；每页 action label 写分组名。
+- [export-pptx] 形状 prstGeom、主题形状、下一句、逐页主题、字距/段距/边距/大小写/歌名页倍率、文字渐变、背景图进包。
+- [app] 高级设置对话框（描边/阴影/渐变/字距/段距/边距/大小写/歌名页单独/形状/逐行/下一句/段落名/转场媒体滚动/CCLI）、逐页主题右键指派、设置预设（保存/应用/删除/新歌默认）、导入 .pro/.proTheme、导出 .probundle、语义建议面板、预览背景视频（Qt Multimedia 循环帧）、演示窗（选屏幕全屏翻页同步）、业务右键菜单、无障碍 accessibleName、高 DPI PassThrough。
+- [library] 保存捕获 themes/titlePage/titleStyles 并载入恢复、删分类子树有歌保护、归类入口（按钮+右键）、文件夹导出格式 txt/pro/pptx 可选；样式模板描边/阴影保存恢复；逐字格式补斜体/倍率/字体；字体页改动优先于主题；文件导入与清理并分页读校对六开关、乱码清单明细。
+- [docs] 五语使用说明补 0.4.0 并校对翻译目标语言 14 种；README 当前版本 0.4.0；对照表 122 项完整 55→83、部分 35→17、缺失 13→2（登录抓取、.pro6 有意砍掉）、已写未真机验 19→20。
+- [test] 新增 test_040（core）与 test_040_app（连接）测试。Win/Mac/ProPresenter/PowerPoint 真机、背景视频播放、演示多屏、高 DPI 真机仍未验；生产路由未改、备用线路/中央库端点默认空。
+
 ## 0.3.0（2026-12-16，pre-release 服务批）
 - [search] 候选正文抓取：点选/双击 needsFetch 候选抓正文填入（直连优先、备用线路 /fetch 兜底、401/403 不回退、受限来源 Apple Music/LyricFind 提示查看来源）；core extractLyricsFromHtml 正文提取；正文到达重算共识。LRCLIB（直连+备用 /lrclib）、Musixmatch（有密钥才查）、中央共享歌库（基址注入才查、默认空）候选入共识池，真实候选链路离线假服务端验通。
 - [translate] AI 多提供方：九家提供方/模型下拉（照 Electron AI_PROVIDERS 顺序与端点，Claude anthropic 鉴权 x-api-key）、默认端点可改、自定义模型名、密钥按提供方本地分存不回显；无密钥优雅降级机翻（Google 直连/MyMemory 兜底）。

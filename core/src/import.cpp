@@ -1020,6 +1020,11 @@ bool flateDecode(const std::string& raw, std::string* out) {
     return true;
   return inflateData(d, raw.size(), out);  // 裸 DEFLATE 兜底
 }
+}  // namespace
+bool inflateRaw(const uint8_t* data, size_t size, std::string* out) {
+  return inflateData(data, size, out);
+}
+namespace {
 
 // ---- ToUnicode CMap ----
 int hexVal(char c) {

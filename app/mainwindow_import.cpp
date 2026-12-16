@@ -188,7 +188,14 @@ titleEdit_->setText(title); artistEdit_->setText(artist);
 bool MainWindow::runPipeline() {
 lastError_.clear();
 const std::string raw = input_->toPlainText().toUtf8().toStdString();
-const std::string cleaned = lyriccore::cleanText(raw);
+// 清理并分页经校对六开关（智能清理入口），乱码清单留明细
+std::vector<lyriccore::GarbleHit> garble;
+const std::string cleaned = lyriccore::cleanLyrics(raw, cleanOptions(), &garble);
+garbleLines_.clear();
+for (const auto& g : garble)
+  garbleLines_ << QStringLiteral("原行：%1｜删掉：%2｜结果：%3")
+      .arg(QString::fromUtf8(g.orig), QString::fromUtf8(g.removed),
+           QString::fromUtf8(g.result));
 if (cleaned.empty()) { setErrorKey(QStringLiteral("qt.emptyLyrics")); return false;}
 auto prevTitleFmts = song_.titleCharFormats;
 auto prevArtistFmts = song_.artistCharFormats;
@@ -202,6 +209,7 @@ if (song_.artist == prevArtist) song_.artistCharFormats = prevArtistFmts;
 if (song_.sections.empty()) { setErrorKey(QStringLiteral("qt.noLyricLines")); return false;}
 lyriccore::PaginateOptions po; po.maxCharsPerPage = maxChars_;
 po.maxLinesPerPage = maxLines_; po.titlePage = titlePage_;
+po.pageBy = adv_.pageBy; po.mode = adv_.mode; po.labelAsTag = adv_.labelAsTag;
 pages_ = lyriccore::paginate(song_, po);
 refreshPreview();
 refreshSectionList();
@@ -239,8 +247,17 @@ opt.color = lyriccore::hexToRgb(textColorHex_.toUtf8().toStdString());
 opt.bold = bold_; opt.italic = italic_;
 opt.align = static_cast<lyriccore::TextAlign>(align_);
 opt.lineHeight = lineHeight_;
-if (auto* t = lyriccore::themeById(themeId_.toUtf8().toStdString()))
+if (auto* t = resolveTheme(themeId_))
   lyriccore::applyTheme(*t, opt);
+if (fontPageTouched_) {  // 字体页改动优先于主题（选主题不再覆盖）
+  opt.fontName = fontFamily_.toUtf8().toStdString();
+  opt.fontFamily = opt.fontName;
+  opt.color = lyriccore::hexToRgb(textColorHex_.toUtf8().toStdString());
+  opt.bold = bold_; opt.italic = italic_;
+  opt.align = static_cast<lyriccore::TextAlign>(align_);
+  opt.lineHeight = lineHeight_;
+}
+applyAdvToProOptions(opt);
 opt.withPinyin = pinyinCheck_->isChecked();
 opt.pinyinWithTone = toneCheck_->isChecked();
 const auto bytes = lyriccore::exportPro(song_, pages_, opt);
@@ -255,6 +272,10 @@ return true;
 }
 
 bool MainWindow::importFile(const QString& path) {
+  const QString lowerExt = QFileInfo(path).suffix().toLower();
+  if (lowerExt == QStringLiteral("pro")) return importProFile(path);
+  if (lowerExt == QStringLiteral("protheme"))
+    return importProThemeFile(path);
   // OCR 语言：设置 tqQtOcrLanguages（默认 chi_sim+eng；下载的语言包
   // 在 ocr/tessdata 或数据目录 ocr-tessdata，makeTesseractEngine 解析）。
   QString ocrLangs = QStringLiteral("chi_sim+eng");
@@ -282,8 +303,10 @@ bool MainWindow::importFile(const QString& path) {
       if (img.save(png, "PNG")) effectivePath = png;
     }
   }
-  auto r = lyriccore::importFile(effectivePath.toUtf8().toStdString(), {},
-                                 &ocr);
+  lyriccore::ImportOptions importOpt;
+  importOpt.clean = cleanOptions();  // 文件导入读校对六开关
+  auto r = lyriccore::importFile(effectivePath.toUtf8().toStdString(),
+                                 importOpt, &ocr);
   // 扫描型 PDF 自动转 OCR：无文本层时渲染页图（pdftoppm 可用时）
   // 逐页识别；加密 PDF 不转、工具缺失如实报错，不假装已识别。
   if (!r.ok && ext == QStringLiteral("pdf")) {
@@ -359,8 +382,16 @@ opt.fontName = fontFamily_.toUtf8().toStdString();
 opt.baseZhSizeAt720 = zhBaseSize_;
 opt.decoration = decoration_;
 opt.titleFollowsSongRule = titleFollows_;
-if (auto* t = lyriccore::themeById(themeId_.toUtf8().toStdString()))
+if (auto* t = resolveTheme(themeId_))
   lyriccore::applyTheme(*t, opt);
+if (fontPageTouched_) {
+  opt.fontName = fontFamily_.toUtf8().toStdString();
+  opt.color = lyriccore::hexToRgb(textColorHex_.toUtf8().toStdString());
+  opt.bold = bold_; opt.italic = italic_;
+  opt.align = static_cast<lyriccore::TextAlign>(align_);
+  opt.lineHeight = lineHeight_;
+}
+applyAdvToPptxOptions(opt);
 opt.withPinyin = pinyinCheck_->isChecked();
 opt.pinyinWithTone = toneCheck_->isChecked();
 opt.withEnglish = !englishCheck_ || englishCheck_->isChecked();

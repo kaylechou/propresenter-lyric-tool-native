@@ -6,6 +6,7 @@
 #include <QVBoxLayout>
 #include <QHBoxLayout>
 #include <QLabel>
+#include <QComboBox>
 #include "lyriccore/paginate.hpp"
 
 QWidget* MainWindow::buildSplitPage(QWidget* stack) {
@@ -28,6 +29,38 @@ auto* row = new QHBoxLayout();
 row->addWidget(charsSpin); row->addWidget(linesSpin);
 row->addWidget(titleCheck); row->addStretch();
 pl->addLayout(row);
+auto* modeRow = new QHBoxLayout();
+auto* pageByCombo = new QComboBox(page);
+pageByCombo->setObjectName("pageByCombo");
+pageByCombo->addItems({QStringLiteral("按字数+行数"), QStringLiteral("只按行数"),
+                       QStringLiteral("只按字数")});
+pageByCombo->setCurrentIndex(adv_.pageBy == "lines" ? 1
+                             : adv_.pageBy == "chars" ? 2 : 0);
+auto* modeCombo = new QComboBox(page);
+modeCombo->setObjectName("paginateModeCombo");
+modeCombo->addItems({QStringLiteral("按段落分页"), QStringLiteral("连续排满")});
+modeCombo->setCurrentIndex(adv_.mode == "flow" ? 1 : 0);
+auto* labelTagCheck = new QCheckBox(QStringLiteral("段落名作分组标签（不上屏）"), page);
+labelTagCheck->setObjectName("labelAsTagCheck");
+labelTagCheck->setChecked(adv_.labelAsTag);
+connect(pageByCombo, &QComboBox::currentIndexChanged, this, [this](int i) {
+  adv_.pageBy = i == 1 ? "lines" : i == 2 ? "chars" : "both";
+  if (!song_.sections.empty()) repaginate();
+  scheduleAutoSave();
+});
+connect(modeCombo, &QComboBox::currentIndexChanged, this, [this](int i) {
+  adv_.mode = i == 1 ? "flow" : "section";
+  if (!song_.sections.empty()) repaginate();
+  scheduleAutoSave();
+});
+connect(labelTagCheck, &QCheckBox::toggled, this, [this](bool on) {
+  adv_.labelAsTag = on;
+  if (!song_.sections.empty()) repaginate();
+  scheduleAutoSave();
+});
+modeRow->addWidget(pageByCombo); modeRow->addWidget(modeCombo);
+modeRow->addWidget(labelTagCheck); modeRow->addStretch();
+pl->addLayout(modeRow);
 auto* hint = new QLabel(QStringLiteral(
     "整行装页不拆行；原文+拼音+译文整块入画布，放不下自动缩字号。"
     "分页结果在「分页预览」页所见即所得查看。"), page);
@@ -41,6 +74,7 @@ bool MainWindow::repaginate() {
 if (song_.sections.empty()) return false;
 lyriccore::PaginateOptions po; po.maxCharsPerPage = maxChars_;
 po.maxLinesPerPage = maxLines_; po.titlePage = titlePage_;
+po.pageBy = adv_.pageBy; po.mode = adv_.mode; po.labelAsTag = adv_.labelAsTag;
 pages_ = lyriccore::paginate(song_, po);
 refreshPreview(); refreshSectionList();
 emit pipelineFinished(static_cast<int>(pages_.size()));

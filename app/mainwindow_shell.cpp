@@ -363,10 +363,28 @@ void MainWindow::refreshPreviewCanvas() {
   opt.italic = italic_;
   opt.align = align_;
   opt.zoom = previewZoom_;
-  previewCanvas_->setPage(
-      &pages_[currentPreviewPage_],
-      lyriccore::themeById(themeId_.toUtf8().toStdString()), decoration_,
-      canvas_, opt);
+  const QString ptid = pageThemeId(currentPreviewPage_);
+  opt.themeId = ptid.isEmpty() ? themeId_ : ptid;
+  opt.shapeKind = QString::fromUtf8(adv_.shapeKind);
+  opt.shapeFill = QString::fromUtf8(adv_.shapeFill);
+  opt.shapeFillAlpha = adv_.shapeFillAlpha;
+  opt.shapeStrokeOn = adv_.shapeStrokeOn;
+  opt.shapeStrokeW = adv_.shapeStrokeW;
+  opt.shapeStrokeColor = QString::fromUtf8(adv_.shapeStrokeColor);
+  opt.shapePos = QString::fromUtf8(adv_.shapePos);
+  if (adv_.extra.find("tqQtNextLine") &&
+      adv_.extra.find("tqQtNextLine")->isBool() &&
+      adv_.extra.find("tqQtNextLine")->boolValue &&
+      !pages_[currentPreviewPage_].isTitlePage) {
+    for (size_t ni = (size_t)currentPreviewPage_ + 1; ni < pages_.size(); ++ni)
+      if (!pages_[ni].blank() && !pages_[ni].isTitlePage) {
+        opt.nextLine = QString::fromUtf8(pages_[ni].lines[0]);
+        break;
+      }
+  }
+  previewCanvas_->setPage(&pages_[currentPreviewPage_],
+                          resolveTheme(opt.themeId), decoration_, canvas_,
+                          opt);
 }
 
 // ---- 0.3.0：崩溃恢复/草稿、打印、文件关联打开 ----

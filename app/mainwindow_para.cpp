@@ -1,6 +1,7 @@
 // 补丁 C（2026-12-16）：mainwindow 按 9 模块分文件实现同一类，行为不变；
 // 共享状态集中在 mainwindow.hpp，本文件只实现本模块 builder + 方法。
 #include "mainwindow_internal.hpp"
+#include <QCheckBox>
 #include <QComboBox>
 #include <QDoubleSpinBox>
 #include <QHBoxLayout>
@@ -72,6 +73,43 @@ cfRow->addWidget(cfLine); cfRow->addWidget(cfStart); cfRow->addWidget(cfEnd);
 cfRow->addWidget(cfColor); cfRow->addWidget(cfBtn); cfRow->addWidget(lfBtn);
 cfRow->addWidget(tfBtn); cfRow->addWidget(afBtn);
 pl->addLayout(cfRow);
+// 逐字格式补全（0.4.0）：斜体/字号倍率/字体与颜色粗体同行生效
+auto* cfRow2 = new QHBoxLayout();
+auto* cfBold = new QCheckBox(QStringLiteral("粗体"), page);
+cfBold->setObjectName("charFormatBold"); cfBold->setChecked(true);
+auto* cfItalic = new QCheckBox(QStringLiteral("斜体"), page);
+cfItalic->setObjectName("charFormatItalic");
+auto* cfScale = new QDoubleSpinBox(page);
+cfScale->setObjectName("charFormatScale");
+cfScale->setRange(0.3, 3.0); cfScale->setSingleStep(0.1); cfScale->setValue(1.0);
+cfScale->setPrefix(QStringLiteral("字号倍率 "));
+auto* cfFont = new QLineEdit(page);
+cfFont->setObjectName("charFormatFont");
+cfFont->setPlaceholderText(QStringLiteral("逐字字体（空=继承）"));
+auto* cfFullBtn = new QPushButton(QStringLiteral("应用逐字全格式"), page);
+cfFullBtn->setObjectName("applyCharFormatFull");
+connect(cfFullBtn, &QPushButton::clicked, this,
+        [this, cfLine, cfStart, cfEnd, cfColor, cfBold, cfItalic, cfScale,
+         cfFont] {
+          lyriccore::CharFormat cf;
+          if (!cfColor->text().trimmed().isEmpty())
+            cf.colorHex = cfColor->text().trimmed().toUtf8().toStdString();
+          cf.bold = cfBold->isChecked();
+          cf.italic = cfItalic->isChecked();
+          if (cfScale->value() != 1.0) cf.sizeScale = cfScale->value();
+          if (!cfFont->text().trimmed().isEmpty())
+            cf.fontFamily = cfFont->text().trimmed().toUtf8().toStdString();
+          if (lyriccore::applyCharFormat(song_, sectionList_->currentRow(),
+                                         cfLine->value(), cfStart->value(),
+                                         cfEnd->value(), cf)) {
+            repaginate();
+            showStatus(QStringLiteral("逐字格式已应用（颜色/粗斜/倍率/字体）。"));
+          }
+        });
+cfRow2->addWidget(cfBold); cfRow2->addWidget(cfItalic);
+cfRow2->addWidget(cfScale); cfRow2->addWidget(cfFont);
+cfRow2->addWidget(cfFullBtn);
+pl->addLayout(cfRow2);
 return page;
 }
 

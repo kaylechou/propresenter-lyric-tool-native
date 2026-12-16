@@ -84,14 +84,28 @@ connect(impBtn, &QPushButton::clicked, this, [this] {
       this, uiTr(QStringLiteral("importLib")), QString(), QStringLiteral("JSON (*.json)"));
   if (!path.isEmpty()) importLibraryFrom(path);
 });
+auto* folderFmt = new QComboBox(page);
+folderFmt->setObjectName("libraryFolderFormat");
+folderFmt->addItem(QStringLiteral(".txt"), QStringLiteral("txt"));
+folderFmt->addItem(QStringLiteral(".pro"), QStringLiteral("pro"));
+folderFmt->addItem(QStringLiteral(".pptx"), QStringLiteral("pptx"));
 auto* folderBtn = new QPushButton(QStringLiteral("导出到文件夹"), page);
 folderBtn->setObjectName("exportLibraryFolder");
-connect(folderBtn, &QPushButton::clicked, this, [this] {
+connect(folderBtn, &QPushButton::clicked, this, [this, folderFmt] {
   const QString dir = QFileDialog::getExistingDirectory(
       this, uiTr(QStringLiteral("qt.chooseExportFolder")));
-  if (!dir.isEmpty()) exportLibraryFolderTo(dir, QStringLiteral("txt"), false);
+  if (!dir.isEmpty())
+    exportLibraryFolderTo(dir, folderFmt->currentData().toString(), false);
 });
-row2->addWidget(expBtn); row2->addWidget(impBtn); row2->addWidget(folderBtn);
+auto* categorizeBtn = new QPushButton(QStringLiteral("归类到所选分类"), page);
+categorizeBtn->setObjectName("categorizeSong");
+connect(categorizeBtn, &QPushButton::clicked, this, [this] {
+  if (auto* it = categoryTree_->currentItem())
+    setSongCategories(libraryList_->currentRow(),
+                      {it->data(0, Qt::UserRole).toString()});
+});
+row2->addWidget(expBtn); row2->addWidget(impBtn); row2->addWidget(folderFmt);
+row2->addWidget(folderBtn); row2->addWidget(categorizeBtn);
 auto* ghBtn = new QPushButton(QStringLiteral("GitHub 同步"), page);
 ghBtn->setObjectName("githubSyncBtn");
 connect(ghBtn, &QPushButton::clicked, this,
@@ -110,6 +124,45 @@ lyriccore::LibSong draft;
 draft.title = titleEdit_->text().trimmed().toUtf8().toStdString();
 draft.artist = artistEdit_->text().trimmed().toUtf8().toStdString();
 draft.lyrics = input_->toPlainText().toUtf8().toStdString();
+// 保存捕获逐页主题/歌名页/歌名样式（与 Electron themes/titlePage/titleStyles 互通）
+for (const auto& [idx, id] : pageThemes_) {
+  lyriccore::ThemeAssign ta;
+  ta.page = idx;
+  ta.themeId = id.toUtf8().toStdString();
+  ta.themeName = ta.themeId;
+  if (auto* t = resolveTheme(id)) ta.themeName = t->name;
+  draft.themes.push_back(ta);
+}
+if (!themeId_.isEmpty() && pageThemes_.count(0) == 0) {
+  lyriccore::ThemeAssign ta;
+  ta.page = 0;
+  ta.themeId = themeId_.toUtf8().toStdString();
+  ta.themeName = ta.themeId;
+  if (auto* t = resolveTheme(themeId_)) ta.themeName = t->name;
+  draft.themes.push_back(ta);
+}
+{
+  lyriccore::TitlePage tp;
+  tp.showTr = !englishCheck_ || englishCheck_->isChecked();
+  tp.showPy = pinyinCheck_ && pinyinCheck_->isChecked();
+  tp.lang = targetLang_.toUtf8().toStdString();
+  if (!pages_.empty() && pages_[0].isTitlePage &&
+      !pages_[0].translations.empty())
+    tp.trans = pages_[0].translations[0];
+  if (tp.showPy) tp.py = "pinyin";
+  if (!tp.trans.empty() || !tp.py.empty()) draft.titlePage = tp;
+  lyriccore::TitleStyles ts;
+  lyriccore::JsonValue para = lyriccore::JsonValue::makeObject();
+  para.set("font", lyriccore::JsonValue(fontFamily_.toUtf8().toStdString()));
+  para.set("color", lyriccore::JsonValue(textColorHex_.toUtf8().toStdString()));
+  para.set("bold", lyriccore::JsonValue(bold_));
+  para.set("italic", lyriccore::JsonValue(italic_));
+  para.set("align", lyriccore::JsonValue(
+      std::string(align_ == 0 ? "left" : align_ == 1 ? "right" : "center")));
+  para.set("lh", lyriccore::JsonValue(lineHeight_));
+  ts.para = para;
+  draft.titleStyles = ts;
+}
 if (draft.title.empty()) { setErrorKey(QStringLiteral("qt.titleEmptyLibrary")); return false; }
 const std::string id = lyriccore::upsertSong(library_.songs, draft);
 if (id.empty()) { setErrorKey(QStringLiteral("qt.saveLibraryFailed")); return false; }
@@ -238,6 +291,21 @@ bool MainWindow::loadLibrarySong(int visibleIdx) {
     titleEdit_->setText(QString::fromUtf8(s.title));
     artistEdit_->setText(QString::fromUtf8(s.artist));
     input_->setPlainText(QString::fromUtf8(s.lyrics));
+    pageThemes_.clear();
+    for (const auto& ta : s.themes) {
+      if (ta.page == 0) themeId_ = QString::fromUtf8(ta.themeId);
+      pageThemes_[(int)ta.page] = QString::fromUtf8(ta.themeId);
+    }
+    if (s.titleStyles && s.titleStyles->para) {
+      const auto& para = *s.titleStyles->para;
+      if (auto* x = para.find("font"); x && x->isString())
+        fontFamily_ = QString::fromUtf8(x->stringValue);
+      if (auto* x = para.find("color"); x && x->isString())
+        textColorHex_ = QString::fromUtf8(x->stringValue);
+      if (auto* x = para.find("bold"); x && x->isBool()) bold_ = x->boolValue;
+      if (auto* x = para.find("italic"); x && x->isBool())
+        italic_ = x->boolValue;
+    }
     pages_.clear();
     showStatusKey(QStringLiteral("qt.loadedLibrarySong"),
                   {QString::fromUtf8(s.title)});
@@ -282,6 +350,28 @@ bool MainWindow::renameCategory(const QString& id, const QString& name) {
   return true;
 }
 bool MainWindow::deleteCategory(const QString& id) {
+  // 删分类保护：子树内有歌曲归类时拒绝，先移走歌曲再删
+  {
+    std::vector<std::string> subtreeIds;
+    std::function<void(const std::vector<lyriccore::CategoryNode>&, bool)>
+        collect = [&](const std::vector<lyriccore::CategoryNode>& nodes,
+                      bool inside) {
+          for (const auto& n : nodes) {
+            const bool now = inside || n.id == id.toUtf8().toStdString();
+            if (now) subtreeIds.push_back(n.id);
+            collect(n.children, now);
+          }
+        };
+    collect(library_.categoryTree, false);
+    for (const auto& s : library_.songs)
+      for (const auto& c : s.categories)
+        if (std::find(subtreeIds.begin(), subtreeIds.end(), c) !=
+            subtreeIds.end()) {
+          setError(QStringLiteral(
+              "这个分类（或子分类）下还有歌曲，先把歌曲移走再删分类。"));
+          return false;
+        }
+  }
   if (!removeFromTree(library_.categoryTree, id.toUtf8().toStdString())) {
     setErrorKey(QStringLiteral("qt.categoryNotFound")); return false;
   }

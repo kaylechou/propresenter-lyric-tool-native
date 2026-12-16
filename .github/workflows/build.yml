@@ -92,6 +92,7 @@ jobs:
           host: windows
           target: desktop
           arch: win64_msvc2022_64
+          modules: qtmultimedia
           cache: true
 
       - name: Configure
@@ -261,6 +262,7 @@ jobs:
           host: mac
           target: desktop
           arch: clang_64
+          modules: qtmultimedia
           cache: true
 
       # universal2：arm64 + x86_64 一包通吃（Qt 官方 mac 包本身是 universal）。

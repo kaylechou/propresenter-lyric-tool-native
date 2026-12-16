@@ -7,11 +7,11 @@ qt_add_library(mainwindow STATIC
   mainwindow_font.cpp mainwindow_para.cpp mainwindow_style.cpp
   mainwindow_translate.cpp mainwindow_preview.cpp mainwindow_library.cpp
   mainwindow_i18n.cpp mainwindow_settings.cpp mainwindow_services.cpp
-  mainwindow_shell.cpp mainwindow_services030.cpp preview_canvas.cpp preview_canvas.hpp
+  mainwindow_shell.cpp mainwindow_services030.cpp mainwindow_040.cpp preview_canvas.cpp preview_canvas.hpp
   i18n_bind.cpp i18n_bind.hpp translate_client.cpp translate_client.hpp
   search_client.cpp search_client.hpp
   ui_style.cpp ui_style.hpp)
-target_link_libraries(mainwindow PUBLIC lyriccore Qt6::Widgets Qt6::Network Qt6::PrintSupport)
+target_link_libraries(mainwindow PUBLIC lyriccore Qt6::Widgets Qt6::Network Qt6::PrintSupport Qt6::Multimedia)
 # 版本号单一来源：根 CMake project VERSION -> 编译定义注入 app 层
 # （更新检查/反馈页脚共用；代码内有 fallback，见 mainwindow_services.cpp）。
 target_compile_definitions(mainwindow PUBLIC

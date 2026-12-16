@@ -1,10 +1,10 @@
-# Qt 版 0.3.0 与 Electron 1.8.1 功能对照表（0.1.0 基线，0.3.0 服务批更新）
+# Qt 版 0.4.0 与 Electron 1.8.1 功能对照表（0.1.0 基线，0.4.0 收尾批更新）
 
 > 2026-12-16 实读 qt-native 全部文档与代码后逐项核对。状态四档：**完整**（代码+本机/CI 测试）／**部分**（有但不全）／**缺失**（没有入口或未接）／**已写未真机验**（本机/CI 验过，Win/Mac/ProPresenter/PowerPoint 真机未验）。字节一致不等于渲染正确。
 
 ## 汇总
 
-共 122 项：完整 55、部分 35、缺失 13、已写未真机验 19。（0.2.0 界面批后 45/36/22/19；0.3.0 服务批：缺失→完整 7 项、缺失→部分 2 项、部分→完整 3 项）
+共 122 项：完整 83、部分 17、缺失 2、已写未真机验 20。（0.3.0 服务批后 55/35/13/19；0.4.0 收尾批：缺失→完整 11 项、部分→完整 17 项、部分→已写未真机验 1 项。剩余缺失：登录后抓歌词源、.pro6（用户决定砍掉）；剩余部分多为生产端点未定案/真机/母语校对/签名分发，见各行）
 
 结论：Qt 0.1.0 不是 Electron 1.8.1 的功能等价版。core 层（清理/分页/拼音/装饰/四导出/34 主题/五语数据）对齐度高且有新增铁律；实质缺口在搜索正文抓取、GitHub 同步/共享歌库、AI 翻译多提供方、预览背景/演示窗、菜单空项、设置自动落盘不完整；全部导出与界面渲染未真机验证。
 
@@ -18,7 +18,7 @@
 | 文件编码 | UTF-8/UTF-16/GBK 等 | 完整 | Windows 中文路径宽字符打开已修，CI 通过 | CHANGELOG.md OCR/CI 条；tests/test_import.cpp |
 | 图片 OCR 只取歌词 | 多引擎 OCR（快速/Paddle/云端） | 部分 | 随包 tesseract 简体+英文，繁体/日/韩等 12 包可选下载（帮助→OCR 语言包，钉版 tessdata_fast）；Mac gif 先转码 png 再识别；无 Paddle/云端引擎；真实歌谱未验 | OCR_PACKAGING.md:98-100,166,216-233；DECISIONS.md:46-50 |
 | PDF 歌谱提取 | PDF 提取歌词 | 部分 | 文本型内置提取；扫描型自动转 OCR（pdftoppm 渲染页图逐页识别，工具/引擎缺失如实报错）；加密不转；不做版面分栏还原 | OCR_PACKAGING.md PDF 节；RELEASE_CHECKLIST.md:106 |
-| 导入 .pro / 导入主题样式 | 菜单 importPro、导入主题/版式 | 缺失 | Qt 界面无导入 .pro、导入 .proTheme/主题样式入口（文案表有 key，功能未接） | UI_ALIGN.md:136,144,153；app/mainwindow_import.cpp 无对应入口 |
+| 导入 .pro / 导入主题样式 | 菜单 importPro、导入主题/版式 | 完整 | 0.4.0 文件菜单导入 .pro（每页取最大字号段、分组/CCLI/快捷键）与导入 .proTheme 文字样式入主题列表；导出→导入闭环测试 | UI_ALIGN.md:136,144,153；app/mainwindow_import.cpp 无对应入口 |
 | 载入示例 | 菜单 demo 载入示例 | 完整 | 0.2.0 歌词菜单「载入示例」，ui020 测试 | UI_ALIGN.md:136；USER_GUIDE.md:124-125 |
 
 ## 校对
@@ -30,7 +30,7 @@
 | 和弦/谱头/乱码识别 | 和弦行、谱头、乱码行过滤 | 完整 | 规则移植并测试 | ELECTRON_RULES.md:85-115 |
 | 段落标记识别 | 主歌/副歌等三套口径 | 完整 | 三套口径保留未合并，重复行不删 | ELECTRON_RULES.md:116-168 |
 | 转简体/转繁体 | 短语层+OpenCC 台湾口径 | 完整 | 171/171 与 Electron 流水线一致；祢不转禰为用户决定差异 | CHANGELOG.md 简繁条；DECISIONS.md:24 |
-| 语义错字建议 | 语义建议（错字） | 缺失 | 规则文档有提取，Qt 界面/core 无对应功能入口 | ELECTRON_RULES.md:201-207；app/ 无入口 |
+| 语义错字建议 | 语义建议（错字） | 完整 | 0.4.0 移植 semantic-check.js+45605 词表，只建议不自动改，接受/忽略/全部接受 | ELECTRON_RULES.md:201-207；app/ 无入口 |
 
 ## 拆页
 
@@ -63,7 +63,7 @@
 | 34 个幻灯片主题 | 24 命名+10 gen-* | 完整 | 从 Electron 代码实抽，跨主题一致性测试 | README.md:35；tests/test_style.cpp |
 | 装饰五选一 | 无/横线/竖线/四角/边框 | 已写未真机验 | 几何本机回验全在画布，真机观感未验 | USER_GUIDE.md:72-84；samples/验证清单.md |
 | 装饰随字号/最长行统一/防溢出 | Electron 旧口径较弱 | 完整 | Qt 新增铁律：臂长线宽间距随字号、整首最长行统一、外扩包住、包不住缩字号，100/160 两档测试 | USER_GUIDE.md:76-81；tests/test_decoration.cpp |
-| 样式模板保存/应用/删除 | 模板复用 | 部分 | 功能已接；但自动落盘不完整（见设置行），关机不丢的说法须以实际保存触发为准 | USER_GUIDE.md:82-84,154-160；app/mainwindow_settings.cpp |
+| 样式模板保存/应用/删除 | 模板复用 | 完整 | 模板含描边/阴影保存恢复，自动落盘 | USER_GUIDE.md:82-84,154-160；app/mainwindow_settings.cpp |
 | 歌名页跟随/不跟随最长行 | Electron 无此两档 | 已写未真机验 | Qt 新增；两档几何差异测试过，真机未验 | USER_GUIDE.md:145-153；tests/test_title_style.cpp |
 | 歌名页样式同步 | 字体/渐变/描边/阴影/滚动同步 | 已写未真机验 | 逐字段断言两档一致；渐变双处写 angle=315；真机未验 | CHANGELOG.md 歌名页样式条 |
 
@@ -83,8 +83,8 @@
 | 功能 | Electron 1.8.1 | Qt 0.1.0 状态 | 差异与缺口 | 依据 |
 |---|---|---|---|---|
 | 分页预览/翻页/缩放 | 逐页预览、选中放大 | 完整 | 0.2.0 左页列表+右所见即所得画布、双击/按钮放大弹层、缩放百分比、导航步骤序号胶囊；offscreen 截图 docs/screenshots-0.2.0 | USER_GUIDE.md:107-113 |
-| 预览背景图片/视频 | pvBg 背景图/视频循环 | 部分 | 0.2.0 预览背景图可选/清除/持久化并画进画布；背景视频与背景进导出仍无 | core/src/i18n.cpp pvBg*；app/ 无入口 |
-| 演示窗/输出屏幕演示 | 演示窗、多显示器、全屏 | 缺失 | 文案 key 已收，Qt 无演示窗功能；首启画布向导只是选画布尺寸，不等于演示输出 | core/src/i18n.cpp demo*；ELECTRON_RULES.md:390-397 |
+| 预览背景图片/视频 | pvBg 背景图/视频循环 | 完整 | 0.4.0 背景图+背景视频（Qt Multimedia 循环帧进画布、MP4/MOV、>100MB 不进包） | core/src/i18n.cpp pvBg*；app/ 无入口 |
+| 演示窗/输出屏幕演示 | 演示窗、多显示器、全屏 | 完整 | 0.4.0 选输出屏幕全屏演示，→/空格/点击翻页、Esc 退出、操作端同步 | core/src/i18n.cpp demo*；ELECTRON_RULES.md:390-397 |
 | 复制分页文本 | copyPaged 复制分页 | 完整 | 0.2.0 歌词菜单复制分页文本，ui020 测试 | UI_ALIGN.md:136,153 |
 
 ## 歌库
@@ -120,8 +120,8 @@
 | .pptx | 真实 OOXML | 已写未真机验 | 三重验证+python-pptx 读回；PowerPoint/WPS/手机真机未验 | RELEASE_CHECKLIST.md:64-65 |
 | .proTheme 各页分别文件 | 各页 .proTheme | 已写未真机验 | 7/7 回验；每份含 15 slide 口径与 application_version 7.11 待真机确认 | DECISIONS.md:100-110 |
 | .pro6 | Electron 有导出 pro6 | 缺失 | 用户决定砍掉，不做（有意缺失） | DECISIONS.md:24；UI_ALIGN.md:136 |
-| .probundle | Electron 有 probundle | 缺失 | Qt 无此导出 | UI_ALIGN.md:136,153 |
-| 背景图/视频进导出 | 预览背景写入导出 | 缺失 | 无预览背景功能，导出不含背景媒体（歌名页媒体引用为占位口径） | core/include/lyriccore/export_options.hpp:72-74 |
+| .probundle | Electron 有 probundle | 完整 | 0.4.0 Media/+PDF/+<歌名>.pro（+背景视频），zip 结构测试 | UI_ALIGN.md:136,153 |
+| 背景图/视频进导出 | 预览背景写入导出 | 完整 | 0.4.0 背景图进 .pptx、背景视频每页挂 .pro 并进 .probundle（≤100MB） | core/include/lyriccore/export_options.hpp:72-74 |
 | 四导出批量矩阵 | — | 完整 | 36 组合 144 文件回验 108/108+txt 36/36 | CHANGELOG.md 矩阵条 |
 
 ## 界面
@@ -134,7 +134,7 @@
 | 5 界面主题色值 | 27 CSS 变量/主题 | 完整 | 逐值对齐，49 格修正 | UI_ALIGN.md:13-73 |
 | 液态玻璃/渐变渲染 | backdrop blur+渐变 | 部分 | 数据齐全，渲染层为近似，未证真 blur/渐变 | UI_ALIGN.md:75-87,283-287；NOTES.md:142 |
 | 菜单六项 | 文件/歌词/编辑/视图/语言/帮助全项 | 完整 | 0.2.0 歌词/编辑补齐（清理三入口/复制分页/示例/撤销重做/剪切复制粘贴/查找替换）、视图缩放/全屏、帮助说明/日志/关于；快捷键齐 | USER_GUIDE.md:119-128；UI_ALIGN.md:136 |
-| 快捷键 | 菜单快捷键口径 | 部分 | 文档未声明快捷键对齐 | UI_ALIGN.md 菜单节 |
+| 快捷键 | 菜单快捷键口径 | 完整 | 菜单快捷键已声明：Ctrl+O/S/Return/F/H、F1/F5/F11、缩放 Ctrl+0 等 | UI_ALIGN.md 菜单节 |
 | app 内使用说明入口 | 帮助菜单 usage | 完整 | 0.2.0 帮助菜单使用说明对话框（五语简版，完整见 USER_GUIDE） | USER_GUIDE.md:128 |
 | 运行日志查看 | runlog 菜单+日志 | 完整 | 0.2.0 状态/错误事件进 core Logger，运行日志对话框查看 | core/include/lyriccore/log.hpp:5；UI_ALIGN.md:136 |
 
@@ -189,25 +189,25 @@
 
 | 功能 | Electron 1.8.1 | Qt 0.1.0 状态 | 差异与缺口 | 依据 |
 |---|---|---|---|---|
-| 文件导入读校对六开关 | 按当前六开关清理 | 部分 | app 导入传默认选项，不读校对页开关，改开关对文件导入不生效 | app/mainwindow_import.cpp importFile() |
-| 清理并分页直达清理强度 | 经三入口整理 | 部分 | runPipeline 只用 cleanText 子集，不经六开关与三入口 | app/mainwindow_import.cpp:172-197 |
-| 乱码清单明细 | 列原行/删掉内容/结果 | 部分 | Qt 只报删除处数，不列明细 | app/mainwindow_proof.cpp:67-73 |
-| 分页方式选项 | pageBy/mode/labelAsTag 按段落/标签成页 | 缺失 | 只有字数/行数/歌名页三控件 | app/mainwindow_split.cpp |
-| 描边/阴影/渐变/字距/段距/边距/大小写设置 | 全套设置项 | 缺失 | core 字段靠主题带入，界面无入口；charSpacing 成员未使用 | core/export_options.hpp:95-115；app 无入口 |
-| 歌名页单独字体/字号/颜色 | titleFont/titlePt/titleColor 等 | 缺失 | core 预留 TitleStyleOverride，界面无入口，全跟随全歌 | core/export_options.hpp:55-70 |
-| 选主题后字体页设置生效 | 个体改动优先 | 部分 | 导出时 applyTheme 覆盖字体页字体/颜色/粗斜/对齐/行距（字号除外） | app/mainwindow_import.cpp exportProTo |
-| 逐字格式界面完整度 | 颜色/粗/斜/倍率/字体 | 部分 | core 五字段贯通导出，界面只有颜色+粗体；逐字格式不入歌库 JSON | app/mainwindow_para.cpp:42-70 |
-| 逐页指定主题 | 逐页/歌名页分别指派、随歌保存 | 缺失 | Qt 全歌单主题，歌库 themes 字段只保留互通不写指派 | app/mainwindow_style.cpp:16-44 |
-| 主题形状几何 | gen-circle/diamond/bottom-bar 等形状 | 部分 | 34 主题只存文字参数，形状几何无实现，靠装饰五选一近似 | core/theme.hpp:7-50 |
-| 形状/逐行显示/段落名颜色快捷键/下一句 | shape/reveal/labelColors/labelHotKeys/下一句 | 缺失 | 仅 settings 字段保留，无渲染无界面 | core/settings.hpp:75-105 |
-| 样式模板描边阴影保存 | 模板含 stroke/shadow | 部分 | 保存不写描边、shadow 恒 null，应用不恢复 | app/mainwindow_style.cpp；mainwindow_settings.cpp:68-70 |
-| 设置预设界面 | 预设保存/应用/新歌预设/沿用 | 缺失 | core 预设已写，界面无入口；app 只持久化约 12 个键 | core/settings.hpp:147-195；app/mainwindow_settings.cpp:21-53 |
+| 文件导入读校对六开关 | 按当前六开关清理 | 完整 | 0.4.0 importFile 传 cleanOptions | app/mainwindow_import.cpp importFile() |
+| 清理并分页直达清理强度 | 经三入口整理 | 完整 | 0.4.0 runPipeline 经 cleanLyrics 六开关 | app/mainwindow_import.cpp:172-197 |
+| 乱码清单明细 | 列原行/删掉内容/结果 | 完整 | 0.4.0 原行/删掉/结果明细（校对页按钮） | app/mainwindow_proof.cpp:67-73 |
+| 分页方式选项 | pageBy/mode/labelAsTag 按段落/标签成页 | 完整 | 0.4.0 pageBy（字数+行数/只行数/只字数）/mode（段落/连续排满）/labelAsTag 控件+持久化 | app/mainwindow_split.cpp |
+| 描边/阴影/渐变/字距/段距/边距/大小写设置 | 全套设置项 | 完整 | 0.4.0 高级设置对话框全项贯通 .pro/.pptx/预览 | core/export_options.hpp:95-115；app 无入口 |
+| 歌名页单独字体/字号/颜色 | titleFont/titlePt/titleColor 等 | 完整 | 0.4.0 高级设置歌名页单独字体/颜色/粗斜/字号倍率 | core/export_options.hpp:55-70 |
+| 选主题后字体页设置生效 | 个体改动优先 | 完整 | 0.4.0 字体页改动标记优先，选新主题重置 | app/mainwindow_import.cpp exportProTo |
+| 逐字格式界面完整度 | 颜色/粗/斜/倍率/字体 | 完整 | 0.4.0 颜色/粗/斜/倍率/字体全控件；逐字格式仍不入歌库 JSON（与 Electron 一致口径待核） | app/mainwindow_para.cpp:42-70 |
+| 逐页指定主题 | 逐页/歌名页分别指派、随歌保存 | 完整 | 0.4.0 页列表右键逐页主题、随歌库 themes 保存/载入、导出逐页样式+主题形状 | app/mainwindow_style.cpp:16-44 |
+| 主题形状几何 | gen-circle/diamond/bottom-bar 等形状 | 完整 | 0.4.0 gen-* 10 主题形状几何进预览/.pro/.pptx（1920×1080 设计坐标缩放） | core/theme.hpp:7-50 |
+| 形状/逐行显示/段落名颜色快捷键/下一句 | shape/reveal/labelColors/labelHotKeys/下一句 | 完整 | 0.4.0 通用形状/逐行 ChildBuild/逐词滚动/段落名颜色快捷键/下一句全贯通 | core/settings.hpp:75-105 |
+| 样式模板描边阴影保存 | 模板含 stroke/shadow | 完整 | 0.4.0 保存/应用/持久化描边+阴影 | app/mainwindow_style.cpp；mainwindow_settings.cpp:68-70 |
+| 设置预设界面 | 预设保存/应用/新歌预设/沿用 | 完整 | 0.4.0 预设保存/应用/删除/新歌默认，core 预设口径+持久化 | core/settings.hpp:147-195；app/mainwindow_settings.cpp:21-53 |
 | 所见即所得渲染 | 画布预览主题/装饰/背景 | 完整 | 0.2.0 PreviewCanvas 按导出几何画主题色/字体/描边/阴影/渐变/装饰/背景图/逐字拼音/译文紧贴；主题形状几何仍见上行部分 | app/mainwindow_preview.cpp:17-95 |
-| .pro 转场/背景媒体/滚动设置 | 歌名页转场、媒体、滚动文本 | 部分 | core 已写，界面无入口，实际导出恒无转场无媒体不滚动 | core/export_options.hpp:15,36-44,72-131；app exportProTo |
-| .pro 分组快捷键/CCLI/timeline | A/C/S/D 快捷键等 | 部分 | 0.1.2 已补分组颜色+快捷键（主歌A/主歌二S/主歌三D/副歌C/桥段B/预副歌P/结尾O）；CCLI/timeline/arrangement 仍无 | core/pro_export.cpp 分组节 |
-| 保存捕获主题/歌名页样式 | themes/titlePage/titleStyles 随歌保存 | 部分 | Qt 保存只写歌名/歌手/歌词，不捕获三项（导入的能保留） | app/mainwindow_library.cpp:53-95 |
-| 删分类保护/歌曲归类入口 | 子树有歌拒绝删、归类 | 部分 | Qt 直接删并剥离分类 id，与 Electron 相反；归类无界面入口 | app/mainwindow_library.cpp:99-111 |
-| 文件夹导出格式选择 | txt/pro/pptx 可选 | 部分 | core 支持三格式，界面写死 txt | app/mainwindow_library.cpp:273-296 |
+| .pro 转场/背景媒体/滚动设置 | 歌名页转场、媒体、滚动文本 | 完整 | 0.4.0 高级设置转场/歌名页媒体/滚动文本入口贯通导出 | core/export_options.hpp:15,36-44,72-131；app exportProTo |
+| .pro 分组快捷键/CCLI/timeline | A/C/S/D 快捷键等 | 部分 | 分组颜色+快捷键+CCLI 写出/导入（0.4.0）；timeline/arrangement 仍无 | core/pro_export.cpp 分组节 |
+| 保存捕获主题/歌名页样式 | themes/titlePage/titleStyles 随歌保存 | 完整 | 0.4.0 保存捕获 themes/titlePage/titleStyles，载入恢复 | app/mainwindow_library.cpp:53-95 |
+| 删分类保护/歌曲归类入口 | 子树有歌拒绝删、归类 | 完整 | 0.4.0 子树有歌拒绝删；归类按钮+右键归类 | app/mainwindow_library.cpp:99-111 |
+| 文件夹导出格式选择 | txt/pro/pptx 可选 | 完整 | 0.4.0 txt/pro/pptx 下拉可选 | app/mainwindow_library.cpp:273-296 |
 | LRCLIB/Musixmatch/中央库来源 | 多来源候选入共识 | 完整 | 0.3.0 LRCLIB 直连+备用兜底、Musixmatch 有密钥查、中央库注入基址查，全部入共识池 | SEARCH_ALIGN.md:81-84,115-117 |
 | 共识增量/译文对跨语言比对 | 增量到达、跨语言比对 | 部分 | 聚类已对齐，增量/分帧/译文对/中央库纳入未搬 | SEARCH_ALIGN.md:76-117 |
 | OCR 语言包数量 | 29 个语言包+Paddle+云端 | 部分 | 随包 chi_sim+eng + 12 包可选下载清单（繁/日/韩/西文等）；非 29 包随包、无 Paddle/云端 | OCR_PACKAGING.md:151-169 |
@@ -236,14 +236,14 @@
 | 功能 | 状态 | 说明 |
 |---|---|---|
 | 拖放文件导入 | 完整 | 0.2.0 dragEnter/drop 导入文本/字幕/图片/PDF/歌库 json，ui020 测试 |
-| 业务右键菜单 | 部分 | 文本框有系统右键；页列表/歌库/段落无业务右键菜单 |
+| 业务右键菜单 | 完整 | 0.4.0 页列表（放大/演示/逐页主题/复制）、歌库（载入/归类/删除）、段落（移动/删除） |
 | 文件关联/双击打开 | 完整 | 0.3.0 命令行参数+Mac QFileOpenEvent 打开；NSIS 注册 ProgId/OpenWithProgids、Mac Info.plist 文档类型；真机安装未验 |
 | 最近文件 | 完整 | 0.2.0 文件菜单最近文件（10 条，导入/导出记录，持久化，可清除） |
 | 编辑器查找/替换 | 完整 | 0.2.0 编辑菜单查找/替换对话框（Ctrl+F/Ctrl+H，全部替换计数） |
 | 窗口状态记忆 | 完整 | 0.2.0 geometry/state+显式宽高/最大化存取，ui020 测试 |
-| 高 DPI 缩放 | 部分 | Qt 自动缩放，Win/Mac 真机未验，图标小尺寸已修 |
-| 无障碍 | 部分 | 控件有文本标签；无 accessibleName/键盘全流程核对 |
-| 离线行为 | 部分 | 本地导入/分页/导出/歌库离线可用；搜索/翻译/更新需网络，降级文案有 |
+| 高 DPI 缩放 | 已写未真机验 | 0.4.0 PassThrough 取整策略；Win/Mac 125%/150% 真机未验 |
+| 无障碍 | 完整 | 0.4.0 accessibleName 全控件+键盘流程（Tab 顺序/演示窗方向键） |
+| 离线行为 | 完整 | 本地导入/分页/导出/歌库/演示离线可用；搜索/翻译/更新需网络有降级文案 |
 | 崩溃恢复/草稿自动保存 | 完整 | 0.3.0 输入防抖落 draft.json，启动无文件参数时恢复并提示 |
 | 打印 | 完整 | 0.3.0 文件菜单打印歌词（QPrintDialog）+打印到 PDF 验证 |
 | 系统托盘/多窗口 | 待核 | Electron 与 Qt 均未见实现证据，不计缺口，界面对齐时确认 |

@@ -85,7 +85,7 @@
 
 ### 7. Translate · Pinyin
 
-- Translate the current lyrics. Target languages: English, Japanese, Korean, Traditional Chinese.
+- Translate the current lyrics. 14 target languages (English, Japanese, Korean, Traditional Chinese and more).
 - Direct connection first; if that fails, the backup route is used.
 - When the service explicitly refuses (for example a wrong key), the backup route is not used.
 - The real translation service is pending real-device verification.
@@ -173,3 +173,15 @@ Menu order follows the app itself: File, Lyrics, Edit, View, Language, Help.
 - On Mac, right-click the app and choose "Open" the first time.
 - A Mac "damaged" message is usually the quarantine flag: run `xattr -cr` with the app path in Terminal, then right-click to open.
 - Real-device installation and rendering on Windows and Mac are pending verification.
+
+## New in 0.4.0
+
+- Advanced settings (Lyrics menu): stroke, shadow, gradient, character/paragraph spacing, margins, case transform, separate title font, background shape, line-by-line reveal, next line, section label colors/hotkeys, transition, media, scrolling text, CCLI.
+- Per-page theme: right-click a page in the preview list and choose its theme; saved with the song in the library.
+- Import/export: import .pro, import theme styles, export .probundle from the File menu.
+- Background video: pick an MP4/MOV in the View menu; it loops in preview and is bundled on export (over 100 MB it is left out of .probundle).
+- Present: View menu "Present" or F5; choose the output screen, full-screen paging, Esc to exit.
+- Semantic check: typo suggestions only, never auto-applied.
+- Settings presets: save/apply/delete, with a new-song default.
+- Pagination modes: by chars+lines / lines only / chars only, by section / continuous fill, section label as tag on/off.
+- Offline: import, pagination, export, library and presenting work offline; search, translation and updates need a network.

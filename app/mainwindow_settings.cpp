@@ -49,6 +49,37 @@ bool MainWindow::saveSettingsNow() {
     st.remove(QStringLiteral("tqQtCanvasH"));
   }
   st.setValue(QStringLiteral("tqExportFolderPath"), dir);
+  // 0.4.0：高级设置/预设/逐页主题/背景视频/导入主题
+  st.setValue(QStringLiteral("tqQtAdvSettings"),
+              QString::fromUtf8(adv_.serialize(-1)));
+  st.setValue(QStringLiteral("tqSettingsPresets"),
+              QString::fromUtf8(lyriccore::serializePresets(presets_, -1)));
+  st.setValue(QStringLiteral("tqQtNewSongPreset"), newSongPreset_);
+  {
+    QStringList pts;
+    for (const auto& [idx, id] : pageThemes_)
+      pts << QString::number(idx) + "=" + id;
+    st.setValue(QStringLiteral("tqQtPageThemes"), pts);
+  }
+  st.setValue(QStringLiteral("tqQtPreviewBgVideo"), previewBgVideoPath_);
+  {
+    lyriccore::JsonValue arr = lyriccore::JsonValue::makeArray();
+    for (const auto& t : importedThemes_) {
+      lyriccore::JsonValue o = lyriccore::JsonValue::makeObject();
+      o.set("id", lyriccore::JsonValue(t.id));
+      o.set("name", lyriccore::JsonValue(t.name));
+      o.set("fontFamily", lyriccore::JsonValue(t.fontFamily));
+      o.set("size", lyriccore::JsonValue(t.size));
+      o.set("colorHex", lyriccore::JsonValue(t.colorHex));
+      o.set("bold", lyriccore::JsonValue(t.bold));
+      o.set("italic", lyriccore::JsonValue(t.italic));
+      o.set("strokeWidth", lyriccore::JsonValue(t.strokeWidth));
+      o.set("strokeColorHex", lyriccore::JsonValue(t.strokeColorHex));
+      arr.arrayValue.push_back(o);
+    }
+    st.setValue(QStringLiteral("tqQtImportedThemes"),
+                QString::fromUtf8(lyriccore::stringifyJson(arr, -1)));
+  }
   // 0.2.0：最近文件/预览背景/窗口状态记忆
   st.setValue(QStringLiteral("tqQtRecentFiles"), recentFiles_);
   st.setValue(QStringLiteral("tqQtAiProvider"), aiProviderId_);
@@ -82,7 +113,10 @@ bool MainWindow::saveSettingsNow() {
     putB("bold", t.bold); putB("italic", t.italic); putS("align", t.align);
     putN("lh", t.lh); putN("strokeW", t.strokeW);
     putS("strokeColor", t.strokeColor);
-    style.set("shadow", lyriccore::JsonValue());
+    if (t.shadowJson) {
+      auto v = lyriccore::parseJson(*t.shadowJson);
+      style.set("shadow", v ? *v : lyriccore::JsonValue());
+    } else style.set("shadow", lyriccore::JsonValue());
     lyriccore::JsonValue o = lyriccore::JsonValue::makeObject();
     o.set("id", lyriccore::JsonValue(t.id));
     o.set("name", lyriccore::JsonValue(t.name));
@@ -183,6 +217,8 @@ bool MainWindow::loadSettingsNow() {
           getB("bold", t.bold); getB("italic", t.italic);
           getS("align", t.align); getN("lh", t.lh);
           getN("strokeW", t.strokeW); getS("strokeColor", t.strokeColor);
+          if (auto* x = stl->find("shadow"); x && x->isObject())
+            t.shadowJson = lyriccore::stringifyJson(*x, -1);
         }
         if (!t.name.empty()) templates_.push_back(t);
       }
@@ -212,6 +248,61 @@ bool MainWindow::loadSettingsNow() {
   if (winW >= 640 && winH >= 480) resize(winW, winH);
   if (st.value(QStringLiteral("tqQtWinMax")).toString() == "1")
     setWindowState(windowState() | Qt::WindowMaximized);
+  // 0.4.0 恢复
+  if (st.contains(QStringLiteral("tqQtAdvSettings"))) {
+    if (auto s = lyriccore::Settings::parse(
+            st.value(QStringLiteral("tqQtAdvSettings")).toString()
+                .toUtf8().toStdString()))
+      adv_ = *s;
+  }
+  presets_ = lyriccore::parsePresets(
+      st.value(QStringLiteral("tqSettingsPresets")).toString()
+          .toUtf8().toStdString());
+  newSongPreset_ = st.value(QStringLiteral("tqQtNewSongPreset")).toString();
+  pageThemes_.clear();
+  for (const QString& pt :
+       st.value(QStringLiteral("tqQtPageThemes")).toStringList()) {
+    const int eq = pt.indexOf('=');
+    if (eq > 0) pageThemes_[pt.left(eq).toInt()] = pt.mid(eq + 1);
+  }
+  if (auto v = lyriccore::parseJson(
+          st.value(QStringLiteral("tqQtImportedThemes")).toString()
+              .toUtf8().toStdString());
+      v && v->isArray()) {
+    importedThemes_.clear();
+    for (const auto& item : v->arrayValue) {
+      if (!item.isObject()) continue;
+      lyriccore::ThemeStyle t;
+      auto gs = [&](const char* k, std::string& dst) {
+        if (auto* x = item.find(k); x && x->isString()) dst = x->stringValue;
+      };
+      auto gn = [&](const char* k, double& dst) {
+        if (auto* x = item.find(k); x && x->isNumber()) dst = x->numberValue;
+      };
+      auto gb = [&](const char* k, bool& dst) {
+        if (auto* x = item.find(k); x && x->isBool()) dst = x->boolValue;
+      };
+      gs("id", t.id); gs("name", t.name); gs("fontFamily", t.fontFamily);
+      t.fontName = t.fontFamily;
+      gn("size", t.size); gs("colorHex", t.colorHex);
+      gb("bold", t.bold); gb("italic", t.italic);
+      gn("strokeWidth", t.strokeWidth); gs("strokeColorHex", t.strokeColorHex);
+      t.hasShadow = false;
+      if (!t.id.empty()) {
+        importedThemes_.push_back(t);
+        if (themeList_) {
+          auto* it = new QListWidgetItem(QString::fromUtf8(t.name), themeList_);
+          it->setData(Qt::UserRole, QString::fromUtf8(t.id));
+        }
+      }
+    }
+  }
+  {
+    const QString bgv =
+        st.value(QStringLiteral("tqQtPreviewBgVideo")).toString();
+    if (!bgv.isEmpty() && QFile::exists(bgv))
+      setPreviewBackgroundVideo(bgv);
+  }
   refreshLibraryUi();
   refreshPreviewCanvas();
   autoSaveEnabled_ = true;

@@ -27,27 +27,43 @@ std::vector<Page> paginate(const Song& song, const PaginateOptions& opt) {
     }
     pages.push_back(p);
   }
+  const bool byLines = opt.pageBy != "chars";
+  const bool byChars = opt.pageBy != "lines";
+  const bool flow = opt.mode == "flow";
+  Page cur; int chars = 0;
+  auto flush = [&] {
+    if (!cur.lines.empty()) pages.push_back(cur);
+    cur = Page{}; chars = 0;
+  };
   for (const auto& sec : song.sections) {
-    Page cur; cur.sectionName = sec.name; cur.format = sec.format; int chars = 0;
-    auto flush = [&]{ if (!cur.lines.empty()) pages.push_back(cur); cur = Page{}; cur.sectionName = sec.name; cur.format = sec.format; chars = 0; };
-    for (const auto& ln : sec.lines) {
+    if (!flow) flush();
+    if (cur.lines.empty()) { cur.sectionName = sec.name; cur.format = sec.format; }
+    // labelAsTag=false：段落名作正文首行（计入行数/字数）
+    std::vector<Line> secLines = sec.lines;
+    if (!opt.labelAsTag && !sec.name.empty()) {
+      Line lab; lab.text = sec.name;
+      secLines.insert(secLines.begin(), lab);
+    }
+    for (const auto& ln : secLines) {
       std::string t = trim(ln.text);
       if (t.empty()) continue;
       int c = static_cast<int>(charCount(t));
       bool full = !cur.lines.empty() &&
-        (static_cast<int>(cur.lines.size()) >= opt.maxLinesPerPage || chars + c > opt.maxCharsPerPage);
-      if (full) flush();
+        ((byLines && static_cast<int>(cur.lines.size()) >= opt.maxLinesPerPage) ||
+         (byChars && chars + c > opt.maxCharsPerPage));
+      if (full) {
+        flush();
+        cur.sectionName = sec.name; cur.format = sec.format;
+      }
+      if (cur.lines.empty()) { cur.sectionName = sec.name; cur.format = sec.format; }
       cur.lines.push_back(t);
-      cur.translations.push_back(trim(ln.translation));  // 与 lines 平行透传
-      // 逐字格式平行透传：ln.charFormats 与未 trim 的 ln.text 码点平行，
-      // 按 trim 去掉的首尾空白码点数切片，保持与 t 码点对齐；源格式
-      // 缺项/长度不齐时缺位补 nullopt（继承），全无格式则内层为空。
+      cur.translations.push_back(trim(ln.translation));
       std::vector<std::optional<CharFormat>> fmts;
       if (!ln.charFormats.empty()) {
         auto cps = decodeUtf8(ln.text);
         auto ws = [](char32_t ch) {
           return ch == ' ' || ch == '\t' || ch == '\r' || ch == '\n' ||
-                 ch == 0x3000 || ch == 0x00A0;  // 与 utf8::trim 同口径
+                 ch == 0x3000 || ch == 0x00A0;
         };
         size_t b = 0, e = cps.size();
         while (b < e && ws(cps[b])) ++b;
@@ -59,8 +75,8 @@ std::vector<Page> paginate(const Song& song, const PaginateOptions& opt) {
       cur.charFormats.push_back(fmts);
       chars += c;
     }
-    flush();
   }
+  flush();
   return pages;
 }
 double maxCharSizeScale(

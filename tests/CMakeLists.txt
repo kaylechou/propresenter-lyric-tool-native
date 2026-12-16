@@ -174,3 +174,21 @@ if(TARGET mainwindow)
       LABELS "services030;services;search;translate;connection;app;library;import")
   endif()
 endif()
+
+# 0.4.0 收尾批 core（语义/导入/probundle/拆页模式/形状/逐行/CCLI/逐页主题）
+add_executable(test040_tests test_040.cpp)
+target_link_libraries(test040_tests PRIVATE lyriccore)
+add_test(NAME test040_tests COMMAND test040_tests)
+set_tests_properties(test040_tests PROPERTIES
+  LABELS "core;export-pro;export-pptx;import;theme")
+if(TARGET mainwindow)
+  find_package(Qt6 COMPONENTS Test QUIET)
+  if(Qt6Test_FOUND)
+    add_executable(test040_app_tests test_040_app.cpp)
+    target_link_libraries(test040_app_tests PRIVATE mainwindow Qt6::Test)
+    add_test(NAME test040_app_tests COMMAND test040_app_tests)
+    set_tests_properties(test040_app_tests PROPERTIES
+      ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+      LABELS "connection;app;library;settings;export-pro;export-pptx;import")
+  endif()
+endif()

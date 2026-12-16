@@ -4,6 +4,8 @@
 #include "lyriccore/rtf.hpp"  // Rgb / TextAlign / TextShadow
 #include <optional>
 #include <string>
+#include <cstdint>
+#include <map>
 #include <vector>
 namespace lyriccore {
 // 导出 options 独立头（ARCHITECTURE.md §8-C1 解耦）：ProOptions/PptxOptions
@@ -84,6 +86,41 @@ struct MediaRef {
   std::string displayName;    // Action.name + slide label；空则由文件名推导
                               // （视频去扩展名、音频保留全名，照样件）
 };
+
+// 0.4.0 收尾：逐页主题样式覆盖（app 按主题 id 解析后填入；未设项继承全歌）
+struct PageStyleOverride {
+  std::optional<std::string> fontName, fontFamily;
+  std::optional<Rgb> color;
+  std::optional<std::optional<TextGradient>> gradient;
+  std::optional<Rgb> strokeColor;
+  std::optional<double> strokeWidthAt720;
+  std::optional<bool> bold, italic;
+  std::optional<TextAlign> align;
+  std::optional<double> lineHeight;
+  std::optional<std::optional<TextShadow>> shadow;
+  std::string themeId;  // 主题形状几何按此 id（gen-*）
+};
+// 通用背景形状 + 逐行显示 + 下一句 + 版权（Electron shape*/revealMode/
+// nextLine/CCLI 口径）
+struct ShapeSettings {
+  std::string kind = "none";  // none/rect/round/ellipse/triangle/rtriangle/diamond/star/polygon/arrow
+  Rgb fill{0,0,0};
+  double fillAlpha = 0.5;
+  bool strokeOn = true;
+  double strokeW = 3;
+  Rgb strokeColor{1,1,1};
+  int strokeStyle = 0;  // 0实线 1方虚线 2短虚线 3长虚线
+  std::string pos = "text";  // text/full/bottom/top
+  double round = 0.2;
+  int sides = 6;
+  double w = 0, h = 0;  // 0=随文本块
+};
+struct CcliSettings {
+  std::string author, artist, songTitle, publisher;
+  int year = 0, number = 0;
+  bool empty() const { return author.empty() && artist.empty() &&
+    songTitle.empty() && publisher.empty() && year == 0 && number == 0; }
+};
 struct ProOptions {
   double canvasW = kCanvasBaseW, canvasH = kCanvasBaseH;  // 画布随输出屏幕
   // 首次设置/设置里改画布后统一入口：只换画布尺寸，字号/装饰/防溢出
@@ -128,6 +165,20 @@ struct ProOptions {
                                      // false=歌名页几何基准按自身文本计算，
                                      // 其余页仍全歌统一；样式两档都同步
   TitleStyleOverride titleStyle;     // 歌名页单独覆盖（默认全未设 = 全同步）
+  // 0.4.0
+  double charSpacing = 0;       // 字距（kerning，画布单位）
+  double paraSpacing = 0;       // 段距（行间额外，720 基准）
+  double marginL = 0, marginT = 0, marginR = 0, marginB = 0;  // 边距（720 基准）
+  int textTransform = 0;        // 0无 1全大写 2全小写 3首字母大写
+  double titleSizeScale = 1.0;  // 歌名页字号倍率（单独字号入口）
+  ShapeSettings shape;
+  std::string revealMode = "none";  // none/line/word
+  bool showNextLine = false;        // 下一句小字（页底）
+  std::map<std::string, Rgb> labelColors;
+  std::map<std::string, std::string> labelHotKeys;
+  std::map<int, PageStyleOverride> pageStyles;  // 页序(0基,含歌名页)->覆盖
+  CcliSettings ccli;
+  std::optional<MediaRef> backgroundMedia;  // 背景视频：每页挂载
   std::optional<MediaRef> media;                     // 只挂歌名页 cue；无则行为不变
 };
 struct PptxOptions {
@@ -162,5 +213,17 @@ struct PptxOptions {
   bool titleFollowsSongRule = true;  // 歌名页跟随整首最长行规则（默认一致）；
                                      // false=歌名页按自身文本计算，其余页仍全歌统一
   std::vector<std::vector<std::string>> translations;
+  // 0.4.0
+  double charSpacing = 0;
+  double paraSpacing = 0;
+  double marginL = 0, marginT = 0, marginR = 0, marginB = 0;
+  int textTransform = 0;
+  double titleSizeScale = 1.0;
+  ShapeSettings shape;
+  bool showNextLine = false;
+  std::map<int, PageStyleOverride> pageStyles;
+  std::vector<uint8_t> backgroundImage;  // 背景图字节（png/jpg）
+  std::string backgroundImageExt;        // png/jpg
+  std::optional<TextGradient> gradient;
 };
 }  // namespace lyriccore

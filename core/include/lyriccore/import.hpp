@@ -254,4 +254,6 @@ std::string ocrPackDownloadUrl(const std::string& code);
 // 渲染页图后 recognize）；加密 PDF 不转（明确报错）。
 bool pdfShouldFallbackToOcr(const PdfTextResult& r);
 
+// 裸 DEFLATE 解压（zip deflate 条目复用 PDF 的 inflate 实现，0.4.0）
+bool inflateRaw(const uint8_t* data, size_t size, std::string* out);
 }  // namespace lyriccore

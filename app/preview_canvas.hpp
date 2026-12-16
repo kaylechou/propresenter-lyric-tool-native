@@ -27,12 +27,23 @@ class PreviewCanvas : public QWidget {
     int align = 2;  // 0左 1右 2居中
     double zoom = 1.0;
     QString emptyText;
+    // 0.4.0：主题形状几何/通用形状/下一句（与导出同一口径）
+    QString themeId;
+    QString shapeKind = QStringLiteral("none");
+    QString shapeFill = QStringLiteral("#000000");
+    double shapeFillAlpha = 0.5;
+    bool shapeStrokeOn = true;
+    double shapeStrokeW = 3;
+    QString shapeStrokeColor = QStringLiteral("#ffffff");
+    QString shapePos = QStringLiteral("text");
+    QString nextLine;
   };
   void setPage(const lyriccore::Page* page, const lyriccore::ThemeStyle* theme,
                lyriccore::DecorationKind decoration,
                lyriccore::CanvasSize canvas, const Options& opt);
   void clearPage(const QString& emptyText);
   bool setBackgroundImage(const QString& path);  // 空=清除；读不到返回 false
+  void setBackgroundFrame(const QPixmap& frame);  // 背景视频帧（空=清除）
   QString backgroundPath() const { return bgPath_; }
   bool hasPage() const { return hasPage_; }
   QSize sizeHint() const override { return QSize(880, 495); }
@@ -46,5 +57,6 @@ class PreviewCanvas : public QWidget {
   lyriccore::CanvasSize canvas_{};
   Options opt_;
   QPixmap bg_;
+  QPixmap bgFrame_;
   QString bgPath_;
 };

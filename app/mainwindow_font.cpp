@@ -36,24 +36,24 @@ auto* colorEdit = new QLineEdit(page); colorEdit->setObjectName("textColorEdit")
 colorEdit->setText(textColorHex_);
 colorEdit->setPlaceholderText(QStringLiteral("文字颜色 #rrggbb"));
 connect(colorEdit, &QLineEdit::textChanged, this,
-        [this](const QString& t){ textColorHex_ = t.trimmed(); });
+        [this](const QString& t){ textColorHex_ = t.trimmed(); fontPageTouched_ = true; });
 auto* boldCheck = new QCheckBox(QStringLiteral("粗体"), page);
 boldCheck->setObjectName("boldCheck"); boldCheck->setChecked(bold_);
-connect(boldCheck, &QCheckBox::toggled, this, [this](bool on){ bold_ = on; });
+connect(boldCheck, &QCheckBox::toggled, this, [this](bool on){ bold_ = on; fontPageTouched_ = true; });
 auto* italicCheck = new QCheckBox(QStringLiteral("斜体"), page);
 italicCheck->setObjectName("italicCheck"); italicCheck->setChecked(italic_);
-connect(italicCheck, &QCheckBox::toggled, this, [this](bool on){ italic_ = on; });
+connect(italicCheck, &QCheckBox::toggled, this, [this](bool on){ italic_ = on; fontPageTouched_ = true; });
 auto* alignCombo = new QComboBox(page); alignCombo->setObjectName("alignCombo");
 alignCombo->addItems({QStringLiteral("左对齐"), QStringLiteral("右对齐"),
                       QStringLiteral("居中")});
 alignCombo->setCurrentIndex(align_);
 connect(alignCombo, &QComboBox::currentIndexChanged, this,
-        [this](int i){ align_ = i; });
+        [this](int i){ align_ = i; fontPageTouched_ = true; });
 auto* lhSpin2 = new QDoubleSpinBox(page); lhSpin2->setObjectName("lineHeightSpin");
 lhSpin2->setRange(0.5, 3.0); lhSpin2->setSingleStep(0.1);
 lhSpin2->setValue(lineHeight_); lhSpin2->setPrefix(QStringLiteral("行距倍数 "));
 connect(lhSpin2, &QDoubleSpinBox::valueChanged, this,
-        [this](double v){ lineHeight_ = v; });
+        [this](double v){ lineHeight_ = v; fontPageTouched_ = true; });
 pl->addWidget(colorEdit); pl->addWidget(boldCheck); pl->addWidget(italicCheck);
 pl->addWidget(alignCombo); pl->addWidget(lhSpin2);
 pl->addStretch();
@@ -83,6 +83,7 @@ static const QStringList kRec = {
 return kRec.contains(family.trimmed(), Qt::CaseInsensitive);
 }
 void MainWindow::setFontFamily(const QString& family) {
+fontPageTouched_ = true;
 // 界面显示中文名（微软雅黑），内部/导出仍用英文 family 名
 QString fam = QString::fromUtf8(lyriccore::fontFamilyFromDisplay(
     family.trimmed().toUtf8().toStdString()));

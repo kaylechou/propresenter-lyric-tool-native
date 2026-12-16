@@ -119,6 +119,28 @@ mkAction(fileMenu, "menuExportProTheme",
       this, uiTr(QStringLiteral("qt.chooseExportDir")));
   if (!dir.isEmpty()) exportProThemeTo(dir);
 });
+mkAction(fileMenu, "menuImportPro", QStringLiteral("导入.pro…"),
+         QKeySequence(), [this] {
+  const QString path = QFileDialog::getOpenFileName(
+      this, QStringLiteral("导入 ProPresenter 文件"), QString(),
+      QStringLiteral("ProPresenter (*.pro)"));
+  if (!path.isEmpty()) importProFile(path);
+});
+mkAction(fileMenu, "menuImportProTheme", QStringLiteral("导入主题样式…"),
+         QKeySequence(), [this] {
+  const QString path = QFileDialog::getOpenFileName(
+      this, QStringLiteral("导入主题样式"), QString(),
+      QStringLiteral("ProPresenter Theme (*.proTheme *.protheme)"));
+  if (!path.isEmpty()) importProThemeFile(path);
+});
+mkAction(fileMenu, "menuExportProBundle", QStringLiteral("导出.probundle…"),
+         QKeySequence(), [this] {
+  const QString path = QFileDialog::getSaveFileName(
+      this, QStringLiteral("导出 .probundle"),
+      titleEdit_->text() + QStringLiteral(".probundle"),
+      QStringLiteral("ProPresenter Bundle (*.probundle)"));
+  if (!path.isEmpty()) exportProBundleTo(path);
+});
 mkAction(fileMenu, "menuPrint", QStringLiteral("打印歌词…"),
          QKeySequence::Print, [this] { printLyrics(); });
 fileMenu->addSeparator();
@@ -142,6 +164,15 @@ mkAction(lyricsMenu, "menuCopyPaged", QStringLiteral("复制分页文本"),
 mkAction(lyricsMenu, "menuSaveLibrary", QStringLiteral("保存当前歌到歌库"),
          QKeySequence(Qt::CTRL | Qt::Key_S),
          [this] { saveCurrentToLibrary(); });
+mkAction(lyricsMenu, "menuSemantic", QStringLiteral("疑似错字检查"),
+         QKeySequence(), [this] {
+           runSemanticCheck();
+           createSemanticDialog()->exec();
+         });
+mkAction(lyricsMenu, "menuAdvanced", QStringLiteral("高级设置…"),
+         QKeySequence(), [this] { createAdvancedSettingsDialog()->exec(); });
+mkAction(lyricsMenu, "menuPresets", QStringLiteral("设置预设…"),
+         QKeySequence(), [this] { createPresetsDialog()->exec(); });
 mkAction(lyricsMenu, "menuDemo", QStringLiteral("载入示例"),
          QKeySequence(), [this] { loadDemoSong(); });
 // 编辑菜单（原空项补齐）：撤销/重做/剪切/复制/粘贴/全选作用于
@@ -189,6 +220,20 @@ mkAction(viewMenu, "menuZoomOut", QStringLiteral("预览缩小"),
 mkAction(viewMenu, "menuZoomReset", QStringLiteral("预览缩放重置"),
          QKeySequence(Qt::CTRL | Qt::Key_0),
          [this] { setPreviewZoom(1.0); });
+mkAction(viewMenu, "menuPresent", QStringLiteral("演示（输出屏幕）…"),
+         QKeySequence(Qt::Key_F5),
+         [this] { createPresentDialog()->exec(); });
+mkAction(viewMenu, "menuBgVideo", QStringLiteral("预览背景视频…"),
+         QKeySequence(), [this] {
+  const QString path = QFileDialog::getOpenFileName(
+      this, QStringLiteral("选择背景视频"), QString(),
+      QStringLiteral("Video (*.mp4 *.mov)"));
+  if (!path.isEmpty()) setPreviewBackgroundVideo(path);
+});
+mkAction(viewMenu, "menuBgVideoToggle", QStringLiteral("背景视频播放/暂停"),
+         QKeySequence(), [this] { toggleBackgroundVideo(); });
+mkAction(viewMenu, "menuBgVideoClear", QStringLiteral("清除背景视频"),
+         QKeySequence(), [this] { setPreviewBackgroundVideo(QString()); });
 mkAction(viewMenu, "menuFullScreen", QStringLiteral("全屏"),
          QKeySequence(Qt::Key_F11), [this] { toggleFullScreen(); });
 auto* langMenu = menuBar()->addMenu(QStringLiteral("语言"));
@@ -260,6 +305,7 @@ for (const char* n : {"zhSizeSpin", "lineHeightSpin"})
   if (auto* sp = findChild<QDoubleSpinBox*>(QLatin1String(n)))
     connect(sp, &QDoubleSpinBox::valueChanged, this,
             [this](double) { scheduleAutoSave(); });
+setupContextMenusAndAccessibility();
 retranslateUi();
 }
 

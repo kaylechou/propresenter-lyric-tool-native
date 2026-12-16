@@ -1,6 +1,7 @@
 // Qt Widgets 入口：界面与 core 的连接在 MainWindow（前后端连接层）。
 #include <QApplication>
 #include <QFileOpenEvent>
+#include <QGuiApplication>
 #include "mainwindow.hpp"
 
 // macOS 双击文件打开走 QFileOpenEvent（文件关联见 Info.plist）。
@@ -19,6 +20,10 @@ class LyricApplication : public QApplication {
 };
 
 int main(int argc, char** argv) {
+  // 高 DPI：Qt6 默认开启高 DPI 缩放；取整策略 PassThrough 避免 125%/150%
+  // 缩放下界面发虚/错位（须在 QApplication 构造前设置）。
+  QGuiApplication::setHighDpiScaleFactorRoundingPolicy(
+      Qt::HighDpiScaleFactorRoundingPolicy::PassThrough);
   LyricApplication app(argc, argv);
   QApplication::setOrganizationName(QStringLiteral("JK SPACE"));
   QApplication::setApplicationName(QStringLiteral("Pro Pages tool"));
