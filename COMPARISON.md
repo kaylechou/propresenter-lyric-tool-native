@@ -1,12 +1,12 @@
-# Qt 版 0.4.0 与 Electron 1.8.1 功能对照表（0.1.0 基线，0.4.0 收尾批更新）
+# Qt 版 1.0.0 与 Electron 1.8.1 功能对照表（0.1.0 基线，1.0.0 集成发版更新）
 
 > 2026-12-16 实读 qt-native 全部文档与代码后逐项核对。状态四档：**完整**（代码+本机/CI 测试）／**部分**（有但不全）／**缺失**（没有入口或未接）／**已写未真机验**（本机/CI 验过，Win/Mac/ProPresenter/PowerPoint 真机未验）。字节一致不等于渲染正确。
 
 ## 汇总
 
-共 122 项：完整 83、部分 17、缺失 2、已写未真机验 20。（0.3.0 服务批后 55/35/13/19；0.4.0 收尾批：缺失→完整 11 项、部分→完整 17 项、部分→已写未真机验 1 项。剩余缺失：登录后抓歌词源、.pro6（用户决定砍掉）；剩余部分多为生产端点未定案/真机/母语校对/签名分发，见各行）
+共 122 项：完整 86、部分 6、缺失 1、已写未真机验 29（另系统托盘/多窗口 1 项待核不计）。（0.4.0 后 83/17/2/20；1.0.0 四批+集成：搜索备用/更新选线/共识增量部分→已写未真机验，登录抓取缺失→已写未真机验，其余行状态随四批更新。剩余缺失仅 .pro6（用户决定砍掉）；剩余部分为 OCR 多引擎/扫描 PDF 随包、五语母语校对等，见各行）
 
-结论：Qt 0.1.0 不是 Electron 1.8.1 的功能等价版。core 层（清理/分页/拼音/装饰/四导出/34 主题/五语数据）对齐度高且有新增铁律；实质缺口在搜索正文抓取、GitHub 同步/共享歌库、AI 翻译多提供方、预览背景/演示窗、菜单空项、设置自动落盘不完整；全部导出与界面渲染未真机验证。
+结论：Qt 1.0.0 功能面已基本补齐 Electron 1.8.1（缺失仅用户决定砍掉的 .pro6）；剩余部分多为随包分发（Paddle/云端 OCR、pdftoppm）与母语校对，最大未验面仍是 Win/Mac/ProPresenter/PowerPoint 真机与真实服务接口。
 
 
 ## 导入
@@ -16,8 +16,8 @@
 | 粘贴/剪贴板粘贴/清空 | 粘贴歌词、剪贴板、清空 | 完整 | 界面入口已接，连接测试覆盖 | USER_GUIDE.md:22-33；app/mainwindow_import.cpp |
 | 文本/字幕文件导入 | txt/md/srt/vtt/lrc/ass，内容识别 | 完整 | 多格式解析与对齐测试通过 | README.md:30；tests/test_import.cpp |
 | 文件编码 | UTF-8/UTF-16/GBK 等 | 完整 | Windows 中文路径宽字符打开已修，CI 通过 | CHANGELOG.md OCR/CI 条；tests/test_import.cpp |
-| 图片 OCR 只取歌词 | 多引擎 OCR（快速/Paddle/云端） | 部分 | 随包 tesseract 简体+英文，繁体/日/韩等 12 包可选下载（帮助→OCR 语言包，钉版 tessdata_fast）；Mac gif 先转码 png 再识别；无 Paddle/云端引擎；真实歌谱未验 | OCR_PACKAGING.md:98-100,166,216-233；DECISIONS.md:46-50 |
-| PDF 歌谱提取 | PDF 提取歌词 | 部分 | 文本型内置提取；扫描型自动转 OCR（pdftoppm 渲染页图逐页识别，工具/引擎缺失如实报错）；加密不转；不做版面分栏还原 | OCR_PACKAGING.md PDF 节；RELEASE_CHECKLIST.md:106 |
+| 图片 OCR 只取歌词 | 多引擎 OCR（快速/Paddle/云端） | 部分 | 默认快速 tesseract 随包简体+英文，29 包清单可选下载 27 包（帮助→OCR 语言包，钉版 tessdata_fast）；帮助→OCR 引擎设置可选 Paddle（外部命令行+模型目录契约）/云端（端点+密钥、手动选才上传），找不到自动降级快速识别并提示；Mac gif 先转码 png；Paddle 模型/云端端点未随包、真实歌谱未验 | OCR_PACKAGING.md 多引擎节；core/import.hpp OcrEngineConfig |
+| PDF 歌谱提取 | PDF 提取歌词 | 部分 | 文本型内置提取+双栏基础还原（x 坐标分栏先左后右、标题/页脚归位）；扫描型自动转 OCR（pdftoppm 随包布局优先、系统 PATH 兜底，暂存脚本+CI 校验已备但预构建包未随包）；加密不转；多栏/表格/旋转页不做 | OCR_PACKAGING.md 扫描 PDF 节；core/import.hpp orderPdfTextRuns/resolvePdfRenderer |
 | 导入 .pro / 导入主题样式 | 菜单 importPro、导入主题/版式 | 完整 | 0.4.0 文件菜单导入 .pro（每页取最大字号段、分组/CCLI/快捷键）与导入 .proTheme 文字样式入主题列表；导出→导入闭环测试 | UI_ALIGN.md:136,144,153；app/mainwindow_import.cpp 无对应入口 |
 | 载入示例 | 菜单 demo 载入示例 | 完整 | 0.2.0 歌词菜单「载入示例」，ui020 测试 | UI_ALIGN.md:136；USER_GUIDE.md:124-125 |
 
@@ -97,19 +97,19 @@
 | 文件夹按分类导出+版权确认 | 层级导出 | 完整 | txt/pro/pptx 三格式，同名加序号 | USER_GUIDE.md:116-118 |
 | 去重（歌词为主） | 同步去重口径 | 完整 | 0.3.0 GitHub 同步按歌词哈希（ssLyrHash 同口径）去重+冲突保留双方，假服务端测试 | ELECTRON_RULES.md:281-288；ARCHITECTURE.md:63 |
 | GitHub 手动同步 | 手动建仓/索引拉取/冲突保留/删除不同步 | 完整 | 0.3.0 歌库页/帮助入口：PAT 本地存、手动建私有仓、索引+单歌文件推送/拉取、冲突保留双方、删除不同步，只歌库；假服务端测试，真实 GitHub 未联调 | core/include/lyriccore/services.hpp:10,139-144；ELECTRON_RULES.md:356-368 |
-| 中央共享歌库 | 共享歌库拉取 | 部分 | 0.3.0 入口+搜索候选入共识池已接；生产端点默认空（未定案不写死），配置基址后可用 | ARCHITECTURE.md:63；services.hpp:139 |
+| 中央共享歌库 | 共享歌库拉取 | 已写未真机验 | 默认现有中央库 Worker shared.ckaylechou.de5.net，/search?q= 列表→/song?id= 正文入共识池，配置可改/off；真实端点未联调 | ARCHITECTURE.md:63；services.hpp:139 |
 
 ## 搜索
 
 | 功能 | Electron 1.8.1 | Qt 0.1.0 状态 | 差异与缺口 | 依据 |
 |---|---|---|---|---|
 | 四引擎直连搜索 | Bing/DDG/百度/Google 直连+浏览器头 | 已写未真机验 | 本机冒烟 DDG 稳、百度/Bing 不稳定、Google 受限；住宅 IP 稳定性未验 | CHANGELOG.md:7-40；SEARCH_ALIGN.md:151-167 |
-| 备用线路兜底 | 中转兜底 | 部分 | 注入点已备但默认空、生产路由未定案，实际只有直连 | CHANGELOG.md:7-40；DECISIONS.md:58-62 |
+| 备用线路兜底 | 中转兜底 | 已写未真机验 | 默认 Enzonic 搜索网页应用 jksearch-hono（直连优先、配置可改/off）；2026-12-17 升级版已部署（部署 #7），/search-check 两首歌实测 Bing/DDG links 各 10 条非空（Google 0、百度验证码）；Qt 真机经备用线路搜索未验 | tools/enzonic-search-app；CHANGELOG 1.0.0 |
 | 候选正文抓取 | 点开候选抓正文三级降级 | 完整 | 0.3.0 点选/双击抓正文填入：直连优先、备用 /fetch 兜底、401 不回退、受限来源提示；正文到达重算共识；假服务端测试，真实站点未验 | CHANGELOG.md:34-37；core/include/lyriccore/search.hpp:43,72 |
 | 共识高亮推荐 | 多来源比对推荐只推荐不覆盖 | 完整 | 0.3.0 真实候选链路：网页抓正文+LRCLIB/Musixmatch/中央库入池比对推荐，离线假服务端验通；真实接口冒烟未声称生产可用 | SEARCH_ALIGN.md:76-118；CHANGELOG.md:36-37 |
 | 停止/暂停/继续 | 阶段边界生效 | 完整 | 状态机+界面接线，假服务端测试 | CHANGELOG.md:7-40 |
 | 受限提示 | 候选<3 且受限才提示 | 完整 | 界面提示接线，两情形断言 | CHANGELOG.md:7-40 |
-| 登录后抓歌词源 | 穷尽技术手段才弹登录 | 缺失 | 无登录抓取流程 | app/search_client.cpp 无登录流程 |
+| 登录后抓歌词源 | 穷尽技术手段才弹登录 | 已写未真机验 | 穷尽直连+备用才提示；系统浏览器登录+粘贴 Cookie 仅内存（无 QWebEngine）；真实登录站未验 | app/search_client.cpp；tests/test_search_services_a.cpp |
 
 ## 导出
 
@@ -130,9 +130,9 @@
 |---|---|---|---|---|
 | 五语文案表 | 845 条五语 | 完整 | Qt 1420 条+动态模板 336 条，超 Electron；补译未经母语校对 | UI_ALIGN.md:302-354 |
 | 语言切换实时刷新 | 五语切换 | 已写未真机验 | offscreen 五语截图断言，真机字体度量未验 | NOTES.md:124-143 |
-| 回退链 | 请求语→en→zh-CN | 部分 | Qt 请求语→zh-CN，themeSuffix 回退 en 未复刻 | UI_ALIGN.md:99-100,288-289 |
+| 回退链 | 请求语→en→zh-CN | 完整 | 1.0.0 core 文案表+app 补充表统一请求语→en→zh-CN→key，themeSuffix 走通用链（特判已删），services_tests 锁定 | core/src/i18n.cpp uiTextIn；app/i18n_bind.cpp entryText |
 | 5 界面主题色值 | 27 CSS 变量/主题 | 完整 | 逐值对齐，49 格修正 | UI_ALIGN.md:13-73 |
-| 液态玻璃/渐变渲染 | backdrop blur+渐变 | 部分 | 数据齐全，渲染层为近似，未证真 blur/渐变 | UI_ALIGN.md:75-87,283-287；NOTES.md:142 |
+| 液态玻璃/渐变渲染 | backdrop blur+渐变 | 已写未真机验 | 1.0.0 GlassBackdrop 中央区底 QGraphicsBlurEffect 真模糊+saturate、chrome 半透明层透出（Qt 无 backdrop-filter 的务实等效，模糊对象为 body 背景层）；glass_tests offscreen 验锐边模糊/饱和度/主题参数，Win/Mac 真机视觉未验 | app/ui_style.cpp GlassBackdrop；tests/test_glass.cpp |
 | 菜单六项 | 文件/歌词/编辑/视图/语言/帮助全项 | 完整 | 0.2.0 歌词/编辑补齐（清理三入口/复制分页/示例/撤销重做/剪切复制粘贴/查找替换）、视图缩放/全屏、帮助说明/日志/关于；快捷键齐 | USER_GUIDE.md:119-128；UI_ALIGN.md:136 |
 | 快捷键 | 菜单快捷键口径 | 完整 | 菜单快捷键已声明：Ctrl+O/S/Return/F/H、F1/F5/F11、缩放 Ctrl+0 等 | UI_ALIGN.md 菜单节 |
 | app 内使用说明入口 | 帮助菜单 usage | 完整 | 0.2.0 帮助菜单使用说明对话框（五语简版，完整见 USER_GUIDE） | USER_GUIDE.md:128 |
@@ -157,8 +157,8 @@
 
 | 功能 | Electron 1.8.1 | Qt 0.1.0 状态 | 差异与缺口 | 依据 |
 |---|---|---|---|---|
-| 更新检查 | GitHub→pluwen→备用多线路+下载 | 部分 | 0.3.0 GitHub 检查+自动下载+sha256 校验、备用注入点（默认空）；无 pluwen 线路；真实端点未验 | USER_GUIDE.md:128；DECISIONS.md:58-62 |
-| 意见反馈 | Worker+D1+Issues 镜像+TG/邮件 | 部分 | Issues 预填+本地回执+Issues 状态列表（0.3.0）；无 D1 主存/TG 邮件 | DECISIONS.md:17 |
+| 更新检查 | GitHub→pluwen→备用多线路+下载 | 已写未真机验 | 下载选线 GitHub（主）→Enzonic 备用镜像（默认 jksearch-express.enzonic.dev，off 可关，用量 80/90/95% 提醒、>=100% 切线）→普鲁文（分享 id 配置，未配置跳过）→备用模板，sha256 逐腿校验；镜像占位路由已实测、1.0.0 三件包随发版重部署核对；真实 pluwen 分享未配置/未验、真机更新未验 | DECISIONS A21/A22；tools/enzonic-mirror-app |
+| 意见反馈 | Worker+D1+Issues 镜像+TG/邮件 | 已写未真机验 | 主腿现有反馈 Worker /submit（TG/Issues 服务端触发、邮件腿关），不通回退 Issues 预填；真实 Worker 未联调 | DECISIONS.md:17 |
 
 ## 打包
 
@@ -166,10 +166,10 @@
 |---|---|---|---|---|
 | Win NSIS+便携 | 安装包可选路径+便携 | 已写未真机验 | CI 双绿生成，安装/卸载/SmartScreen/图标待真机 | PACKAGING.md:170-172；RELEASE_CHECKLIST.md:44-47 |
 | Mac universal .app zip | arm64+x64 分包 | 已写未真机验 | universal 单包 CI 生成，真机启动/Gatekeeper/Intel 切片待验 | PACKAGING.md:173-175 |
-| 代码签名 | 未签名 | 部分 | 与 Electron 相同未签名（非倒退）；购证书待决定 | DECISIONS.md:118-122 |
+| 代码签名 | 未签名 | 完整 | 用户决定维持未签名不购证书；Win/Mac 首次打开放行法写清于发版说明/README/使用说明/关于 | DECISIONS A17；RELEASE_NOTES_1.0.0.md |
 | 应用图标 | LOGO 图标 | 已写未真机验 | ico/icns 接入 CI 编译，实际显示待真机 | PACKAGING.md:178-180 |
-| OCR 随包 | Electron 多引擎 | 部分 | tesseract 随包 CI 冒烟 HELLO；真实歌谱、Mac gif、繁日韩包缺口见导入行 | OCR_PACKAGING.md:216-233 |
-| 分发渠道 | GitHub+pluwen 第9分享+TG | 部分 | Qt 只定 GitHub Releases；pluwen/TG 路线未定（0.1.0 包已应用户要求发 TG 一次） | DECISIONS.md:40-44 |
+| OCR 随包 | Electron 多引擎 | 部分 | tesseract 随包 CI 冒烟 HELLO；Paddle/云端为可选接入点、pdftoppm 随包布局与暂存脚本已备但三者均未随包分发；真实歌谱未验 | OCR_PACKAGING.md 多引擎/扫描 PDF 节 |
+| 分发渠道 | GitHub+pluwen 第9分享+TG | 完整 | 1.0.0 用户决定：GitHub Releases 为准+pluwen 第 9 分享用户手动上传（清单 PLUWEN_UPLOAD_1.0.0.md）+TG 每件一份只 push；更新检查只认 GitHub | DECISIONS A16 |
 
 ## 文档
 
@@ -204,30 +204,30 @@
 | 设置预设界面 | 预设保存/应用/新歌预设/沿用 | 完整 | 0.4.0 预设保存/应用/删除/新歌默认，core 预设口径+持久化 | core/settings.hpp:147-195；app/mainwindow_settings.cpp:21-53 |
 | 所见即所得渲染 | 画布预览主题/装饰/背景 | 完整 | 0.2.0 PreviewCanvas 按导出几何画主题色/字体/描边/阴影/渐变/装饰/背景图/逐字拼音/译文紧贴；主题形状几何仍见上行部分 | app/mainwindow_preview.cpp:17-95 |
 | .pro 转场/背景媒体/滚动设置 | 歌名页转场、媒体、滚动文本 | 完整 | 0.4.0 高级设置转场/歌名页媒体/滚动文本入口贯通导出 | core/export_options.hpp:15,36-44,72-131；app exportProTo |
-| .pro 分组快捷键/CCLI/timeline | A/C/S/D 快捷键等 | 部分 | 分组颜色+快捷键+CCLI 写出/导入（0.4.0）；timeline/arrangement 仍无 | core/pro_export.cpp 分组节 |
+| .pro 分组快捷键/CCLI/timeline | A/C/S/D 快捷键等 | 已写未真机验 | 1.0.0 编排（Master/多编排+selected，字段 10/11）+时间线（17：duration 默认 300 同 21.4.2 样件、触发点 cues_v2/loop/timecode）写出与导入闭环，test100_tests 锁定；带触发点无真实样件、ProPresenter 真机未验 | core/src/pro_export.cpp 编排/时间线节；core/src/extras040.cpp parseProImport |
 | 保存捕获主题/歌名页样式 | themes/titlePage/titleStyles 随歌保存 | 完整 | 0.4.0 保存捕获 themes/titlePage/titleStyles，载入恢复 | app/mainwindow_library.cpp:53-95 |
 | 删分类保护/歌曲归类入口 | 子树有歌拒绝删、归类 | 完整 | 0.4.0 子树有歌拒绝删；归类按钮+右键归类 | app/mainwindow_library.cpp:99-111 |
 | 文件夹导出格式选择 | txt/pro/pptx 可选 | 完整 | 0.4.0 txt/pro/pptx 下拉可选 | app/mainwindow_library.cpp:273-296 |
 | LRCLIB/Musixmatch/中央库来源 | 多来源候选入共识 | 完整 | 0.3.0 LRCLIB 直连+备用兜底、Musixmatch 有密钥查、中央库注入基址查，全部入共识池 | SEARCH_ALIGN.md:81-84,115-117 |
-| 共识增量/译文对跨语言比对 | 增量到达、跨语言比对 | 部分 | 聚类已对齐，增量/分帧/译文对/中央库纳入未搬 | SEARCH_ALIGN.md:76-117 |
-| OCR 语言包数量 | 29 个语言包+Paddle+云端 | 部分 | 随包 chi_sim+eng + 12 包可选下载清单（繁/日/韩/西文等）；非 29 包随包、无 Paddle/云端 | OCR_PACKAGING.md:151-169 |
-| 扫描 PDF 自动转 OCR | 扫描版走 OCR | 部分 | 0.3.0 自动串联（pdftoppm 渲染+逐页 OCR）；无 pdftoppm/引擎时如实报错；加密不转 | core/import.hpp:18-27,212-240 |
+| 共识增量/译文对跨语言比对 | 增量到达、跨语言比对 | 已写未真机验 | 1.0.0 共识增量会话（分批入池去重重算）+跨语言结构关联（只关联不合并）；真实多来源增量呈现未真机验 | core/include/lyriccore/search.hpp 跨语言/增量节 |
+| OCR 语言包数量 | 29 个语言包+Paddle+云端 | 部分 | 清单已扩到 29 包（随包 chi_sim+eng + 27 包可选下载，与 Electron tessdata 实列对齐）；Paddle/云端接入点已落地但模型/端点未随包 | OCR_PACKAGING.md 语言包/多引擎节 |
+| 扫描 PDF 自动转 OCR | 扫描版走 OCR | 部分 | 自动串联（pdftoppm 随包优先/PATH 兜底渲染+逐页 OCR，工具/引擎/渲染失败分开报错）；预构建 pdftoppm 未随包；加密不转 | core/import.hpp resolvePdfRenderer；tools/ci/stage_pdf_renderer.py |
 | 反馈列表/回执/待提交 | 我的反馈/回执缓存 | 完整 | 0.3.0 本地回执（待提交）+Issues 状态刷新列表、双击打开 | core/services.hpp:95-142 |
-| 更新自动下载选线 | GitHub→pluwen→备用自动选 | 部分 | 0.3.0 GitHub 自动下载+sha256 校验、备用下载模板注入点默认空；无 pluwen 线路 | app/mainwindow_services.cpp:54-152 |
+| 更新自动下载选线 | GitHub→pluwen→备用自动选 | 已写未真机验 | GitHub→Enzonic 镜像（默认基址）→普鲁文（配置分享）→备用模板，离线假服务端验选线+默认/off 断言；真实镜像三件包下载 sha256 随发版核对，真机未验 | app/mainwindow_services030.cpp downloadUpdateFile |
 
 ## 主要缺口清单（按影响排序）
 
 1. ~~搜索候选正文抓取未接~~ 0.3.0 已接（抓正文+多来源入共识，真实站点/接口未验）。
 2. ~~设置/歌库/模板自动落盘不完整~~ 0.2.0 已补（防抖+关窗）。
-3. ~~GitHub 同步无入口~~ 0.3.0 已接；中央共享歌库生产端点默认空待定案。
+3. ~~GitHub 同步无入口~~ 0.3.0 已接；中央共享歌库默认现有 Worker（真实端点未联调）。
 4. ~~菜单空项~~ 0.2.0 已补齐。
 5. 预览背景视频与演示窗缺失（背景图 0.2.0 已补）。
 6. ~~AI 翻译多提供方缺失~~ 0.3.0 九家已接（真实接口未联调）。
-7. OCR 随包简体+英文，繁/日/韩等可选下载；无 Paddle/云端，Mac gif 转码识别。
+7. OCR 随包简体+英文，29 包清单可选下载 27 包；Paddle/云端可选接入（找不到降级快速识别），模型/端点未随包，Mac gif 转码识别。
 8. 导入 .pro/主题、复制分页、probundle、语义错字建议缺失（.pro6 为用户决定砍掉）。
-9. 更新自动下载+校验已接，无 pluwen 线路、备用默认空；反馈回执/列表已接，无 D1/TG。
+9. 更新自动下载+校验已接，Enzonic 镜像默认基址已写（off 可关）、pluwen 分享未配置；反馈主腿 Worker、邮件腿关。
 10. 全线真机未验：Win/Mac 安装渲染、ProPresenter 导入、PowerPoint/WPS、OCR 真谱、搜索/翻译真接口。
-11. 液态玻璃/渐变渲染为近似；四语使用说明机器翻译未校对且个别内容过时。
+11. ~~液态玻璃/渐变渲染为近似~~ 1.0.0 真模糊层已接（真机视觉未验）；四语使用说明机器翻译未校对且个别内容过时。
 
 ## 遗漏审计补录（2026-12-16，0.1.2 收尾轻量实读）
 

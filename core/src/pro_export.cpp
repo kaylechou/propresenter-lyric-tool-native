@@ -919,8 +919,12 @@ std::vector<uint8_t> exportPro(const Song& song, const std::vector<Page>& pages,
     if (has("说唱") || has("Rap")) { *color = Rgb{0.9,0.3,0.1}; *key = 18; return; }  // R
   };
   std::vector<int> usedKeys;
+  std::vector<std::pair<std::string, std::string>> groupUuids;  // 名->uuid
+  std::vector<Bytes> cueGroupMsgs;
   for (auto& gname : groupNames) {
-    Bytes group; lenField(group, 1, uuidMsg(ids.next())); strField(group, 2, gname);
+    std::string groupUuid = ids.next();
+    groupUuids.push_back({gname, groupUuid});
+    Bytes group; lenField(group, 1, uuidMsg(groupUuid)); strField(group, 2, gname);
     Rgb gcolor; int gkey = 0; groupStyle(gname, &gcolor, &gkey);
     if (auto lc = opt.labelColors.find(gname); lc != opt.labelColors.end())
       gcolor = lc->second;
@@ -939,8 +943,35 @@ std::vector<uint8_t> exportPro(const Song& song, const std::vector<Page>& pages,
     strField(group, 6, gname);
     Bytes cg; lenField(cg, 1, group);
     for (auto& c : cues) if (c.group == gname) lenField(cg, 2, uuidMsg(c.uuid));
-    lenField(pres, 12, cg);
+    cueGroupMsgs.push_back(cg);
   }
+  // 编排（10 selected_arrangement / 11 arrangements）：默认单个 Master
+  // 含全部分组、selected 指向它（Electron + sample-zanmei 同形）；
+  // 多编排按 opt.arrangements，groupNames 空=全部分组、未知分组跳过。
+  if (opt.writeArrangement) {
+    std::vector<ArrangementSettings> arrs = opt.arrangements;
+    if (arrs.empty()) arrs.push_back(ArrangementSettings{});
+    std::vector<std::pair<std::string, Bytes>> arrMsgs;  // 名->消息
+    std::string selectedUuid;
+    for (auto& a : arrs) {
+      std::string arrUuid = ids.next();
+      if (selectedUuid.empty() ||
+          (!opt.selectedArrangement.empty() &&
+           a.name == opt.selectedArrangement))
+        selectedUuid = arrUuid;
+      Bytes arr; lenField(arr, 1, uuidMsg(arrUuid));
+      strField(arr, 2, a.name.empty() ? "Master" : a.name);
+      std::vector<std::string> names = a.groupNames;
+      if (names.empty()) names = groupNames;
+      for (auto& gn : names)
+        for (auto& gu : groupUuids)
+          if (gu.first == gn) lenField(arr, 3, uuidMsg(gu.second));
+      arrMsgs.push_back({a.name, arr});
+    }
+    lenField(pres, 10, uuidMsg(selectedUuid));
+    for (auto& am : arrMsgs) lenField(pres, 11, am.second);
+  }
+  for (auto& cg : cueGroupMsgs) lenField(pres, 12, cg);
   for (auto& c : cues) lenField(pres, 13, c.cue);
   if (!opt.ccli.empty()) {
     Bytes ccli;
@@ -951,6 +982,25 @@ std::vector<uint8_t> exportPro(const Song& song, const std::vector<Page>& pages,
     if (opt.ccli.year) varField(ccli, 5, (uint64_t)opt.ccli.year);
     if (opt.ccli.number) varField(ccli, 6, (uint64_t)opt.ccli.number);
     lenField(pres, 14, ccli);
+  }
+  // 时间线（17 Timeline）：默认 duration=300 与 21.4.2 真实样件同形；
+  // 触发点只写 cues_v2(11)（Timeline.Cue{1 trigger_time,2 cue_id,
+  // 3 name}），不写旧 cues(1) 防两表合并重复触发（未真机验）。
+  if (opt.writeTimeline) {
+    Bytes tl;  // 字段序 5/6/9/10/11（parse->serialize 逐字节口径）
+    if (opt.timelineDuration > 0) dblField(tl, 5, opt.timelineDuration);
+    if (opt.timelineLoop) varField(tl, 6, 1);
+    if (opt.timelineTimecodeEnable) varField(tl, 9, 1);
+    if (opt.timelineTimecodeOffset != 0)
+      dblField(tl, 10, opt.timelineTimecodeOffset);
+    for (auto& tc : opt.timelineCues) {
+      if (tc.pageIndex < 0 || tc.pageIndex >= (int)cues.size()) continue;
+      Bytes cue; dblField(cue, 1, tc.triggerTime);
+      lenField(cue, 2, uuidMsg(cues[tc.pageIndex].uuid));
+      strField(cue, 3, tc.name.empty() ? cues[tc.pageIndex].group : tc.name);
+      lenField(tl, 11, cue);
+    }
+    lenField(pres, 17, tl);
   }
   return pres;
 }

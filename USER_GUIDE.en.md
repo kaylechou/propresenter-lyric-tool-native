@@ -1,6 +1,6 @@
 # User Guide — Lyric Conversion Tool, Qt edition (English)
 
-> Status: 0.1.0 pre-release (test build). This guide covers implemented features only.
+> Status: 1.0.0. This guide covers implemented features only.
 > Items marked "real-device verification pending" are verified locally and in CI,
 > not yet on real hardware; real-device behaviour is not guaranteed.
 > Export targets ProPresenter 21.4.2. No .pro6. ProPresenter 7.16 is not considered.
@@ -23,8 +23,11 @@
 ### 1. Import
 
 - Paste lyrics, paste from the clipboard, or import a file.
-- Text, subtitles, and PDF text extraction are supported.
-- Image recognition keeps lyrics only. The recognition component ships in the package and is verified in CI; real sheet music is pending real-device verification.
+- Text, subtitles, and PDF text extraction are supported. Two-column text PDFs are ordered by column: the left column first, then the right, with spanning titles first and footers last.
+- Image recognition keeps lyrics only. Fast recognition (tesseract, bundled Simplified Chinese + English, runs locally) is the default; real sheet music is pending real-device verification.
+- Help → "OCR engine settings" can select Enhanced recognition (PaddleOCR, local; needs the bundled or your own program and models) or Cloud recognition (uploads the image only when you select it; endpoint and key required). If the selected engine is missing or unconfigured, fast recognition is used instead and you are told.
+- Help → "OCR language packs" lists 29 packs: Simplified Chinese and English are bundled, the other 27 are optional downloads. After downloading, set the recognition language in engine settings, e.g. chi_tra+eng.
+- Scanned PDFs (no text layer) are rendered to page images and recognised automatically: the pdftoppm renderer bundled with the app is used first, a system-installed one second; if neither exists you are told to install Poppler or export pages as images. Encrypted PDFs are not recognised.
 - Search lyrics across the web. Direct connection first; if that fails, the backup route is used.
 - Results from multiple sources are compared, and a recommended text is highlighted. Recommendation only — nothing is overwritten automatically.
 - The real search service is pending real-device verification.
@@ -86,6 +89,7 @@
 ### 7. Translate · Pinyin
 
 - Translate the current lyrics. 14 target languages (English, Japanese, Korean, Traditional Chinese and more).
+- Nine AI providers and models to choose from, endpoint editable; with no key, machine translation is used automatically.
 - Direct connection first; if that fails, the backup route is used.
 - When the service explicitly refuses (for example a wrong key), the backup route is not used.
 - The real translation service is pending real-device verification.
@@ -99,10 +103,10 @@
 
 ### 8. Pagination Preview
 
-- View page by page: previous page, next page.
-- Preview font size adjustable as a percentage.
+- Page list on the left, WYSIWYG canvas on the right. Previous/next page, double-click to enlarge.
+- Preview zoom adjustable as a percentage. Background image/video can be set.
 - Shows the section name and decoration information.
-- Shows the whole-block-inside-canvas check result.
+- Shows the whole-block-inside-canvas check result. Right-click a page to set its theme.
 - Preview and export share the same geometry. Real-device rendering is pending verification.
 
 ### 9. Library
@@ -121,12 +125,12 @@
 
 Menu order follows the app itself: File, Lyrics, Edit, View, Language, Help.
 
-- **File**: import file, export .txt, export .pro, export .pptx, quit.
-- **Lyrics**: no menu items yet; the features live on the nine module pages.
-- **Edit**: no menu items yet; the features live on the nine module pages.
-- **View**: switch among 5 interface themes. Appearance only; slide styles are untouched.
+- **File**: import file, recent files, export .txt/.pro/.pptx/.proTheme, import .pro, import theme style, export .probundle, print lyrics, quit.
+- **Lyrics**: clean and paginate, the three tidy-up entries, copy paginated text, save to library, suspected-typo check, advanced settings, settings presets, load example.
+- **Edit**: undo, redo, cut, copy, paste, select all, find, find and replace.
+- **View**: switch among 5 interface themes (appearance only), preview zoom, present (output screen), preview background video, full screen.
 - **Language**: switch the interface language — Simplified Chinese, Traditional Chinese, English, Japanese, Korean.
-- **Help**: check for updates and send feedback. Update checks query GitHub Releases directly, using the backup route only if the direct connection fails; a new version is only announced — download it manually from the release page, nothing downloads or installs automatically. Feedback opens a pre-filled GitHub Issue page in your browser for you to confirm and submit; the app stores no account credentials. Real-device verification pending.
+- **Help**: user guide, run log, check for updates, download update (verified automatically), feedback, my feedback/receipts, OCR language packs, OCR engine settings, GitHub library sync, central shared library, about. Update checks connect directly first and use the backup route only if that fails. Real-device verification pending.
 
 ## Export
 
@@ -137,7 +141,7 @@ Menu order follows the app itself: File, Lyrics, Edit, View, Language, Help.
 - Pinyin, translation, and original text sit tight together, all inside the canvas.
 - Text uses expand-to-fit, so descenders of p, g, and y are not cropped.
 - Real-device import is pending verification.
-- **.pptx**: a real PowerPoint file, 16:9.
+- **.pptx**: a real PowerPoint file. The canvas ratio follows the selected output screen.
 - Each page's notes contain the section name, song title, and page number.
 - Real-device opening is pending verification.
 - **.proTheme**: exported from the Style page, one file per page.
@@ -158,21 +162,26 @@ Menu order follows the app itself: File, Lyrics, Edit, View, Language, Help.
 - Style templates save automatically and survive restarts.
 - The library saves automatically and survives restarts.
 - Settings presets can be saved and applied.
-- Keys are never written to the settings file.
+- Keys are stored separately on this device, never enter settings presets or the library, and are never shown back or logged.
 
 ## Network tools
 
-- Search and translation connect directly first.
+- Search, translation, and cloud recognition connect directly first. Cloud recognition uploads images only when you select it; fast and enhanced recognition run locally and never upload.
 - If the direct connection fails, the backup route is used.
 - An explicit refusal from the service does not fall back to the backup route.
 - Logs never record song titles, lyrics, or search terms.
 
-## Unsigned app notice
+## Unsigned app notice (1.0.0)
 
 - On Windows, SmartScreen may appear on first run: click "More info", then "Run anyway".
-- On Mac, right-click the app and choose "Open" the first time.
-- A Mac "damaged" message is usually the quarantine flag: run `xattr -cr` with the app path in Terminal, then right-click to open.
+- On Mac, drag the app to Applications, then right-click it and choose "Open" the first time (double-clicking is blocked by Gatekeeper).
+- A Mac "damaged" message is usually the quarantine flag: run `xattr -cr "/Applications/Pro Pages tool.app"` in Terminal, then right-click to open.
 - Real-device installation and rendering on Windows and Mac are pending verification.
+
+## New in 0.2.0 / 0.3.0
+
+- WYSIWYG preview, completed menus, autosave, drag-and-drop import, recent files, window memory, find and replace.
+- Search body fetching with multi-source comparison, multi-provider AI translation, GitHub library sync, central shared library, verified update downloads, feedback receipts, OCR language packs, draft recovery, printing.
 
 ## New in 0.4.0
 

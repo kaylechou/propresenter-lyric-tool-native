@@ -32,6 +32,13 @@ env:
   OCR_LIBTIFF_VERSION: "4.7.0"
   OCR_LIBWEBP_VERSION: "1.4.0"
   OCR_TESSDATA_COMMIT: "87416418657359cb625c412a48b6e1d6d41c29bd"
+  # 扫描 PDF 渲染工具 pdftoppm（Poppler）随包钉版：预构建包来源定案后
+  # 在此填版本+来源，CI 用 tools/ci/stage_pdf_renderer.py --src <解压目录>
+  # --dest ocr 暂存（须在 CMake configure 之前，与 ocr/ 生成同序）。
+  # 未定案前为空：不随包，运行时走系统 PATH 的 pdftoppm，皆无明确降级
+  # 报错；包校验步对缺失只警告、在包内则断言许可证齐全。
+  PDF_RENDERER_VERSION: ""
+  PDF_RENDERER_SOURCE: ""
 
 jobs:
   windows:
@@ -160,6 +167,18 @@ jobs:
               print(f"  {d.filename}: {d.file_size} B")
           if not dlls:
               print("::warning::no ocr/*.dll in zip (static tesseract build?)")
+          # pdftoppm 随包可选：入包则许可证必须同在，缺失只警告降级
+          pdf_hits = [i for i in infos
+                      if i.filename.endswith("/ocr/pdftoppm.exe")]
+          if pdf_hits:
+              assert pdf_hits[0].file_size > 0, "empty ocr/pdftoppm.exe"
+              assert any(n.endswith("/ocr/LICENSE-poppler.txt")
+                         for n in names), "pdftoppm bundled without license"
+              print(f"pdf renderer ok {pdf_hits[0].filename}: "
+                    f"{pdf_hits[0].file_size} B")
+          else:
+              print("::warning::pdftoppm not bundled; scanned PDF falls "
+                    "back to system PATH pdftoppm")
           ocr_bytes = sum(i.file_size for i in infos if "/ocr/" in i.filename)
           assert ocr_bytes > 0, "ocr/ empty in zip"
           forbidden = ["/.qt/", "/.sysroot/", "/.aqt-tools/", "/build/", "/build-qt/",
@@ -327,6 +346,20 @@ jobs:
           mode = tess.external_attr >> 16
           print(f"ocr/bin/tesseract zip mode: {oct(mode)}")
           assert mode & 0o111, "ocr/bin/tesseract lost exec bit in zip"
+          pdf_hits = [i for i in infos if i.filename.endswith(
+              "/Contents/Resources/ocr/bin/pdftoppm")]
+          if pdf_hits:
+              assert pdf_hits[0].file_size > 0, "empty ocr/bin/pdftoppm"
+              assert (pdf_hits[0].external_attr >> 16) & 0o111, \
+                  "ocr/bin/pdftoppm lost exec bit in zip"
+              assert any(n.endswith(
+                  "/Contents/Resources/ocr/LICENSE-poppler.txt")
+                  for n in names), "pdftoppm bundled without license"
+              print(f"pdf renderer ok {pdf_hits[0].filename}: "
+                    f"{pdf_hits[0].file_size} B")
+          else:
+              print("::warning::pdftoppm not bundled; scanned PDF falls "
+                    "back to system PATH pdftoppm")
           ocr_bytes = sum(i.file_size for i in infos
                           if "/Contents/Resources/ocr/" in i.filename)
           assert ocr_bytes > 0, "ocr/ empty in zip"

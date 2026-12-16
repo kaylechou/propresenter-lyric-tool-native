@@ -289,7 +289,8 @@ QDialog* MainWindow::createAboutDialog() {
   return textDialog(
       this, QStringLiteral("aboutDialog"),
       uiTr(QStringLiteral("qt.aboutTitle")),
-      uiTr(QStringLiteral("qt.aboutBody")).arg(appVersion()),
+      uiTr(QStringLiteral("qt.aboutBody")).arg(appVersion()) +
+          QStringLiteral("\n") + enzonicUsageSummaryText(false),
       uiTr(QStringLiteral("qt.closeBtn")));
 }
 

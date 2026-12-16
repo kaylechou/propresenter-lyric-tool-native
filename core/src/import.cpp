@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -594,12 +595,10 @@ std::vector<BundleCandidate> bundleCandidates(const std::string& appDir,
   }
   return out;
 }
-std::string findInPathEnv(const std::string& pathEnv, OcrPlatform platform) {
+std::string findInPathEnvNames(const std::string& pathEnv,
+                               OcrPlatform platform,
+                               const std::vector<std::string>& names) {
   const char sep = platform == OcrPlatform::Windows ? ';' : ':';
-  std::vector<std::string> names =
-      platform == OcrPlatform::Windows
-          ? std::vector<std::string>{"tesseract.exe", "tesseract"}
-          : std::vector<std::string>{"tesseract"};
   size_t start = 0;
   while (start <= pathEnv.size()) {
     size_t end = pathEnv.find(sep, start);
@@ -622,6 +621,77 @@ std::string findInPathEnv(const std::string& pathEnv, OcrPlatform platform) {
     start = end + 1;
   }
   return "";
+}
+std::string findInPathEnv(const std::string& pathEnv, OcrPlatform platform) {
+  return findInPathEnvNames(
+      pathEnv, platform,
+      platform == OcrPlatform::Windows
+          ? std::vector<std::string>{"tesseract.exe", "tesseract"}
+          : std::vector<std::string>{"tesseract"});
+}
+// ocr/ 根目录候选（Mac 额外试 ../Resources/ocr，词法去末段）。
+std::vector<std::string> ocrRoots(const std::string& appDir,
+                                  OcrPlatform platform) {
+  std::vector<std::string> roots;
+  if (appDir.empty()) return roots;
+  roots.push_back(joinPath(appDir, "ocr"));
+  if (platform == OcrPlatform::MacOS) {
+    std::string trimmed = appDir;
+    while (trimmed.size() > 1 && trimmed.back() == '/') trimmed.pop_back();
+    size_t slash = trimmed.find_last_of('/');
+    if (slash != std::string::npos && slash > 0)
+      roots.push_back(joinPath(trimmed.substr(0, slash), "Resources/ocr"));
+  }
+  return roots;
+}
+std::string normalizeSlashes(std::string v) {
+  std::replace(v.begin(), v.end(), '\\', '/');
+  return v;
+}
+// 外部命令行引擎共用执行：拼引号、跑、收 stdout、判退出码。
+OcrResult runCliOcr(const std::string& exe,
+                    const std::vector<std::string>& args,
+                    const std::string& engineLabel) {
+  OcrResult r;
+  bool ok = true;
+  std::string cmd = quoteArg(exe, &ok);
+  for (const std::string& a : args) cmd += " " + quoteArg(a, &ok);
+#if defined(_WIN32)
+  cmd += " 2>nul";
+#else
+  cmd += " 2>/dev/null";
+#endif
+  if (!ok) { r.error = "路径含不支持的字符，无法调用 OCR。"; return r; }
+#if defined(_WIN32)
+  FILE* pipe = _popen(cmd.c_str(), "r");
+#else
+  FILE* pipe = popen(cmd.c_str(), "r");
+#endif
+  if (!pipe) {
+    r.error = std::string(ocrComponentLoadFailedNotice()) +
+              "（启动 " + engineLabel + " 失败。）";
+    return r;
+  }
+  std::string out;
+  char buf[4096];
+  size_t n;
+  while ((n = std::fread(buf, 1, sizeof(buf), pipe)) > 0) out.append(buf, n);
+#if defined(_WIN32)
+  int exitCode = _pclose(pipe);
+#else
+  int status = pclose(pipe);
+  int exitCode = WIFEXITED(status) ? WEXITSTATUS(status) : -1;
+#endif
+  if (exitCode != 0) {
+    r.error = std::string(ocrComponentLoadFailedNotice()) + "（" +
+              engineLabel + " 执行失败，退出码 " +
+              std::to_string(exitCode) + "。）";
+    return r;
+  }
+  if (trim(out).empty()) { r.error = ocrNoTextNotice(); return r; }
+  r.ok = true;
+  r.text = out;
+  return r;
 }
 }  // namespace
 
@@ -697,6 +767,245 @@ TesseractCliOcrEngine::TesseractCliOcrEngine(OcrResolution resolution,
 TesseractCliOcrEngine makeTesseractEngine(const std::string& appDir,
                                           const std::string& languages) {
   return TesseractCliOcrEngine(resolveTesseract(appDir, languages), languages);
+}
+
+// ---------------- OCR 多引擎（Paddle / 云端 / 降级组合）----------------
+const char* ocrEngineKindName(OcrEngineKind k) {
+  switch (k) {
+    case OcrEngineKind::Paddle: return "paddle";
+    case OcrEngineKind::Cloud: return "cloud";
+    case OcrEngineKind::Tesseract: return "tesseract";
+  }
+  return "tesseract";
+}
+OcrEngineKind parseOcrEngineKind(const std::string& s) {
+  std::string v = toLower(trim(s));
+  if (v == "paddle" || v == "paddleocr" || v == "enhanced")
+    return OcrEngineKind::Paddle;
+  if (v == "cloud") return OcrEngineKind::Cloud;
+  return OcrEngineKind::Tesseract;  // "fast"/"tesseract"/未知一律默认快速
+}
+
+CloudOcrEngine::CloudOcrEngine(CloudOcrConfig config,
+                               CloudOcrTransport transport)
+    : config_(std::move(config)), transport_(std::move(transport)) {}
+bool CloudOcrEngine::available() const {
+  return unavailableReason().empty();
+}
+std::string CloudOcrEngine::unavailableReason() const {
+  const std::string ep = trim(config_.endpoint);
+  if (ep.empty())
+    return "云端识别未配置端点（帮助→OCR 引擎设置填写后可用），"
+           "本次已改用本地快速识别。";
+  if (ep.rfind("https://", 0) != 0 && ep.rfind("http://", 0) != 0)
+    return "云端识别端点不合法（须以 https:// 开头），本次已改用"
+           "本地快速识别。";
+  if (trim(config_.apiKey).empty())
+    return "云端识别未填写密钥（帮助→OCR 引擎设置填写后可用），"
+           "本次已改用本地快速识别。";
+  if (!transport_)
+    return "云端识别传输未接线，本次已改用本地快速识别。";
+  return "";
+}
+OcrResult CloudOcrEngine::recognize(const std::string& imagePath) {
+  OcrResult r;
+  if (!available()) { r.error = unavailableReason(); return r; }
+  if (!fileExists(imagePath)) {
+    r.error = "无法读取图片文件：" + imagePath;
+    return r;
+  }
+  r = transport_(imagePath, config_);
+  if (r.ok && trim(r.text).empty()) {
+    r.ok = false;
+    r.text.clear();
+    r.error = ocrNoTextNotice();
+  }
+  if (!r.ok && r.error.empty())
+    r.error = "云端识别失败，本次已改用本地快速识别。";
+  if (r.ok) r.engineUsed = "cloud";
+  return r;
+}
+
+std::vector<std::string> requiredPaddleModelFiles() {
+  return {"ch_PP-OCRv4_det_infer.onnx", "ch_PP-OCRv4_rec_infer.onnx",
+          "ppocr_keys_v1.txt"};
+}
+namespace {
+std::vector<std::string> missingPaddleModels(const std::string& modelDir) {
+  std::vector<std::string> missing;
+  if (modelDir.empty()) return missing;  // PATH 引擎自带模型，未预检
+  for (const std::string& f : requiredPaddleModelFiles())
+    if (!fileNonEmpty(joinPath(modelDir, f))) missing.push_back(f);
+  return missing;
+}
+std::string paddleMissingNotice(const std::vector<std::string>& missing) {
+  std::string files;
+  for (size_t i = 0; i < missing.size(); ++i) {
+    if (i) files += "、";
+    files += missing[i];
+  }
+  return "增强识别（PaddleOCR）模型不完整，缺少：" + files +
+         "；本次已改用本地快速识别。";
+}
+}  // namespace
+PaddleResolution resolvePaddleOcr(const std::string& appDir,
+                                  const std::string& pathEnv,
+                                  OcrPlatform platform,
+                                  const std::string& explicitExe,
+                                  const std::string& explicitModelDir) {
+  const std::string appDirN = normalizeSlashes(appDir);
+  const std::string pathEnvN = normalizeSlashes(pathEnv);
+  const std::string modelDirN = normalizeSlashes(trim(explicitModelDir));
+  PaddleResolution r;
+  auto finish = [&](const std::string& exe, OcrEngineSource source,
+                    const std::string& modelDir) {
+    r.found = true;
+    r.source = source;
+    r.exePath = exe;
+    r.modelDir = modelDir;
+    r.missingModels = missingPaddleModels(modelDir);
+    r.usable = r.missingModels.empty();
+    if (!r.usable) r.notice = paddleMissingNotice(r.missingModels);
+    return r;
+  };
+  // 1) 显式配置优先：配了就认，配错明确报错不偷偷换引擎。
+  const std::string exeN = normalizeSlashes(trim(explicitExe));
+  if (!exeN.empty()) {
+    if (!fileExecutable(exeN)) {
+      r.notice = "增强识别（PaddleOCR）程序不可执行：" + exeN +
+                 "；本次已改用本地快速识别。";
+      return r;
+    }
+    return finish(exeN, OcrEngineSource::Bundled, modelDirN);
+  }
+  // 2) 随包：exe+模型齐全才可用；缺模型记下继续试 PATH 救援。
+  PaddleResolution incomplete;
+  bool haveIncomplete = false;
+  for (const std::string& ocr : ocrRoots(appDirN, platform)) {
+    const std::string exe =
+        platform == OcrPlatform::Windows
+            ? joinPath(ocr, "paddle/paddle_ocr.exe")
+            : joinPath(ocr, "bin/paddle_ocr");
+    if (!fileExecutable(exe)) continue;
+    const std::string models =
+        modelDirN.empty() ? joinPath(ocr, "paddle/models") : modelDirN;
+    PaddleResolution cand =
+        finish(exe, OcrEngineSource::Bundled, models);
+    if (cand.usable) return cand;
+    if (!haveIncomplete) { incomplete = cand; haveIncomplete = true; }
+  }
+  // 3) 系统 PATH（自带模型，modelDir 未显式配置时不预检）。
+  const std::string sysExe = findInPathEnvNames(
+      pathEnvN, platform,
+      platform == OcrPlatform::Windows
+          ? std::vector<std::string>{"paddle_ocr.exe", "paddleocr.exe",
+                                     "paddle_ocr", "paddleocr"}
+          : std::vector<std::string>{"paddle_ocr", "paddleocr"});
+  if (!sysExe.empty())
+    return finish(sysExe, OcrEngineSource::SystemPath, modelDirN);
+  // 4) 明确降级。
+  if (haveIncomplete) return incomplete;
+  r.notice =
+      "增强识别（PaddleOCR）未找到（随包 ocr/paddle 与系统 PATH 均无"
+      " paddle_ocr）；本次已改用本地快速识别。";
+  return r;
+}
+PaddleCliOcrEngine::PaddleCliOcrEngine(PaddleResolution resolution,
+                                       std::string languages)
+    : resolution_(std::move(resolution)),
+      languages_(std::move(languages)) {}
+bool PaddleCliOcrEngine::available() const {
+  return resolution_.usable && fileExecutable(resolution_.exePath);
+}
+std::string PaddleCliOcrEngine::unavailableReason() const {
+  if (available()) return "";
+  if (!resolution_.notice.empty()) return resolution_.notice;
+  return "增强识别（PaddleOCR）不可用；本次已改用本地快速识别。";
+}
+OcrResult PaddleCliOcrEngine::recognize(const std::string& imagePath) {
+  OcrResult r;
+  if (!available()) { r.error = unavailableReason(); return r; }
+  if (!fileExists(imagePath)) {
+    r.error = "无法读取图片文件：" + imagePath;
+    return r;
+  }
+  r = runCliOcr(resolution_.exePath,
+                {"--image", imagePath, "--model-dir", resolution_.modelDir,
+                 "--lang", languages_},
+                "增强识别（PaddleOCR）");
+  if (r.ok) r.engineUsed = "paddle-cli";
+  return r;
+}
+
+FallbackOcrEngine::FallbackOcrEngine(std::unique_ptr<OcrEngine> primary,
+                                     std::unique_ptr<OcrEngine> fallback)
+    : primary_(std::move(primary)), fallback_(std::move(fallback)) {}
+std::string FallbackOcrEngine::name() const {
+  return primary_ ? primary_->name() : "unavailable";
+}
+bool FallbackOcrEngine::available() const {
+  return (primary_ && primary_->available()) ||
+         (fallback_ && fallback_->available());
+}
+std::string FallbackOcrEngine::unavailableReason() const {
+  if (available()) return "";
+  std::string a = primary_ ? primary_->unavailableReason() : "";
+  std::string b = fallback_ ? fallback_->unavailableReason() : "";
+  if (!a.empty() && !b.empty()) return a + " " + b;
+  return a.empty() ? b : a;
+}
+OcrResult FallbackOcrEngine::recognize(const std::string& imagePath) {
+  std::string primaryError;
+  if (primary_ && primary_->available()) {
+    OcrResult r = primary_->recognize(imagePath);
+    if (r.ok) return r;
+    primaryError = r.error;
+  } else if (primary_) {
+    primaryError = primary_->unavailableReason();
+  }
+  if (fallback_ && fallback_->available()) {
+    OcrResult r = fallback_->recognize(imagePath);
+    if (r.ok) {
+      // 降级必须看得见：notice 点名首选失败原因与实际所用引擎。
+      const std::string note =
+          primaryError.empty()
+              ? "首选识别引擎不可用，已改用本地快速识别。"
+              : primaryError;
+      r.notice = r.notice.empty() ? note : note + " " + r.notice;
+      if (r.engineUsed.empty()) r.engineUsed = fallback_->name();
+      return r;
+    }
+    if (!primaryError.empty() && !r.error.empty())
+      r.error = primaryError + " " + r.error;
+    return r;
+  }
+  OcrResult r;
+  r.error = unavailableReason();
+  if (r.error.empty()) r.error = primaryError;
+  return r;
+}
+
+std::unique_ptr<OcrEngine> makeOcrEngine(const std::string& appDir,
+                                         const OcrEngineConfig& config) {
+  auto tesseract = std::make_unique<TesseractCliOcrEngine>(
+      makeTesseractEngine(appDir, config.languages));
+  if (config.kind == OcrEngineKind::Tesseract) return tesseract;
+  std::unique_ptr<OcrEngine> primary;
+  if (config.kind == OcrEngineKind::Paddle) {
+    const char* pathEnv = std::getenv("PATH");
+    primary = std::make_unique<PaddleCliOcrEngine>(
+        resolvePaddleOcr(appDir, pathEnv ? pathEnv : "",
+                         currentOcrPlatform(), config.paddleExe,
+                         config.paddleModelDir),
+        config.languages);
+  } else {
+    CloudOcrConfig cloud = config.cloud;
+    if (cloud.languages.empty()) cloud.languages = config.languages;
+    primary = std::make_unique<CloudOcrEngine>(std::move(cloud),
+                                               config.cloudTransport);
+  }
+  return std::make_unique<FallbackOcrEngine>(std::move(primary),
+                                             std::move(tesseract));
 }
 
 std::string TesseractCliOcrEngine::resolvedExePath() const {
@@ -781,6 +1090,7 @@ OcrResult TesseractCliOcrEngine::recognize(const std::string& imagePath) {
   }
   r.ok = true;
   r.text = out;
+  r.engineUsed = "tesseract-cli";
   return r;
 }
 
@@ -802,6 +1112,8 @@ FileImportResult importImageFile(const std::string& path, OcrEngine* engine,
     std::string note = sheet
                            ? "识别成功，已过滤谱头、按段落分组。请在第 2 步校对。"
                            : "识别成功，请在第 2 步校对。";
+    // 引擎降级提示（如 Paddle/云端不可用改快速识别）排在最前，不埋没。
+    if (!ocr.notice.empty()) note = ocr.notice + " " + note;
     r.notice = r.notice.empty() ? note : r.notice + " " + note;
   }
   return r;
@@ -1149,6 +1461,7 @@ struct PdfStringState {
       nullptr;
   const std::map<uint32_t, std::string>* fallbackCmap = nullptr;
   bool unmapped = false;
+  double pageWidth = 0;  // /MediaBox 宽（双栏判定用；0=未知按文本跨度估）
 };
 std::string decodePdfString(const std::string& bytes, PdfStringState* st) {
   if (bytes.size() >= 2 && static_cast<uint8_t>(bytes[0]) == 0xFE &&
@@ -1222,9 +1535,48 @@ struct ContentToken {
   double num = 0;
   std::vector<ContentToken> arr;
 };
+// 文本宽度粗估（无字形宽度表）：CJK/全角按 1em、ASCII 按 0.55em、
+// 空格 0.3em。只用于分栏 gutter 与同行片段间距判定，不求精确排版。
+double estimateRunWidth(const std::string& utf8, double fontSize) {
+  const double fs = fontSize > 0 ? fontSize : 12.0;
+  double w = 0;
+  for (size_t i = 0; i < utf8.size();) {
+    unsigned char c = static_cast<unsigned char>(utf8[i]);
+    size_t len = c < 0x80 ? 1 : (c & 0xE0) == 0xC0 ? 2
+                             : (c & 0xF0) == 0xE0 ? 3 : 4;
+    if (len == 1) w += (c == ' ' ? 0.3 : 0.55) * fs;
+    else w += 1.0 * fs;
+    i += len;
+  }
+  return w;
+}
 std::string parseContentStream(const std::string& s, PdfStringState* st) {
   std::string out;
   std::vector<ContentToken> stack;
+  // 位置追踪（双栏基础还原）：Td/TD/Tm/T* 更新当前点，Tj/TJ 记 run。
+  // cm 变换矩阵不处理（基础还原边界，见 import.hpp）；完全无位置
+  // 操作符时 positioned=false，回落内容流顺序的 legacy 文本。
+  std::vector<PdfTextRun> runs;
+  double curX = 0, curY = 0, lineStartX = 0, leading = 0, fontSize = 0;
+  bool positioned = false;
+  auto stackNums = [&]() {
+    std::vector<double> nums;
+    for (const auto& t : stack)
+      if (t.kind == ContentToken::Num) nums.push_back(t.num);
+    return nums;
+  };
+  auto showText = [&](const std::string& frag) {
+    if (frag.empty()) return;
+    out += frag;
+    PdfTextRun run;
+    run.text = frag;
+    run.x = curX;
+    run.y = curY;
+    run.fontSize = fontSize;
+    run.width = estimateRunWidth(frag, fontSize);
+    runs.push_back(run);
+    curX += run.width;
+  };
   auto newline = [&]() {
     if (!out.empty() && out.back() != '\n') out += '\n';
   };
@@ -1390,28 +1742,63 @@ std::string parseContentStream(const std::string& s, PdfStringState* st) {
       continue;
     }
     // 操作符：消费栈
-    if (word == "Tj" || word == "'" || word == "\"") {
-      if (word != "Tj") newline();
+    if (word == "BT") {
+      curX = curY = lineStartX = 0;
+    } else if (word == "Td" || word == "TD") {
+      auto nums = stackNums();
+      if (nums.size() >= 2) {
+        lineStartX += nums[nums.size() - 2];
+        curY += nums[nums.size() - 1];
+        curX = lineStartX;
+        positioned = true;
+        if (word == "TD") leading = -nums[nums.size() - 1];
+      }
+      newline();
+    } else if (word == "Tm") {
+      auto nums = stackNums();
+      if (nums.size() >= 6) {
+        curX = lineStartX = nums[nums.size() - 2];
+        curY = nums[nums.size() - 1];
+        positioned = true;
+      }
+    } else if (word == "TL") {
+      auto nums = stackNums();
+      if (!nums.empty()) leading = nums.back();
+    } else if (word == "T*") {
+      curY -= leading > 0 ? leading : (fontSize > 0 ? fontSize * 1.2 : 14.4);
+      curX = lineStartX;
+      newline();
+    } else if (word == "Tj" || word == "'" || word == "\"") {
+      if (word != "Tj") {
+        newline();
+        curY -= leading > 0 ? leading : (fontSize > 0 ? fontSize * 1.2 : 14.4);
+        curX = lineStartX;
+      }
       for (auto it = stack.rbegin(); it != stack.rend(); ++it) {
         if (it->kind == ContentToken::Str) {
-          out += decodePdfString(it->str, st);
+          showText(decodePdfString(it->str, st));
           break;
         }
       }
     } else if (word == "TJ") {
       for (auto it = stack.rbegin(); it != stack.rend(); ++it) {
         if (it->kind == ContentToken::Arr) {
+          std::string frag;
           for (const auto& el : it->arr) {
             if (el.kind == ContentToken::Str)
-              out += decodePdfString(el.str, st);
+              frag += decodePdfString(el.str, st);
             else if (el.kind == ContentToken::Num && el.num <= -200 &&
-                     !out.empty() && out.back() != ' ' && out.back() != '\n')
-              out += ' ';  // 大间距视为词间空格
+                     !frag.empty() && frag.back() != ' ')
+              frag += ' ';  // 大间距视为词间空格
           }
+          showText(frag);
           break;
         }
       }
-    } else if (word == "Tf" && st->fonts) {
+    } else if (word == "Tf") {
+      auto nums = stackNums();
+      if (!nums.empty()) fontSize = nums.back();
+      if (st->fonts) {
       // /Name size Tf：切换到该字体的 ToUnicode（无映射=空表，ASCII 直读）
       static const std::map<uint32_t, std::string> kEmptyCmap;
       for (auto it = stack.rbegin(); it != stack.rend(); ++it) {
@@ -1427,11 +1814,17 @@ std::string parseContentStream(const std::string& s, PdfStringState* st) {
           break;
         }
       }
-    } else if (word == "Td" || word == "TD" || word == "T*" ||
-               word == "ET") {
+      }
+    } else if (word == "ET") {
       newline();
     }
     stack.clear();
+  }
+  // 有位置信息时按版面排序（单栏 y 序 / 双栏先左后右，见
+  // orderPdfTextRuns）；排序结果为空才回落内容流顺序，不丢文本。
+  if (positioned && !runs.empty()) {
+    std::string ordered = orderPdfTextRunsToText(runs, st->pageWidth);
+    if (!trim(ordered).empty()) return ordered;
   }
   return out;
 }
@@ -1563,6 +1956,26 @@ std::map<int, std::string> objectDicts(const std::string& doc) {
       out[num] = doc.substr(bodyStart, bodyEnd - bodyStart);
   }
   return out;
+}
+}  // namespace
+
+namespace {
+// /MediaBox [x0 y0 x1 y1] -> 页宽（双栏判定）；解析不到返回 0。
+double mediaBoxWidth(const std::string& dict) {
+  size_t pos = dict.find("/MediaBox");
+  if (pos == std::string::npos) return 0;
+  size_t bracket = dict.find('[', pos);
+  if (bracket == std::string::npos) return 0;
+  const char* p = dict.c_str() + bracket + 1;
+  double v[4] = {0, 0, 0, 0};
+  for (int i = 0; i < 4; ++i) {
+    char* end = nullptr;
+    v[i] = std::strtod(p, &end);
+    if (end == p) return 0;
+    p = end;
+  }
+  const double w = v[2] - v[0];
+  return w > 0 ? w : 0;
 }
 }  // namespace
 
@@ -1725,6 +2138,15 @@ PdfTextResult BuiltinPdfTextExtractor::extract(
         auto sit = streamByObj.find(contentObj);
         if (sit == streamByObj.end()) continue;
         st.fonts = fonts.empty() ? nullptr : &fonts;
+        st.pageWidth = mediaBoxWidth(dict);
+        if (st.pageWidth <= 0) {  // MediaBox 常在父 Pages 节点继承
+          int p = refAfterKey(dict, "/Parent");
+          for (int d = 0; p >= 0 && dicts.count(p) && d < 4; ++d) {
+            st.pageWidth = mediaBoxWidth(dicts[p]);
+            if (st.pageWidth > 0) break;
+            p = refAfterKey(dicts[p], "/Parent");
+          }
+        }
         st.cmap = &cmap;
         st.fontKnown = false;
         std::string page = parseContentStream(*sit->second, &st);
@@ -1738,6 +2160,7 @@ PdfTextResult BuiltinPdfTextExtractor::extract(
     st.fonts = nullptr;
     if (!trim(pageText).empty()) text = pageText;
   }
+  st.pageWidth = mediaBoxWidth(doc);
   for (const auto& s : streams) {
     if (!text.empty()) break;  // 按页提取已成功，不再全扫描
     if (s.decoded.find("beginbf") != std::string::npos) continue;
@@ -1820,13 +2243,24 @@ FileImportResult importFile(const std::string& path, const ImportOptions& opt,
 
 // ---- OCR 语言包目录与扫描 PDF 判定（0.3.0）----
 std::vector<OcrLanguagePack> ocrLanguagePacks() {
-  return {{"chi_sim", "简体中文", true}, {"eng", "英文", true},
+  // 29 包与 Electron 版 app/tessdata/ 实列逐一对齐（2026-12-17 核）：
+  // 随包 2（chi_sim/eng）+ 可选下载 27。顺序：中英繁日韩在前，
+  // 其余按语言码字母序，方便在下载清单里找。
+  return {{"chi_sim", "简体中文", true},  {"eng", "英文", true},
           {"chi_tra", "繁体中文", false}, {"jpn", "日文", false},
-          {"kor", "韩文", false}, {"fra", "法文", false},
-          {"deu", "德文", false}, {"spa", "西班牙文", false},
-          {"rus", "俄文", false}, {"por", "葡萄牙文", false},
-          {"ita", "意大利文", false}, {"ara", "阿拉伯文", false},
-          {"heb", "希伯来文", false}, {"ell", "希腊文", false}};
+          {"kor", "韩文", false},         {"ara", "阿拉伯文", false},
+          {"ces", "捷克文", false},       {"dan", "丹麦文", false},
+          {"deu", "德文", false},         {"ell", "希腊文", false},
+          {"fin", "芬兰文", false},       {"fra", "法文", false},
+          {"heb", "希伯来文", false},     {"hin", "印地文", false},
+          {"hun", "匈牙利文", false},     {"ind", "印尼文", false},
+          {"ita", "意大利文", false},     {"msa", "马来文", false},
+          {"nld", "荷兰文", false},       {"nor", "挪威文", false},
+          {"pol", "波兰文", false},       {"por", "葡萄牙文", false},
+          {"rus", "俄文", false},         {"spa", "西班牙文", false},
+          {"swe", "瑞典文", false},       {"tha", "泰文", false},
+          {"tur", "土耳其文", false},     {"ukr", "乌克兰文", false},
+          {"vie", "越南文", false}};
 }
 std::string ocrPackDownloadUrl(const std::string& code) {
   for (const auto& pack : ocrLanguagePacks())
@@ -1842,6 +2276,209 @@ bool pdfShouldFallbackToOcr(const PdfTextResult& r) {
   // 加密 PDF 转 OCR 也读不了，明确报错不串联；其余无文本层走 OCR。
   if (r.error.find("加密") != std::string::npos) return false;
   return true;
+}
+
+// ---- 扫描 PDF 渲染工具解析（pdftoppm 随包优先、PATH 兜底）----
+PdfRendererResolution resolvePdfRenderer(const std::string& appDir,
+                                         const std::string& pathEnv,
+                                         OcrPlatform platform) {
+  PdfRendererResolution r;
+  for (const std::string& ocr :
+       ocrRoots(normalizeSlashes(appDir), platform)) {
+    const std::string exe = platform == OcrPlatform::Windows
+                                ? joinPath(ocr, "pdftoppm.exe")
+                                : joinPath(ocr, "bin/pdftoppm");
+    if (!fileExecutable(exe)) continue;
+    r.found = r.usable = true;
+    r.source = OcrEngineSource::Bundled;
+    r.exePath = exe;
+    r.libraryDir =
+        platform == OcrPlatform::Windows ? ocr : joinPath(ocr, "lib");
+    return r;
+  }
+  const std::string sysExe = findInPathEnvNames(
+      normalizeSlashes(pathEnv), platform,
+      platform == OcrPlatform::Windows
+          ? std::vector<std::string>{"pdftoppm.exe", "pdftoppm"}
+          : std::vector<std::string>{"pdftoppm"});
+  if (!sysExe.empty()) {
+    r.found = r.usable = true;
+    r.source = OcrEngineSource::SystemPath;
+    r.exePath = sysExe;
+    return r;
+  }
+  r.notice =
+      "这是扫描型 PDF（无文本层），自动转 OCR 需要渲染工具 pdftoppm"
+      "（随包 ocr/ 与系统 PATH 均未找到）；请安装 Poppler，或把页面"
+      "导出为图片后导入。";
+  return r;
+}
+PdfRendererResolution resolvePdfRenderer(const std::string& appDir) {
+  const char* pathEnv = std::getenv("PATH");
+  return resolvePdfRenderer(appDir, pathEnv ? pathEnv : "",
+                            currentOcrPlatform());
+}
+std::vector<std::string> pdfRendererArgs(const std::string& pdfPath,
+                                         const std::string& outPrefix,
+                                         int dpi) {
+  if (dpi < 72) dpi = 72;
+  if (dpi > 400) dpi = 400;
+  return {"-png", "-r", std::to_string(dpi), pdfPath, outPrefix};
+}
+
+// ---- PDF 双栏基础还原 ----
+namespace {
+// 同栏内按行合并：y 接近（容差取字号一半，至少 2pt）视为同一行，
+// 行内按 x 排序，片段间 x 间隙大时补空格（词距），小间隙直接拼。
+std::vector<std::string> mergeRunsToLines(std::vector<PdfTextRun> runs) {
+  std::vector<std::string> lines;
+  if (runs.empty()) return lines;
+  double tol = 2.0;
+  for (const auto& r : runs)
+    if (r.fontSize > 0) tol = std::max(tol, r.fontSize * 0.5);
+  std::sort(runs.begin(), runs.end(), [](const PdfTextRun& a,
+                                         const PdfTextRun& b) {
+    if (a.y != b.y) return a.y > b.y;  // PDF y 越大越靠上
+    return a.x < b.x;
+  });
+  std::vector<PdfTextRun> line;
+  double lineY = runs.front().y;
+  auto flush = [&]() {
+    if (line.empty()) return;
+    std::sort(line.begin(), line.end(),
+              [](const PdfTextRun& a, const PdfTextRun& b) {
+                return a.x < b.x;
+              });
+    std::string text;
+    double prevEnd = 0;
+    bool first = true;
+    for (const auto& r : line) {
+      if (!first && r.width >= 0) {
+        const double gap = r.x - prevEnd;
+        const double spaceAt = r.fontSize > 0 ? r.fontSize * 0.3 : 3.0;
+        if (gap > spaceAt && !text.empty() && text.back() != ' ')
+          text += ' ';
+      }
+      text += r.text;
+      prevEnd = r.x + std::max(0.0, r.width);
+      first = false;
+    }
+    if (!trim(text).empty()) lines.push_back(text);
+    line.clear();
+  };
+  for (const auto& r : runs) {
+    if (!line.empty() && std::abs(r.y - lineY) > tol) flush();
+    if (line.empty()) lineY = r.y;
+    line.push_back(r);
+  }
+  flush();
+  return lines;
+}
+}  // namespace
+std::vector<std::string> orderPdfTextRuns(
+    const std::vector<PdfTextRun>& runsIn, double pageWidth) {
+  // 按页分组（页序升序），页内判双栏；无坐标信息时退化为单栏 y 序，
+  // 调用方在完全无位置时不走这里（保留内容流顺序）。
+  std::map<int, std::vector<PdfTextRun>> byPage;
+  for (const auto& r : runsIn)
+    if (!trim(r.text).empty()) byPage[r.page].push_back(r);
+  std::vector<std::string> out;
+  for (auto& [page, runs] : byPage) {
+    (void)page;
+    double minX = runs.front().x, maxEnd = runs.front().x;
+    for (const auto& r : runs) {
+      minX = std::min(minX, r.x);
+      maxEnd = std::max(maxEnd, r.x + std::max(0.0, r.width));
+    }
+    const double span = pageWidth > 0 ? pageWidth : (maxEnd - minX);
+    // 找 gutter：相邻 run 中心点之间最大的横向空白，且落在版心
+    // 25%~75% 区间、两侧各至少 2 条、两栏 y 区间重叠。
+    double gutter = 0;
+    bool twoColumn = false;
+    if (runs.size() >= 4 && span > 0) {
+      std::vector<double> centers;
+      for (const auto& r : runs)
+        centers.push_back(r.x + std::max(0.0, r.width) * 0.5);
+      std::sort(centers.begin(), centers.end());
+      double bestGap = std::max(24.0, span * 0.08);
+      for (size_t i = 1; i < centers.size(); ++i) {
+        const double mid = (centers[i - 1] + centers[i]) * 0.5;
+        const double rel = pageWidth > 0 ? mid / pageWidth
+                                         : (mid - minX) / span;
+        if (rel < 0.25 || rel > 0.75) continue;
+        const double gap = centers[i] - centers[i - 1];
+        if (gap <= bestGap) continue;
+        size_t left = 0, right = 0;
+        double lMinY = 1e18, lMaxY = -1e18, rMinY = 1e18, rMaxY = -1e18;
+        for (const auto& r : runs) {
+          const double c = r.x + std::max(0.0, r.width) * 0.5;
+          if (c < mid) {
+            ++left;
+            lMinY = std::min(lMinY, r.y);
+            lMaxY = std::max(lMaxY, r.y);
+          } else {
+            ++right;
+            rMinY = std::min(rMinY, r.y);
+            rMaxY = std::max(rMaxY, r.y);
+          }
+        }
+        if (left < 2 || right < 2) continue;
+        // 两栏须在纵向重叠（否则只是上下错落的单栏，如居中标题+正文）
+        if (std::min(lMaxY, rMaxY) < std::max(lMinY, rMinY)) continue;
+        bestGap = gap;
+        gutter = mid;
+        twoColumn = true;
+      }
+    }
+    if (!twoColumn) {
+      auto lines = mergeRunsToLines(runs);
+      out.insert(out.end(), lines.begin(), lines.end());
+      continue;
+    }
+    std::vector<PdfTextRun> left, right, spanning;
+    for (const auto& r : runs) {
+      const double end = r.x + std::max(0.0, r.width);
+      // 横跨 gutter 的长行（标题/页脚）不进任一栏
+      if (r.width > 0 && r.x < gutter - 6 && end > gutter + 6)
+        spanning.push_back(r);
+      else if (r.x + std::max(0.0, r.width) * 0.5 < gutter)
+        left.push_back(r);
+      else
+        right.push_back(r);
+    }
+    if (left.size() < 2 || right.size() < 2) {
+      auto lines = mergeRunsToLines(runs);
+      out.insert(out.end(), lines.begin(), lines.end());
+      continue;
+    }
+    double colTop = -1e18, colBottom = 1e18;
+    for (const auto* col : {&left, &right})
+      for (const auto& r : *col) {
+        colTop = std::max(colTop, r.y);
+        colBottom = std::min(colBottom, r.y);
+      }
+    std::vector<PdfTextRun> head, tail, middle;
+    for (const auto& r : spanning) {
+      if (r.y > colTop) head.push_back(r);
+      else if (r.y < colBottom) tail.push_back(r);
+      else middle.push_back(r);
+    }
+    for (const auto& part : {head, left, right, middle, tail}) {
+      auto lines = mergeRunsToLines(part);
+      out.insert(out.end(), lines.begin(), lines.end());
+    }
+  }
+  return out;
+}
+std::string orderPdfTextRunsToText(const std::vector<PdfTextRun>& runs,
+                                   double pageWidth) {
+  std::string out;
+  for (const std::string& line : orderPdfTextRuns(runs, pageWidth)) {
+    if (!out.empty()) out += '\n';
+    out += line;
+  }
+  if (!out.empty()) out += '\n';
+  return out;
 }
 
 }  // namespace lyriccore

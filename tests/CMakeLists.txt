@@ -192,3 +192,49 @@ if(TARGET mainwindow)
       LABELS "connection;app;library;settings;export-pro;export-pptx;import")
   endif()
 endif()
+
+# 1.0.0：.pro 编排/时间线闭环（core）+ 液态玻璃真模糊（app）
+add_executable(test100_tests test_100.cpp)
+target_link_libraries(test100_tests PRIVATE lyriccore)
+add_test(NAME test100_tests COMMAND test100_tests)
+set_tests_properties(test100_tests PROPERTIES
+  LABELS "core;export-pro;import")
+if(TARGET mainwindow)
+  find_package(Qt6 COMPONENTS Test QUIET)
+  if(Qt6Test_FOUND)
+    add_executable(glass_tests test_glass.cpp)
+    target_link_libraries(glass_tests PRIVATE mainwindow Qt6::Test)
+    add_test(NAME glass_tests COMMAND glass_tests)
+    set_tests_properties(glass_tests PROPERTIES
+      ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+      LABELS "connection;app;ui-theme")
+  endif()
+endif()
+
+# 任务A 搜索/服务批（Enzonic 默认备用/中央库/登录/共识增量跨语言/
+# 更新选线/反馈 Worker，离线假服务端）
+if(TARGET mainwindow)
+  find_package(Qt6 COMPONENTS Test QUIET)
+  if(Qt6Test_FOUND)
+    add_executable(search_services_a_tests test_search_services_a.cpp)
+    target_link_libraries(search_services_a_tests PRIVATE mainwindow Qt6::Test)
+    add_test(NAME search_services_a_tests COMMAND search_services_a_tests)
+    set_tests_properties(search_services_a_tests PROPERTIES
+      ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+      LABELS "search;services;connection;app")
+  endif()
+endif()
+
+# 任务D Enzonic 流量提示 + CDN 选线（用量解析/阈值/超额切线/镜像腿，
+# 离线假服务端）
+if(TARGET mainwindow)
+  find_package(Qt6 COMPONENTS Test QUIET)
+  if(Qt6Test_FOUND)
+    add_executable(enzonic_cdn_tests test_enzonic_cdn.cpp)
+    target_link_libraries(enzonic_cdn_tests PRIVATE mainwindow Qt6::Test)
+    add_test(NAME enzonic_cdn_tests COMMAND enzonic_cdn_tests)
+    set_tests_properties(enzonic_cdn_tests PROPERTIES
+      ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+      LABELS "services;connection;app")
+  endif()
+endif()

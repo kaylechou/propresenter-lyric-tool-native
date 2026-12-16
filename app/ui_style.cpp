@@ -101,7 +101,7 @@ QString styleSheetForTheme(const lyriccore::UiTheme& t) {
       "QWidget{color:%2}"
       // chrome 卡片层（液态玻璃近似：半透明 surface + 高光上边）
       "QStackedWidget{background:%3;border:1px solid %4;border-top:1px solid %5;"
-      "border-radius:14px}"
+      "border-bottom:1px solid %24;border-radius:14px}"
       // 模块胶囊 .modtab
       "QPushButton[class=\"modtab\"]{background:%6;color:%2;"
       "border:1px solid %7;border-radius:18px;padding:7px 4px}"
@@ -154,7 +154,7 @@ QString styleSheetForTheme(const lyriccore::UiTheme& t) {
       "QPushButton:disabled,QCheckBox:disabled{color:%23}"
       "QMenu::item{padding:5px 18px}"
       "QMenuBar::item{padding:5px 10px;background:transparent}"
-      "QMenuBar{background:%21;color:%2}"
+      "QMenuBar{background:%25;color:%2}"
       "QMenuBar::item:selected{background:%8}"
       "QMenu{background:%17;color:%2;border:1px solid %4}"
       "QMenu::item:selected{background:%8}"
@@ -168,6 +168,169 @@ QString styleSheetForTheme(const lyriccore::UiTheme& t) {
            btnBorder, primaryHover, colorToQss(t.surface),
            colorToQss(t.slideBg), colorToQss(t.slideInk),
            colorToQss(t.accent), colorToQss(t.surfaceMuted),
-           rgba(surface, ch.actionbarAlpha), colorToQss(t.textMuted));
+           rgba(surface, ch.actionbarAlpha), colorToQss(t.textMuted),
+           colorToQss(ch.highlightBottom),
+           rgba(surface, ch.actionbarAlpha));
+}
+}  // namespace uistyle
+
+// ---- 液态玻璃真模糊层（1.0.0）----
+// QSS 无 backdrop-filter：中央区底先把 body 背景真模糊+saturate，
+// chrome 半透明层盖在其上透出模糊层（见 ui_style.hpp 说明）。
+#include <QGraphicsBlurEffect>
+#include <QGraphicsPixmapItem>
+#include <QGraphicsScene>
+#include <QPainter>
+#include <QPaintEvent>
+#include <QRadialGradient>
+#include <QResizeEvent>
+#include <algorithm>
+
+namespace uistyle {
+namespace {
+QImage saturateImage(QImage img, double factor) {
+  if (factor <= 0 || qFuzzyCompare(factor, 1.0) || img.isNull()) return img;
+  img = img.convertToFormat(QImage::Format_ARGB32);
+  for (int y = 0; y < img.height(); ++y) {
+    auto* line = reinterpret_cast<QRgb*>(img.scanLine(y));
+    for (int x = 0; x < img.width(); ++x) {
+      QColor c = QColor::fromRgba(line[x]);
+      float h, s, l, a;
+      c.getHslF(&h, &s, &l, &a);
+      if (h < 0) continue;  // 灰阶无色相，饱和度无意义
+      c.setHslF(h, std::clamp(float(s * factor), 0.f, 1.f), l, a);
+      line[x] = c.rgba();
+    }
+  }
+  return img;
+}
+}  // namespace
+
+QImage blurSaturateImage(const QImage& src, double radius, double saturate) {
+  if (src.isNull()) return src;
+  QImage img = src;
+  if (radius > 0) {
+    // 边缘复制填充再模糊、裁回原尺寸，避免边缘向透明/黑晕染。
+    const int pad = int(std::ceil(radius * 2));
+    QImage padded(img.width() + 2 * pad, img.height() + 2 * pad,
+                  QImage::Format_ARGB32);
+    padded.fill(Qt::transparent);
+    {
+      QPainter pp(&padded);
+      pp.drawImage(pad, pad, img);
+      pp.drawImage(QRect(0, pad, pad, img.height()), img,
+                   QRect(0, 0, 1, img.height()));
+      pp.drawImage(QRect(pad + img.width(), pad, pad, img.height()), img,
+                   QRect(img.width() - 1, 0, 1, img.height()));
+      pp.drawImage(QRect(pad, 0, img.width(), pad), img,
+                   QRect(0, 0, img.width(), 1));
+      pp.drawImage(QRect(pad, pad + img.height(), img.width(), pad), img,
+                   QRect(0, img.height() - 1, img.width(), 1));
+      pp.drawImage(QRect(0, 0, pad, pad), img, QRect(0, 0, 1, 1));
+      pp.drawImage(QRect(pad + img.width(), 0, pad, pad), img,
+                   QRect(img.width() - 1, 0, 1, 1));
+      pp.drawImage(QRect(0, pad + img.height(), pad, pad), img,
+                   QRect(0, img.height() - 1, 1, 1));
+      pp.drawImage(QRect(pad + img.width(), pad + img.height(), pad, pad),
+                   img, QRect(img.width() - 1, img.height() - 1, 1, 1));
+    }
+    QGraphicsScene scene;
+    auto* item = scene.addPixmap(QPixmap::fromImage(padded));
+    auto* blur = new QGraphicsBlurEffect;
+    blur->setBlurRadius(radius);
+    blur->setBlurHints(QGraphicsBlurEffect::QualityHint);
+    item->setGraphicsEffect(blur);
+    QImage blurred(padded.size(), QImage::Format_ARGB32);
+    blurred.fill(Qt::transparent);
+    {
+      QPainter bp(&blurred);
+      scene.render(&bp, QRectF(0, 0, padded.width(), padded.height()),
+                   QRectF(0, 0, padded.width(), padded.height()));
+    }
+    img = blurred.copy(pad, pad, src.width(), src.height());
+  }
+  return saturateImage(img, saturate);
+}
+
+GlassBackdrop::GlassBackdrop(QWidget* parent)
+    : QWidget(parent), theme_(lyriccore::defaultUiTheme()) {
+  setObjectName(QStringLiteral("glassBackdrop"));
+  setAutoFillBackground(false);
+}
+
+void GlassBackdrop::setGlassTheme(const lyriccore::UiTheme& t) {
+  theme_ = t;
+  cache_ = QImage();
+  cacheSize_ = QSize();
+  update();
+}
+
+QImage GlassBackdrop::renderBackdrop(const QSize& size) const {
+  if (size.isEmpty()) return QImage();
+  // 半分辨率渲染（模糊层放大平滑无可见损失，resize 时不卡）。
+  const QSize half(qMax(1, size.width() / 2), qMax(1, size.height() / 2));
+  QImage body(half, QImage::Format_ARGB32);
+  {
+    QPainter p(&body);
+    // body 背景：glass 渐变 / 其余主题 --bg 纯色（与 QSS bodyBg 同源）。
+    const QString grad = cssGradientToQss(
+        QString::fromUtf8(theme_.bodyBackground));
+    if (!grad.isEmpty()) {
+      // QSS qlineargradient 串不能直接当 QBrush；按 glass 渐变三停重画。
+      QLinearGradient lg(0, 0, half.width(), half.height());
+      lg.setColorAt(0.0, QColor(QStringLiteral("#eef4ff")));
+      lg.setColorAt(0.45, QColor(QStringLiteral("#fdf2f8")));
+      lg.setColorAt(1.0, QColor(QStringLiteral("#ecfeff")));
+      p.fillRect(body.rect(), lg);
+    } else {
+      p.fillRect(body.rect(),
+                 QColor(QString::fromUtf8(theme_.background.hex)));
+    }
+    if (theme_.chrome.liquidGlass) {
+      // 主题色光晕：给模糊层可透出的色彩（Electron body 渐变/光晕的
+      // 等效物）；alpha 克制，不抢歌词内容区。
+      auto glow = [&](double cx, double cy, double r,
+                      const lyriccore::UiColor& c, int alpha) {
+        QRadialGradient rg(QPointF(cx * half.width(), cy * half.height()),
+                           r * qMax(half.width(), half.height()));
+        QColor col(QString::fromUtf8(c.hex));
+        col.setAlpha(alpha);
+        rg.setColorAt(0.0, col);
+        col.setAlpha(0);
+        rg.setColorAt(1.0, col);
+        p.fillRect(body.rect(), rg);
+      };
+      glow(0.08, 0.0, 0.55, theme_.accent, 72);
+      glow(0.95, 0.12, 0.5, theme_.blue, 60);
+      glow(0.85, 1.0, 0.45, theme_.gold, 42);
+    }
+  }
+  if (!theme_.chrome.liquidGlass) return body;
+  // 半分辨率下半径减半，视觉半径与 chrome.blurRadius 一致。
+  return blurSaturateImage(body, theme_.chrome.blurRadius / 2.0,
+                           theme_.chrome.saturate);
+}
+
+void GlassBackdrop::paintEvent(QPaintEvent*) {
+  QPainter p(this);
+  if (cacheSize_ != size() || cache_.isNull()) {
+    cache_ = renderBackdrop(size());
+    cacheSize_ = size();
+  }
+  if (!cache_.isNull()) {
+    p.setRenderHint(QPainter::SmoothPixmapTransform);
+    p.drawImage(rect(), cache_);
+  }
+  if (theme_.chrome.liquidGlass) {
+    // 上高光线（inset 0 1px 0 等效）。
+    QColor hi(QString::fromUtf8(theme_.chrome.highlight.hex));
+    hi.setAlphaF(theme_.chrome.highlight.alpha);
+    p.fillRect(QRect(0, 0, width(), 1), hi);
+  }
+}
+
+void GlassBackdrop::resizeEvent(QResizeEvent* event) {
+  QWidget::resizeEvent(event);
+  cacheSize_ = QSize();  // 失效，下次 paint 按新尺寸重算（半分辨率）
 }
 }  // namespace uistyle

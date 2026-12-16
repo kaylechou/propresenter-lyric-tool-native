@@ -48,16 +48,25 @@ int main() {
       CHECK(e.texts[i].find("中转") == std::string::npos);
       CHECK(e.texts[i].find("VPN") == std::string::npos);
     }
-  // 缺译回退链：请求语 -> zh-CN -> key
+  // 缺译回退链复刻 Electron uiT：请求语 -> en -> zh-CN -> key
   std::vector<UiTextEntry> partial = {
       {"k1", {"中文", "", "", "", ""}},
       {"k2", {"", "", "English", "", ""}},
+      {"k3", {"中文三", "", "English three", "", ""}},
   };
   CHECK_EQ(uiTextIn(partial, "k1", UiLang::Ko), std::string("中文"));
   CHECK_EQ(uiTextIn(partial, "k2", UiLang::En), std::string("English"));
-  CHECK_EQ(uiTextIn(partial, "k2", UiLang::Ja), std::string("k2"));
+  // en 先于 zh-CN：ja 缺译回退 en，不回退中文
+  CHECK_EQ(uiTextIn(partial, "k2", UiLang::Ja), std::string("English"));
+  CHECK_EQ(uiTextIn(partial, "k3", UiLang::Ja), std::string("English three"));
+  CHECK_EQ(uiTextIn(partial, "k3", UiLang::ZhTW),
+           std::string("English three"));
+  CHECK_EQ(uiTextIn(partial, "k3", UiLang::ZhCN), std::string("中文三"));
+  // themeSuffix zh 空格走通用链回退 en（不再特判）
+  CHECK_EQ(uiText("themeSuffix", UiLang::ZhCN), std::string(" Theme"));
+  CHECK_EQ(uiText("themeSuffix", UiLang::ZhTW), std::string(" Theme"));
   CHECK_EQ(uiTextIn(partial, "nope", UiLang::En), std::string("nope"));
-  CHECK(missingUiTexts(partial).size() == 8);
+  CHECK(missingUiTexts(partial).size() == 11);
 
   // ---- 界面主题：5 id / 色板齐全 / 液态玻璃仅 chrome --------------------
   CHECK(builtinUiThemes().size() == 5);

@@ -15,6 +15,7 @@
 #include <QEventLoop>
 #include <QFile>
 #include <QFileInfo>
+#include <QFormLayout>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QLineEdit>
@@ -48,7 +49,8 @@ QString settingsDirOf(const QString& dir) {
 
 MainWindow::SyncHttpResult MainWindow::syncHttp(
     const QString& method, const QString& url, const QByteArray& body,
-    const QString& bearerToken) {
+    const QString& bearerToken,
+    const std::map<QString, QString>& extraHeaders) {
   SyncHttpResult out;
   if (!updateNam_) updateNam_ = new QNetworkAccessManager(this);
   QNetworkRequest request{QUrl(url)};
@@ -62,6 +64,8 @@ MainWindow::SyncHttpResult MainWindow::syncHttp(
     request.setRawHeader("Authorization",
                          QByteArrayLiteral("Bearer ") +
                              bearerToken.trimmed().toUtf8());
+  for (const auto& [k, v] : extraHeaders)
+    request.setRawHeader(k.toUtf8(), v.toUtf8());
   request.setTransferTimeout(30000);
   request.setAttribute(QNetworkRequest::RedirectPolicyAttribute,
                        QNetworkRequest::NoLessSafeRedirectPolicy);
@@ -452,9 +456,11 @@ QDialog* MainWindow::createCentralLibraryDialog() {
   auto* note = new QLabel(
       central.trimmed().isEmpty()
           ? QStringLiteral(
-                "中央共享歌库尚未配置端点（生产路由未定案）。配置后可在此"
+                "中央共享歌库已在配置中关闭（off）。去掉关闭配置后可在此"
                 "按歌名/歌手搜索共享歌词，候选也会进入全网搜索共识池。")
-          : QStringLiteral("按歌名/歌手搜索中央共享歌库，双击填入。"),
+          : QStringLiteral(
+                "按歌名/歌手搜索中央共享歌库（默认现有中央库，可配置改），"
+                "双击填入。"),
       dialog);
   note->setObjectName(QStringLiteral("centralNote"));
   note->setWordWrap(true);
@@ -522,16 +528,295 @@ void MainWindow::setUpdateApiBases(const QString& directBase,
   updateDirectBase_ = directBase;
   updateBackupBase_ = backupBase;
 }
+void MainWindow::setPluwenConfig(const QString& base,
+                                 const QString& shareId) {
+  pluwenBase_ = base;
+  pluwenShareId_ = shareId;
+}
+void MainWindow::setFeedbackWorkerBase(const QString& base) {
+  feedbackWorkerBase_ = base;
+}
+
+// ---- Enzonic 备用镜像 + 用量提示（150 GB/月）-----------------------------
+void MainWindow::setEnzonicMirrorConfig(const QString& mirrorUrl,
+                                        const QString& usageUrl) {
+  enzonicMirrorUrl_ = mirrorUrl.trimmed();
+  enzonicUsageUrl_ = usageUrl.trimmed();
+}
+namespace {
+QString enzonicConfigValue(const QString& member, const char* envName,
+                           const QString& settingsDir,
+                           const QString& settingsKey) {
+  if (!member.trimmed().isEmpty()) return member.trimmed();
+  const QString env = qEnvironmentVariable(envName).trimmed();
+  if (!env.isEmpty()) return env;
+  QSettings st(settingsDirOf(settingsDir) + QStringLiteral("/settings.ini"),
+               QSettings::IniFormat);
+  return st.value(settingsKey).toString().trimmed();
+}
+}  // namespace
+QString MainWindow::enzonicMirrorConfig() const {
+  const QString configured = enzonicConfigValue(
+      enzonicMirrorUrl_, "LYRICTOOL_ENZONIC_MIRROR_URL", settingsDir_,
+      QStringLiteral("tqQtEnzonicMirrorUrl"));
+  if (!configured.isEmpty()) return configured;  // "off" = 关闭镜像腿
+  // 默认备用镜像（2026-12-17 占位路由实测通：/download/<附件名> 带
+  // 扩展名可达、/usage-summary 回 local-estimate 形状；1.0.0 三件包
+  // 随发版重部署并 sha256 核对）。GitHub 仍为主线路，此腿只兜底。
+  return QStringLiteral("https://jksearch-express.enzonic.dev");
+}
+QString MainWindow::enzonicUsageUrl() const {
+  QString url = enzonicConfigValue(
+      enzonicUsageUrl_, "LYRICTOOL_ENZONIC_USAGE_URL", settingsDir_,
+      QStringLiteral("tqQtEnzonicUsageUrl"));
+  if (!url.isEmpty()) return url == QStringLiteral("off") ? QString() : url;
+  // 未单配用量端点但配了镜像：按镜像源推导 /usage-summary（服务端可选
+  // 配置；404/失败自动回本地估算，不编造服务端数字）。
+  const QString mirror = enzonicMirrorConfig();
+  const QUrl u(mirror);
+  if ((u.scheme() == QStringLiteral("http") ||
+       u.scheme() == QStringLiteral("https")) &&
+      !u.host().isEmpty())
+    return u.scheme() + QStringLiteral("://") + u.authority() +
+           QStringLiteral("/usage-summary");
+  return QString();
+}
+qint64 MainWindow::enzonicLocalBytes() const {
+  QSettings st(settingsDirOf(settingsDir_) + QStringLiteral("/settings.ini"),
+               QSettings::IniFormat);
+  const QString month =
+      QDate::currentDate().toString(QStringLiteral("yyyy-MM"));
+  if (st.value(QStringLiteral("tqQtEnzonicLocalMonth")).toString() != month)
+    return 0;  // 自然月重置（本地估算口径）
+  return qMax<qint64>(
+      0, st.value(QStringLiteral("tqQtEnzonicLocalBytes")).toLongLong());
+}
+void MainWindow::recordEnzonicLocalBytes(qint64 bytes) {
+  if (bytes <= 0) return;
+  const qint64 total = enzonicLocalBytes() + bytes;
+  QDir().mkpath(settingsDirOf(settingsDir_));
+  QSettings st(settingsDirOf(settingsDir_) + QStringLiteral("/settings.ini"),
+               QSettings::IniFormat);
+  st.setValue(QStringLiteral("tqQtEnzonicLocalMonth"),
+              QDate::currentDate().toString(QStringLiteral("yyyy-MM")));
+  st.setValue(QStringLiteral("tqQtEnzonicLocalBytes"), total);
+  st.sync();
+}
+lyriccore::EnzonicUsage MainWindow::enzonicUsage(bool refreshServer) {
+  if (refreshServer) {
+    const QString url = enzonicUsageUrl();
+    if (!url.isEmpty()) {
+      SyncHttpResult r = syncHttp(QStringLiteral("GET"), url, QByteArray());
+      if (r.status >= 200 && r.status < 300) {
+        auto parsed =
+            lyriccore::parseEnzonicUsageJson(r.body.toStdString());
+        if (parsed.ok) enzonicServerUsage_ = parsed;
+      }
+      // 失败保留上次服务端值（无则本地估算），不拿失败冒充 0 用量。
+    }
+  }
+  lyriccore::EnzonicUsage u = lyriccore::mergeEnzonicUsage(
+      enzonicServerUsage_, enzonicLocalBytes());
+  lastEnzonicAlert_ = u.alertLevel;
+  return u;
+}
+QString MainWindow::enzonicUsageSummaryText(bool refreshServer) {
+  const lyriccore::EnzonicUsage u = enzonicUsage(refreshServer);
+  auto gb = [](long long bytes) {
+    return QString::number(bytes / 1e9, 'f', 2);
+  };
+  QString text = uiTr(QStringLiteral("qt.enzonicUsageBody"))
+                     .arg(gb(u.usedBytes), gb(u.limitBytes),
+                          QString::number(u.percent, 'f', 1));
+  text += QLatin1Char('\n') +
+          uiTr(u.source == "server"
+                   ? QStringLiteral("qt.enzonicUsageServerNote")
+                   : QStringLiteral("qt.enzonicUsageLocalNote"));
+  if (u.source == "server" && u.localBytes > 0)
+    text += QLatin1Char('\n') +
+            uiTr(QStringLiteral("qt.enzonicUsageLocalPart"))
+                .arg(gb(u.localBytes));
+  if (!u.periodEnd.empty())
+    text += QLatin1Char('\n') +
+            uiTr(QStringLiteral("qt.enzonicUsagePeriod"))
+                .arg(QString::fromUtf8(u.periodEnd));
+  if (u.exhausted)
+    text += QLatin1Char('\n') +
+            uiTr(QStringLiteral("qt.enzonicUsageExhausted"));
+  else if (u.alertLevel > 0)
+    text += QLatin1Char('\n') +
+            uiTr(QStringLiteral("qt.enzonicUsageAlert"))
+                .arg(u.alertLevel);
+  return text;
+}
+QDialog* MainWindow::createEnzonicUsageDialog() {
+  auto* dialog = new QDialog(this);
+  dialog->setObjectName(QStringLiteral("enzonicUsageDialog"));
+  dialog->setWindowTitle(uiTr(QStringLiteral("qt.enzonicUsageTitle")));
+  dialog->setModal(true);
+  auto* layout = new QVBoxLayout(dialog);
+  auto* label = new QLabel(enzonicUsageSummaryText(true), dialog);
+  label->setObjectName(QStringLiteral("enzonicUsageLabel"));
+  label->setWordWrap(true);
+  layout->addWidget(label);
+  auto* row = new QHBoxLayout();
+  auto* refreshBtn =
+      new QPushButton(uiTr(QStringLiteral("qt.enzonicUsageRefresh")), dialog);
+  refreshBtn->setObjectName(QStringLiteral("enzonicUsageRefreshBtn"));
+  connect(refreshBtn, &QPushButton::clicked, this,
+          [this, label] { label->setText(enzonicUsageSummaryText(true)); });
+  row->addWidget(refreshBtn);
+  auto* closeBtn =
+      new QPushButton(uiTr(QStringLiteral("qt.closeBtn")), dialog);
+  closeBtn->setObjectName(QStringLiteral("enzonicUsageCloseBtn"));
+  connect(closeBtn, &QPushButton::clicked, dialog, &QDialog::accept);
+  row->addWidget(closeBtn);
+  layout->addLayout(row);
+  dialog->resize(480, 260);
+  return dialog;
+}
 
 bool MainWindow::downloadUpdateFile(const QString& url,
                                     const QString& sha256Url,
                                     const QString& destPath) {
-  auto tryDownload = [this](const QString& u) {
-    return syncHttp(QStringLiteral("GET"), u, QByteArray());
+  // 选线顺序：GitHub（主）-> Enzonic 备用镜像（配置才启用，用量
+  // >=100% 自动切其它线路）-> 普鲁文（配置分享，未配置跳过）-> 备用
+  // 模板。每腿只在网络错误/超时/5xx/校验不一致时换下一腿；401/403
+  // 明确拒绝不换线。sha256 先取、逐腿校验：镜像坏包/错包换下一腿，
+  // 不整单丢弃（校验文件本身取不到仍按旧口径整单不保存）。
+  lastDownloadRoute_.clear();
+  const QString assetName = QFileInfo(destPath).fileName();
+  auto tryDownload = [this](const QString& u,
+                            const std::map<QString, QString>& headers = {}) {
+    return syncHttp(QStringLiteral("GET"), u, QByteArray(), QString(),
+                    headers);
+  };
+  auto retryable = [](const SyncHttpResult& r) {
+    return (r.networkError || r.timeout || r.status >= 500) &&
+           r.status != 401 && r.status != 403;
+  };
+  // sha256 预取（逐腿校验用）
+  bool shaFetchFailed = false, shaMismatchSeen = false;
+  QString expectedSha;
+  if (!sha256Url.trimmed().isEmpty()) {
+    SyncHttpResult sr = tryDownload(sha256Url);
+    if (sr.status < 200 || sr.status >= 300) {
+      shaFetchFailed = true;
+    } else {
+      expectedSha = QString::fromUtf8(lyriccore::parseSha256File(
+          sr.body.toStdString(), assetName.toStdString()));
+      if (expectedSha.isEmpty()) shaFetchFailed = true;
+    }
+  }
+  auto bodyVerified = [&](const QByteArray& body) {
+    if (expectedSha.isEmpty()) return true;  // 无校验/取不到：末尾再判
+    const QString actual = QString::fromLatin1(
+        QCryptographicHash::hash(body, QCryptographicHash::Sha256).toHex());
+    return actual.compare(expectedSha, Qt::CaseInsensitive) == 0;
+  };
+  auto normalize = [&](SyncHttpResult& leg) {
+    // 2xx 但校验不一致 -> 转可换线失败，继续下一腿
+    if (leg.status >= 200 && leg.status < 300 && !leg.body.isEmpty() &&
+        !bodyVerified(leg.body)) {
+      shaMismatchSeen = true;
+      leg = SyncHttpResult{502, QByteArray(), false, false};
+      lastDownloadRoute_.clear();
+    }
   };
   SyncHttpResult r = tryDownload(url);
-  const bool retryable = r.networkError || r.timeout || r.status >= 500;
-  if (retryable && r.status != 401 && r.status != 403) {
+  if (r.status >= 200 && r.status < 300 && !r.body.isEmpty())
+    lastDownloadRoute_ = QStringLiteral("github");
+  normalize(r);
+  QString usageNote;
+  if (retryable(r)) {
+    // Enzonic 备用镜像腿：配置才启用；先查用量（服务端汇总可选，
+    // 无则本地估算），>=100% 跳过本腿切普鲁文/备用，80/90/95 提醒
+    // 附在结果状态里。
+    const std::string mirrorUrl = lyriccore::enzonicMirrorUrl(
+        enzonicMirrorConfig().toStdString(), assetName.toStdString(),
+        url.toStdString());
+    if (!mirrorUrl.empty()) {
+      const lyriccore::EnzonicUsage usage = enzonicUsage(true);
+      if (usage.exhausted) {
+        usageNote = uiTr(QStringLiteral("qt.enzonicUsageExhausted"));
+      } else {
+        if (usage.alertLevel > 0)
+          usageNote = uiTr(QStringLiteral("qt.enzonicUsageAlert"))
+                          .arg(usage.alertLevel);
+        SyncHttpResult er =
+            tryDownload(QString::fromUtf8(mirrorUrl));
+        if (er.status >= 200 && er.status < 300 && !er.body.isEmpty()) {
+          recordEnzonicLocalBytes(er.body.size());  // 实际流量已发生
+          r = er;
+          lastDownloadRoute_ = QStringLiteral("enzonic");
+          normalize(r);
+        } else if (retryable(er)) {
+          r = er;
+        }
+        // 镜像 404 等非可重试失败（如该版未同步镜像）：保留 GitHub
+        // 失败结果，继续普鲁文腿，不整单放弃。
+      }
+    }
+  }
+  if (retryable(r)) {
+    // 普鲁文腿：分享 id 经配置（setter/env/QSettings），默认未配置跳过；
+    // Qt 包不与 Electron 包混放同一分享，故不写死 Electron 分享 id。
+    lyriccore::PluwenConfig pcfg;
+    pcfg.base = pluwenBase_.trimmed().isEmpty()
+                    ? pcfg.base
+                    : pluwenBase_.trimmed().toStdString();
+    pcfg.shareId = pluwenShareId_.trimmed().toStdString();
+    if (pcfg.shareId.empty()) {
+      pcfg.shareId = qEnvironmentVariable("LYRICTOOL_PLUWEN_SHARE_ID")
+                         .trimmed().toStdString();
+      const QString envBase =
+          qEnvironmentVariable("LYRICTOOL_PLUWEN_BASE").trimmed();
+      if (!envBase.isEmpty()) pcfg.base = envBase.toStdString();
+    }
+    if (pcfg.shareId.empty()) {
+      QSettings st(settingsDirOf(settingsDir_) +
+                       QStringLiteral("/settings.ini"),
+                   QSettings::IniFormat);
+      pcfg.shareId = st.value(QStringLiteral("tqQtPluwenShareId"))
+                         .toString().trimmed().toStdString();
+      const QString cfgBase =
+          st.value(QStringLiteral("tqQtPluwenBase")).toString().trimmed();
+      if (!cfgBase.isEmpty()) pcfg.base = cfgBase.toStdString();
+    }
+    if (!pcfg.shareId.empty()) {
+      SyncHttpResult tr = syncHttp(
+          QStringLiteral("POST"),
+          QString::fromUtf8(lyriccore::pluwenTokenUrl(pcfg)),
+          QByteArrayLiteral("{\"password\":\"\"}"));
+      const std::string token =
+          lyriccore::parsePluwenToken(tr.body.toStdString());
+      if (!token.empty()) {
+        const std::map<QString, QString> cookie{
+            {QStringLiteral("Cookie"),
+             QString::fromUtf8(
+                 lyriccore::pluwenCookieHeader(pcfg, token))}};
+        SyncHttpResult sr = syncHttp(
+            QStringLiteral("GET"),
+            QString::fromUtf8(lyriccore::pluwenShareUrl(pcfg)),
+            QByteArray(), QString(), cookie);
+        const std::string fileId = lyriccore::parsePluwenFileId(
+            sr.body.toStdString(), assetName.toStdString());
+        if (!fileId.empty()) {
+          SyncHttpResult pr = tryDownload(
+              QString::fromUtf8(lyriccore::pluwenFileUrl(pcfg, fileId)),
+              cookie);
+          if (pr.status >= 200 && pr.status < 300 && !pr.body.isEmpty()) {
+            r = pr;
+            lastDownloadRoute_ = QStringLiteral("pluwen");
+            normalize(r);
+          } else if (retryable(pr)) {
+            r = pr;
+          }
+        }
+      }
+    }
+  }
+  if (retryable(r)) {
     // 备用线路注入点：env/QSettings tqQtUpdateBackupDownload 模板（%1=原地址）
     QString templ = qEnvironmentVariable("LYRICTOOL_UPDATE_BACKUP_DOWNLOAD")
                         .trimmed();
@@ -543,32 +828,30 @@ bool MainWindow::downloadUpdateFile(const QString& url,
                   .toString()
                   .trimmed();
     }
-    if (!templ.isEmpty())
-      r = tryDownload(templ.arg(
+    if (!templ.isEmpty()) {
+      SyncHttpResult br = tryDownload(templ.arg(
           QString::fromUtf8(QUrl::toPercentEncoding(url))));
+      if (br.status >= 200 && br.status < 300 && !br.body.isEmpty()) {
+        r = br;
+        lastDownloadRoute_ = QStringLiteral("backup");
+        normalize(r);
+      } else {
+        r = br;
+      }
+    }
   }
   if (r.networkError || r.timeout || r.status < 200 || r.status >= 300 ||
       r.body.isEmpty()) {
-    showStatus(QStringLiteral("更新下载失败（HTTP %1）。").arg(r.status));
+    showStatus(shaMismatchSeen
+                   ? QStringLiteral("更新包校验不通过（sha256 不一致），"
+                                    "各线路均未通过，已丢弃。")
+                   : QStringLiteral("更新下载失败（HTTP %1）。")
+                         .arg(r.status));
     return false;
   }
-  if (!sha256Url.trimmed().isEmpty()) {
-    SyncHttpResult sr = tryDownload(sha256Url);
-    if (sr.status < 200 || sr.status >= 300) {
-      showStatus(QStringLiteral("校验文件下载失败，未保存更新包。"));
-      return false;
-    }
-    const std::string expected = lyriccore::parseSha256File(
-        sr.body.toStdString(), QFileInfo(destPath).fileName().toStdString());
-    const QString actual = QString::fromLatin1(
-        QCryptographicHash::hash(r.body, QCryptographicHash::Sha256)
-            .toHex());
-    if (expected.empty() ||
-        actual.compare(QString::fromUtf8(expected), Qt::CaseInsensitive) !=
-            0) {
-      showStatus(QStringLiteral("更新包校验不通过（sha256 不一致），已丢弃。"));
-      return false;
-    }
+  if (shaFetchFailed) {
+    showStatus(QStringLiteral("校验文件下载失败，未保存更新包。"));
+    return false;
   }
   QDir().mkpath(QFileInfo(destPath).absolutePath());
   QFile f(destPath);
@@ -578,7 +861,10 @@ bool MainWindow::downloadUpdateFile(const QString& url,
   }
   f.close();
   lastDownloadedUpdate_ = destPath;
-  showStatus(QStringLiteral("更新已下载并校验通过：%1").arg(destPath));
+  showStatus(QStringLiteral("更新已下载并校验通过（%1 线路）：%2")
+                 .arg(lastDownloadRoute_, destPath) +
+             (usageNote.isEmpty() ? QString()
+                                  : QStringLiteral(" ") + usageNote));
   return true;
 }
 
@@ -691,6 +977,280 @@ QDialog* MainWindow::createFeedbackListDialog() {
   return dialog;
 }
 
+// ---- OCR 多引擎设置（默认快速 tesseract；Paddle/云端可选）----
+// 云端契约：POST <端点>，Authorization: Bearer <密钥>，JSON
+// {model, languages, image_base64, mime_type}；响应 JSON 取 text，
+// 或 OpenAI 形 choices[0].message.content。直连优先；网络错误/超时/
+// 5xx 且配了备用端点（tqQtCloudOcrBackupEndpoint）才走备用，
+// 401/403 明确拒绝不回退。图片只在用户手动选云端时才上传。
+namespace {
+QString ocrSettingsFile(const QString& settingsDir) {
+  return settingsDirOf(settingsDir) + QStringLiteral("/settings.ini");
+}
+QString ocrSetting(const QString& settingsDir, const char* key) {
+  QSettings st(ocrSettingsFile(settingsDir), QSettings::IniFormat);
+  return st.value(QLatin1String(key)).toString().trimmed();
+}
+}  // namespace
+QString MainWindow::ocrEngineKind() const {
+  return QString::fromUtf8(lyriccore::ocrEngineKindName(
+      lyriccore::parseOcrEngineKind(
+          ocrSetting(settingsDir_, "tqQtOcrEngine").toStdString())));
+}
+bool MainWindow::hasOcrCloudKey() const {
+  return !ocrSetting(settingsDir_, "tqQtCloudOcrApiKey").isEmpty();
+}
+bool MainWindow::saveOcrEngineSettings(const QString& kind,
+                                       const QString& languages,
+                                       const QString& paddleExe,
+                                       const QString& paddleModelDir,
+                                       const QString& cloudEndpoint,
+                                       const QString& cloudModel,
+                                       const QString& cloudApiKey) {
+  const QString dir = settingsDirOf(settingsDir_);
+  QDir().mkpath(dir);
+  QSettings st(ocrSettingsFile(settingsDir_), QSettings::IniFormat);
+  st.setValue(QStringLiteral("tqQtOcrEngine"),
+              QString::fromUtf8(lyriccore::ocrEngineKindName(
+                  lyriccore::parseOcrEngineKind(kind.toStdString()))));
+  st.setValue(QStringLiteral("tqQtOcrLanguages"),
+              languages.trimmed().isEmpty()
+                  ? QStringLiteral("chi_sim+eng")
+                  : languages.trimmed());
+  st.setValue(QStringLiteral("tqQtPaddleExe"), paddleExe.trimmed());
+  st.setValue(QStringLiteral("tqQtPaddleModelDir"),
+              paddleModelDir.trimmed());
+  st.setValue(QStringLiteral("tqQtCloudOcrEndpoint"),
+              cloudEndpoint.trimmed());
+  st.setValue(QStringLiteral("tqQtCloudOcrModel"), cloudModel.trimmed());
+  if (!cloudApiKey.trimmed().isEmpty())
+    st.setValue(QStringLiteral("tqQtCloudOcrApiKey"),
+                cloudApiKey.trimmed());
+  st.sync();
+  QFile::setPermissions(ocrSettingsFile(settingsDir_),
+                        QFileDevice::ReadOwner | QFileDevice::WriteOwner);
+  showStatus(QStringLiteral("OCR 引擎设置已保存。"));
+  return st.status() == QSettings::NoError;
+}
+bool MainWindow::clearOcrCloudKey() {
+  QSettings st(ocrSettingsFile(settingsDir_), QSettings::IniFormat);
+  st.remove(QStringLiteral("tqQtCloudOcrApiKey"));
+  st.sync();
+  return st.status() == QSettings::NoError;
+}
+lyriccore::OcrResult MainWindow::cloudOcrTransport(
+    const std::string& imagePath,
+    const lyriccore::CloudOcrConfig& config) {
+  lyriccore::OcrResult r;
+  QFile f(QString::fromUtf8(imagePath));
+  if (!f.open(QIODevice::ReadOnly)) {
+    r.error = "无法读取图片文件：" + imagePath;
+    return r;
+  }
+  const QByteArray bytes = f.readAll();
+  const QString suffix = QFileInfo(f).suffix().toLower();
+  const QString mime = suffix == QStringLiteral("jpg") ||
+                               suffix == QStringLiteral("jpeg")
+                           ? QStringLiteral("image/jpeg")
+                       : suffix == QStringLiteral("webp")
+                           ? QStringLiteral("image/webp")
+                           : QStringLiteral("image/png");
+  lyriccore::JsonValue payload = lyriccore::JsonValue::makeObject();
+  payload.set("model", lyriccore::JsonValue(config.model));
+  payload.set("languages", lyriccore::JsonValue(config.languages));
+  payload.set("mime_type", lyriccore::JsonValue(mime.toStdString()));
+  payload.set("image_base64",
+              lyriccore::JsonValue(
+                  bytes.toBase64().toStdString()));
+  const QByteArray body = QByteArray::fromStdString(
+      lyriccore::stringifyJson(payload, -1));
+  const QString key = QString::fromUtf8(config.apiKey);
+  SyncHttpResult http = syncHttp(
+      QStringLiteral("POST"), QString::fromUtf8(config.endpoint), body, key);
+  const bool retryable =
+      http.networkError || http.timeout || http.status >= 500;
+  const QString backup =
+      ocrSetting(settingsDir_, "tqQtCloudOcrBackupEndpoint");
+  if (retryable && !backup.isEmpty() && http.status != 401 &&
+      http.status != 403)
+    http = syncHttp(QStringLiteral("POST"), backup, body, key);
+  if (http.status == 401 || http.status == 403) {
+    r.error = "云端识别密钥无效或无权限（HTTP " +
+              std::to_string(http.status) +
+              "），已改用本地快速识别。";
+    return r;
+  }
+  if (http.networkError || http.timeout || http.status < 200 ||
+      http.status >= 300) {
+    r.error = "云端识别请求失败（HTTP " + std::to_string(http.status) +
+              "），已改用本地快速识别。";
+    return r;
+  }
+  auto parsed = lyriccore::parseJson(http.body.toStdString());
+  std::string text;
+  if (parsed) {
+    if (const auto* t = parsed->find("text"); t && t->isString())
+      text = t->stringValue;
+    if (text.empty()) {
+      if (const auto* choices = parsed->find("choices");
+          choices && choices->isArray() && !choices->arrayValue.empty()) {
+        const auto& first = choices->arrayValue.front();
+        if (const auto* msg = first.find("message"); msg) {
+          if (const auto* c = msg->find("content"); c && c->isString())
+            text = c->stringValue;
+        }
+        if (text.empty()) {
+          if (const auto* t = first.find("text"); t && t->isString())
+            text = t->stringValue;
+        }
+      }
+    }
+  }
+  if (QString::fromUtf8(text).trimmed().isEmpty()) {
+    r.error = "云端识别没有返回歌词，已改用本地快速识别。";
+    return r;
+  }
+  r.ok = true;
+  r.text = text;
+  r.engineUsed = "cloud";
+  return r;
+}
+lyriccore::OcrEngineConfig MainWindow::loadOcrEngineConfig() {
+  lyriccore::OcrEngineConfig cfg;
+  cfg.kind = lyriccore::parseOcrEngineKind(
+      ocrSetting(settingsDir_, "tqQtOcrEngine").toStdString());
+  const QString langs = ocrSetting(settingsDir_, "tqQtOcrLanguages");
+  if (!langs.isEmpty()) cfg.languages = langs.toStdString();
+  cfg.paddleExe =
+      ocrSetting(settingsDir_, "tqQtPaddleExe").toStdString();
+  cfg.paddleModelDir =
+      ocrSetting(settingsDir_, "tqQtPaddleModelDir").toStdString();
+  cfg.cloud.endpoint =
+      ocrSetting(settingsDir_, "tqQtCloudOcrEndpoint").toStdString();
+  cfg.cloud.model =
+      ocrSetting(settingsDir_, "tqQtCloudOcrModel").toStdString();
+  cfg.cloud.apiKey =
+      ocrSetting(settingsDir_, "tqQtCloudOcrApiKey").toStdString();
+  cfg.cloud.languages = cfg.languages;
+  cfg.cloudTransport = [this](const std::string& imagePath,
+                              const lyriccore::CloudOcrConfig& c) {
+    return cloudOcrTransport(imagePath, c);
+  };
+  return cfg;
+}
+QString MainWindow::pdfRendererStatusText() const {
+  const auto r = lyriccore::resolvePdfRenderer(
+      QCoreApplication::applicationDirPath().toUtf8().toStdString());
+  if (!r.usable) return QString::fromUtf8(r.notice);
+  return (r.source == lyriccore::OcrEngineSource::Bundled
+              ? QStringLiteral("扫描 PDF 渲染工具已随包：")
+              : QStringLiteral("扫描 PDF 渲染工具（系统 PATH）：")) +
+         QString::fromUtf8(r.exePath);
+}
+QDialog* MainWindow::createOcrEngineDialog() {
+  auto* dialog = new QDialog(this);
+  dialog->setObjectName(QStringLiteral("ocrEngineDialog"));
+  dialog->setWindowTitle(QStringLiteral("OCR 引擎设置"));
+  dialog->setModal(true);
+  auto* layout = new QVBoxLayout(dialog);
+  auto* note = new QLabel(
+      QStringLiteral(
+          "默认快速识别（tesseract，随包简体中文+英文，本地运行）。"
+          "增强识别（PaddleOCR）本地运行，须随包或自备 paddle_ocr "
+          "程序与模型；云端识别只在手动选时上传图片。"
+          "所选引擎找不到或未配置时自动改用快速识别并提示。"),
+      dialog);
+  note->setWordWrap(true);
+  layout->addWidget(note);
+  auto* form = new QFormLayout();
+  auto* kindCombo = new QComboBox(dialog);
+  kindCombo->setObjectName(QStringLiteral("ocrEngineCombo"));
+  kindCombo->addItem(QStringLiteral("快速识别 · tesseract（默认）"),
+                     QStringLiteral("tesseract"));
+  kindCombo->addItem(QStringLiteral("增强识别 · PaddleOCR（本地）"),
+                     QStringLiteral("paddle"));
+  kindCombo->addItem(QStringLiteral("云端识别（上传图片）"),
+                     QStringLiteral("cloud"));
+  kindCombo->setCurrentIndex(
+      std::max(0, kindCombo->findData(ocrEngineKind())));
+  form->addRow(QStringLiteral("识别引擎"), kindCombo);
+  auto* langsEdit = new QLineEdit(dialog);
+  langsEdit->setObjectName(QStringLiteral("ocrLanguagesEdit"));
+  const QString langs = ocrSetting(settingsDir_, "tqQtOcrLanguages");
+  langsEdit->setText(langs.isEmpty() ? QStringLiteral("chi_sim+eng")
+                                     : langs);
+  langsEdit->setPlaceholderText(
+      QStringLiteral("如 chi_sim+eng；其它语言先在「OCR 语言包」下载"));
+  form->addRow(QStringLiteral("识别语言"), langsEdit);
+  auto* paddleExeEdit = new QLineEdit(dialog);
+  paddleExeEdit->setObjectName(QStringLiteral("ocrPaddleExeEdit"));
+  paddleExeEdit->setText(ocrSetting(settingsDir_, "tqQtPaddleExe"));
+  paddleExeEdit->setPlaceholderText(
+      QStringLiteral("留空用随包 ocr/paddle 或 PATH 的 paddle_ocr"));
+  form->addRow(QStringLiteral("Paddle 程序"), paddleExeEdit);
+  auto* paddleModelEdit = new QLineEdit(dialog);
+  paddleModelEdit->setObjectName(QStringLiteral("ocrPaddleModelEdit"));
+  paddleModelEdit->setText(
+      ocrSetting(settingsDir_, "tqQtPaddleModelDir"));
+  paddleModelEdit->setPlaceholderText(
+      QStringLiteral("留空用随包 ocr/paddle/models"));
+  form->addRow(QStringLiteral("Paddle 模型目录"), paddleModelEdit);
+  auto* cloudEndpointEdit = new QLineEdit(dialog);
+  cloudEndpointEdit->setObjectName(QStringLiteral("ocrCloudEndpointEdit"));
+  cloudEndpointEdit->setText(
+      ocrSetting(settingsDir_, "tqQtCloudOcrEndpoint"));
+  cloudEndpointEdit->setPlaceholderText(
+      QStringLiteral("https://…（POST，Bearer 密钥，JSON 契约见说明）"));
+  form->addRow(QStringLiteral("云端端点"), cloudEndpointEdit);
+  auto* cloudModelEdit = new QLineEdit(dialog);
+  cloudModelEdit->setObjectName(QStringLiteral("ocrCloudModelEdit"));
+  cloudModelEdit->setText(ocrSetting(settingsDir_, "tqQtCloudOcrModel"));
+  form->addRow(QStringLiteral("云端模型"), cloudModelEdit);
+  auto* cloudKeyEdit = new QLineEdit(dialog);
+  cloudKeyEdit->setObjectName(QStringLiteral("ocrCloudKeyEdit"));
+  cloudKeyEdit->setEchoMode(QLineEdit::Password);
+  cloudKeyEdit->setPlaceholderText(
+      hasOcrCloudKey() ? QStringLiteral("密钥已保存，留空不改")
+                       : QStringLiteral("云端密钥（只存本机，不回显）"));
+  form->addRow(QStringLiteral("云端密钥"), cloudKeyEdit);
+  layout->addLayout(form);
+  auto* status = new QLabel(pdfRendererStatusText(), dialog);
+  status->setObjectName(QStringLiteral("ocrPdfRendererStatus"));
+  status->setWordWrap(true);
+  layout->addWidget(status);
+  auto* row = new QHBoxLayout();
+  auto* saveBtn = new QPushButton(QStringLiteral("保存"), dialog);
+  saveBtn->setObjectName(QStringLiteral("ocrEngineSaveBtn"));
+  connect(saveBtn, &QPushButton::clicked, this,
+          [this, dialog, kindCombo, langsEdit, paddleExeEdit,
+           paddleModelEdit, cloudEndpointEdit, cloudModelEdit,
+           cloudKeyEdit] {
+            saveOcrEngineSettings(
+                kindCombo->currentData().toString(), langsEdit->text(),
+                paddleExeEdit->text(), paddleModelEdit->text(),
+                cloudEndpointEdit->text(), cloudModelEdit->text(),
+                cloudKeyEdit->text());
+            cloudKeyEdit->clear();
+            dialog->accept();
+          });
+  row->addWidget(saveBtn);
+  auto* clearKeyBtn =
+      new QPushButton(QStringLiteral("清除云端密钥"), dialog);
+  clearKeyBtn->setObjectName(QStringLiteral("ocrCloudClearKeyBtn"));
+  connect(clearKeyBtn, &QPushButton::clicked, this, [this, cloudKeyEdit] {
+    clearOcrCloudKey();
+    cloudKeyEdit->clear();
+    showStatus(QStringLiteral("云端密钥已清除。"));
+  });
+  row->addWidget(clearKeyBtn);
+  auto* closeBtn = new QPushButton(QStringLiteral("关闭"), dialog);
+  connect(closeBtn, &QPushButton::clicked, dialog, &QDialog::reject);
+  row->addWidget(closeBtn);
+  layout->addLayout(row);
+  dialog->resize(560, 460);
+  return dialog;
+}
+
 // ---- OCR 语言包 ----
 QString MainWindow::ocrTessdataDir() const {
   const QString appDir = QCoreApplication::applicationDirPath();
@@ -745,7 +1305,7 @@ QDialog* MainWindow::createOcrPacksDialog() {
   auto* layout = new QVBoxLayout(dialog);
   auto* note = new QLabel(
       QStringLiteral(
-          "随包：简体中文+英文。其余为可选下载包（钉版 tessdata_fast），"
+          "随包：简体中文+英文。其余 27 包为可选下载包（共 29 包，钉版 tessdata_fast），"
           "下载后自动可用。Mac 版 gif 图片会先转码再识别。"),
       dialog);
   note->setWordWrap(true);

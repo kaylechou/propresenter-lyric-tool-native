@@ -32,6 +32,7 @@
 // GBK/GB18030 转码（POSIX iconv / Windows CP936，系统自带转换器，core 不
 // 内置码表）；转码也失败则明确报错，不把乱码当歌词返回。
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <string>
 #include <vector>
@@ -96,6 +97,8 @@ struct OcrResult {
   bool ok = false;
   std::string text;    // 原始识别文本（未清理）；ok=false 时为空
   std::string error;
+  std::string notice;  // 非致命提示（如首选引擎不可用、已降级到快速识别）
+  std::string engineUsed;  // 实际完成识别的引擎名（tesseract-cli/paddle-cli/cloud）
 };
 class OcrEngine {
  public:
@@ -200,6 +203,110 @@ const char* ocrUnavailableNotice();
 FileImportResult importImageFile(const std::string& path, OcrEngine* engine,
                              const ImportOptions& opt = {});
 
+
+// ---- OCR 多引擎接入点（快速=tesseract 默认 / 增强=Paddle / 云端）----
+// 口径对齐 Electron：默认本地快速识别；Paddle/云端只在用户手动选时用；
+// 首选引擎找不到/未配置/执行失败时明确降级到 tesseract 并在
+// OcrResult.notice 说明，绝不假装首选引擎已跑。core 不含 Paddle 模型与
+// 云端生产端点：Paddle 走外部命令行契约，云端走 app 注入 transport
+// （网络直连优先、备用线路、密钥存储都在 app 层，core 不写死端点）。
+enum class OcrEngineKind { Tesseract, Paddle, Cloud };
+const char* ocrEngineKindName(OcrEngineKind k);  // "tesseract"/"paddle"/"cloud"
+// 解析设置字符串；认不出返回 Tesseract（默认快速识别，不因坏设置卡死）。
+OcrEngineKind parseOcrEngineKind(const std::string& s);
+
+struct CloudOcrConfig {
+  std::string endpoint;  // 用户配置的云端识别端点；空=未配置
+  std::string apiKey;    // app 层独立键保存后传入；core 不落盘、不记日志
+  std::string model;     // 可空，透传给 transport
+  std::string languages = "chi_sim+eng";
+};
+// 云端 transport：app 层实现（读图片、发请求、解析响应）。返回
+// ok=false+error 表示失败，上层据此降级到本地快速识别。
+using CloudOcrTransport =
+    std::function<OcrResult(const std::string& imagePath,
+                            const CloudOcrConfig& config)>;
+class CloudOcrEngine : public OcrEngine {
+ public:
+  CloudOcrEngine(CloudOcrConfig config, CloudOcrTransport transport);
+  std::string name() const override { return "cloud"; }
+  bool available() const override;
+  std::string unavailableReason() const override;
+  OcrResult recognize(const std::string& imagePath) override;
+
+ private:
+  CloudOcrConfig config_;
+  CloudOcrTransport transport_;
+};
+
+// Paddle 外部命令行契约（随包或用户自备，模型不入仓）：
+//   <exe> --image <图片> --model-dir <模型目录> --lang <语言>
+//   成功：退出码 0，stdout 为纯文本识别结果（UTF-8）；失败：非 0。
+// 随包布局：Win ocr/paddle/paddle_ocr.exe + ocr/paddle/models/；
+// Mac/Linux ocr/bin/paddle_ocr + ocr/paddle/models/（Mac 在
+// Contents/Resources/ocr 下）。模型目录须含 Electron 同款三件：
+// ch_PP-OCRv4_det_infer.onnx、ch_PP-OCRv4_rec_infer.onnx、
+// ppocr_keys_v1.txt。显式配置 exe/modelDir 优先于随包与 PATH
+// （PATH 候选名 paddle_ocr、paddleocr；PATH 引擎自带模型时
+// modelDir 可空、不预检）。
+struct PaddleResolution {
+  bool found = false;
+  bool usable = false;
+  OcrEngineSource source = OcrEngineSource::None;
+  std::string exePath;
+  std::string modelDir;
+  std::vector<std::string> missingModels;  // 缺失模型文件名
+  std::string notice;  // usable=false 时的明确降级文案
+};
+std::vector<std::string> requiredPaddleModelFiles();
+PaddleResolution resolvePaddleOcr(const std::string& appDir,
+                                  const std::string& pathEnv,
+                                  OcrPlatform platform,
+                                  const std::string& explicitExe = "",
+                                  const std::string& explicitModelDir = "");
+class PaddleCliOcrEngine : public OcrEngine {
+ public:
+  PaddleCliOcrEngine(PaddleResolution resolution,
+                     std::string languages = "chi_sim+eng");
+  std::string name() const override { return "paddle-cli"; }
+  bool available() const override;
+  std::string unavailableReason() const override;
+  OcrResult recognize(const std::string& imagePath) override;
+  const PaddleResolution& resolution() const { return resolution_; }
+
+ private:
+  PaddleResolution resolution_;
+  std::string languages_;
+};
+
+// 首选+兜底组合：首选可用先跑首选，失败/不可用改跑兜底，notice 点名
+// 降级原因；两者都失败时 error 合并两边原因。兜底为空时等价首选。
+class FallbackOcrEngine : public OcrEngine {
+ public:
+  FallbackOcrEngine(std::unique_ptr<OcrEngine> primary,
+                    std::unique_ptr<OcrEngine> fallback);
+  std::string name() const override;
+  bool available() const override;
+  std::string unavailableReason() const override;
+  OcrResult recognize(const std::string& imagePath) override;
+
+ private:
+  std::unique_ptr<OcrEngine> primary_;
+  std::unique_ptr<OcrEngine> fallback_;
+};
+
+struct OcrEngineConfig {
+  OcrEngineKind kind = OcrEngineKind::Tesseract;  // 默认快速识别
+  std::string languages = "chi_sim+eng";
+  std::string paddleExe;       // 可空：随包/PATH 解析
+  std::string paddleModelDir;  // 可空：随包模型目录
+  CloudOcrConfig cloud;
+  CloudOcrTransport cloudTransport;  // app 注入；空则云端不可用并降级
+};
+// 按配置造引擎：Tesseract 直接造；Paddle/Cloud 造首选+ tesseract 兜底。
+std::unique_ptr<OcrEngine> makeOcrEngine(const std::string& appDir,
+                                         const OcrEngineConfig& config);
+
 // ---- PDF ----
 struct PdfTextResult {
   bool ok = false;
@@ -232,6 +339,55 @@ FileImportResult importPdfBytes(const std::vector<uint8_t>& bytes,
 FileImportResult importPdfFile(const std::string& path,
                            const ImportOptions& opt = {});
 
+
+// ---- 扫描 PDF 渲染工具（pdftoppm 随包优先、系统 PATH 兜底）----
+// 本机 Qt 6.8.3 与 CI install-qt（modules 仅 qtmultimedia）均无 QtPdf，
+// 故不链接 QtPdf；务实方案是随包 Poppler pdftoppm 类工具：
+//   Win: ocr/pdftoppm.exe + 同目录 *.dll
+//   Mac: Contents/Resources/ocr/bin/pdftoppm + ocr/lib/*.dylib
+//   Linux/开发: ocr/bin/pdftoppm
+// 打包落点复用 ocr/ 整目录 install（app/CMakeLists.txt），暂存脚本
+// tools/ci/stage_pdf_renderer.py；工具未随包时用系统 PATH 的 pdftoppm，
+// 两者皆无明确降级报错（提示装 Poppler 或把页面导出为图片），不假装
+// 已渲染。加密 PDF 不走渲染 OCR（pdfShouldFallbackToOcr 已挡）。
+struct PdfRendererResolution {
+  bool found = false;
+  bool usable = false;
+  OcrEngineSource source = OcrEngineSource::None;
+  std::string exePath;
+  std::string libraryDir;
+  std::string notice;  // usable=false 时的明确降级文案
+};
+PdfRendererResolution resolvePdfRenderer(const std::string& appDir,
+                                         const std::string& pathEnv,
+                                         OcrPlatform platform);
+PdfRendererResolution resolvePdfRenderer(const std::string& appDir);
+// pdftoppm 参数（不含 exe 本身）：-png -r <dpi> <pdf> <输出前缀>；
+// dpi 夹到 [72,400]，默认 200（歌谱小字与速度折中，Electron 约 3000px 宽）。
+std::vector<std::string> pdfRendererArgs(const std::string& pdfPath,
+                                         const std::string& outPrefix,
+                                         int dpi = 200);
+
+// ---- PDF 双栏基础还原（文本型 PDF 按 x 坐标分栏排序）----
+// 坐标为 PDF 用户空间（原点左下，y 越大越靠上）。单栏：按 y 从上到下、
+// 同行按 x 从左到右。双栏：找纵向空白带（gutter）分左右栏，先读完
+// 左栏再读右栏；横跨双栏的标题/页脚按 y 分别排在栏前/栏后。
+// 基础还原的边界：只认一条 gutter、只分两栏，不做表格/多栏/旋转页
+// 版面分析；判不出双栏时回落单栏顺序，绝不丢文本。
+struct PdfTextRun {
+  std::string text;
+  double x = 0;
+  double y = 0;       // 基线 y（PDF 坐标）
+  double width = 0;   // 估算宽度；0 表示未知（按 x 点处理）
+  double fontSize = 0;
+  int page = 0;
+};
+// 返回排好序的行文本（每行一条，已按行合并同行片段）。
+std::vector<std::string> orderPdfTextRuns(const std::vector<PdfTextRun>& runs,
+                                          double pageWidth = 0);
+std::string orderPdfTextRunsToText(const std::vector<PdfTextRun>& runs,
+                                   double pageWidth = 0);
+
 // ---- 统一入口：按扩展名/文件头分发（pdf/图片/文本字幕）----
 // 图片需传 engine（可空 -> 降级报错）；其余不依赖 engine。
 FileImportResult importFile(const std::string& path, const ImportOptions& opt = {},
@@ -239,9 +395,10 @@ FileImportResult importFile(const std::string& path, const ImportOptions& opt = 
 
 
 // ---- OCR 语言包目录（0.3.0 补包）----
-// 随包必备 chi_sim+eng；其余为可选下载包（钉版 tessdata_fast commit
-// 与 CI fetch_ocr_data.py 同一 commit，下载后放 ocr/tessdata/）。
-// Electron 29 包口径的子集：繁体/日/韩 + 常用西文，体积为约数。
+// 随包必备 chi_sim+eng；其余 27 包为可选下载包（钉版 tessdata_fast
+// commit 与 CI fetch_ocr_data.py 同一 commit，下载后放 ocr/tessdata/
+// 或数据目录 ocr-tessdata/）。清单与 Electron 版 app/tessdata/ 实列
+// 29 包逐一对齐（2026-12-17 核），不随包分发以免包体膨胀约 79MB。
 struct OcrLanguagePack {
   std::string code;      // tesseract 语言码，如 chi_tra
   std::string nameZh;

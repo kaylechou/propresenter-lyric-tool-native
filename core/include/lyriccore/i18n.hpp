@@ -37,7 +37,8 @@ const std::vector<UiTextEntry>& uiTextEntries();
 // 全部文案键（顺序同 uiTextEntries）。
 std::vector<std::string> uiTextKeys();
 
-// 查文案，缺译回退链：请求语言 -> zh-CN -> key 本身（便于发现漏键）。
+// 查文案，缺译回退链复刻 Electron uiT：请求语言 -> en -> zh-CN ->
+// key 本身（便于发现漏键）。
 // entries 可注入自定义表（测试缺译回退用）；缺省用内置表。
 std::string uiText(const std::string& key, UiLang lang);
 std::string uiTextIn(const std::vector<UiTextEntry>& entries,

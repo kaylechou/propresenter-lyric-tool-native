@@ -211,6 +211,40 @@ struct SearchComparison {
   std::size_t pendingCandidates = 0; // 无正文、待抓取的候选数
   std::size_t poolCandidates = 0;    // 实际入池比对数
   std::vector<SearchExcludedCandidate> excluded;  // 未入池及原因
+  // ---- 跨语言比对（增量批）：不同语言不合并共识（译文不是同一文本，
+  // 不虚增 confidence），只给结构关联供界面提示「疑似同一首的另一语言版」。
+  struct CrossLanguagePair {
+    int a = -1, b = -1;          // 候选下标
+    std::string langA, langB;    // zh-CN/en/ja/ko/...
+    double score = 0.0;          // 结构分 0..1（行数比+重复行型+共享拉丁词）
+    std::string kind;            // "structural"
+  };
+  std::vector<CrossLanguagePair> crossLanguagePairs;
+  std::vector<std::string> languages;  // 入池语言（去重保序）
+};
+
+// 共识增量会话：候选分批到达（网页→多来源→点开抓正文）时增量入池，
+// 去重（同 URL 同正文 / 同来源同正文）后重算；返回本批增量信息，
+// 界面据此只刷新推荐区。replaceText 用于无正文候选抓到正文后原地更新。
+struct SearchConsensusDelta {
+  int added = 0, duplicates = 0, updated = 0;
+  bool recommendationChanged = false;
+  SearchComparison comparison;
+};
+class SearchConsensusSession {
+ public:
+  void reset();
+  SearchConsensusDelta addCandidates(
+      const std::vector<SearchCandidate>& batch);
+  // 按下标更新正文（抓取到达）；下标无效返回空 delta（comparison 为现状）。
+  SearchConsensusDelta replaceText(std::size_t index, const std::string& text);
+  const std::vector<SearchCandidate>& candidates() const { return candidates_; }
+  const SearchComparison& comparison() const { return comparison_; }
+ private:
+  std::vector<SearchCandidate> candidates_;
+  SearchComparison comparison_;
+  int lastRecommended_ = -2;
+  std::string lastRecommendedText_;
 };
 
 // 单行相似度 0..1（Electron wmLineSim）：归一化（全角转半角、繁转简、
@@ -344,5 +378,35 @@ std::vector<SearchCandidate> parseMusixmatchCandidates(
 // artist,lyrics|text}]} -> 有正文候选，来源标中央库（入共识池）。
 std::vector<SearchCandidate> parseCentralCandidates(
     const std::string& json, const std::string& sourceLabel);
+// 中央库 /search?q= 列表项（Electron ssCentralNormSearch 口径：只有
+// id/title/artist 等元数据、无正文；正文须再 GET /song?id=）。
+struct CentralSongRef {
+  std::string id, title, artist;
+};
+std::vector<CentralSongRef> parseCentralSearchList(const std::string& json);
+// 中央库 /song?id= 响应 -> 有正文候选（{lyrics} / {song:{...}} /
+// {ok,result:{...}} 等形状）；无正文返回空。
+std::vector<SearchCandidate> parseCentralSong(
+    const std::string& json, const std::string& sourceLabel,
+    const std::string& fallbackTitle = "");
+
+// ---- 登录后抓取（第二档，Electron wmTier2* 口径）----
+// 穷尽技术手段才弹登录：直连与备用线路都已试（或备用不可用）、仍无
+// 正文、且命中登录墙/已知登录源/401/403 时才允许提示登录。
+struct LoginSourceInfo {
+  std::string key, name, domain, loginUrl;
+};
+std::optional<LoginSourceInfo> loginSourceForUrl(const std::string& url);
+bool isLoginWallHtml(const std::string& html);
+struct LoginGateInput {
+  bool directTried = false;
+  bool backupTriedOrUnavailable = false;
+  bool hasText = false;
+  bool restrictedKind = false;  // Apple/LyricFind 等不抓类，永不弹登录
+  int statusCode = 0;
+  bool loginWall = false;
+  bool knownLoginSource = false;
+};
+bool shouldOfferLogin(const LoginGateInput& in);
 
 }  // namespace lyriccore

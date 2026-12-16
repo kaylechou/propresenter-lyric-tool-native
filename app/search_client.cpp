@@ -160,17 +160,92 @@ QString SearchNetClient::buildUrl(const QString& urlTemplate,
   return url;
 }
 
+QString SearchNetClient::defaultFallbackBase() {
+  return QStringLiteral("https://jksearch-hono.enzonic.dev");
+}
+QString SearchNetClient::defaultCentralBase() {
+  return QStringLiteral("https://shared.ckaylechou.de5.net");
+}
+bool SearchNetClient::isEnzonicSearchBase(const QString& base) {
+  return QUrl(base.trimmed()).host().endsWith(QStringLiteral(".enzonic.dev"));
+}
+lyriccore::SearchTransportResponse SearchNetClient::mapEnzonicSearchCheck(
+    SearchEngineKind kind, int statusCode, const QByteArray& body) {
+  SearchTransportResponse resp;
+  resp.statusCode = statusCode;
+  const QJsonDocument doc = QJsonDocument::fromJson(body);
+  if (!doc.isObject()) {
+    resp.error = "备用线路响应无法解析";
+    if (statusCode >= 200 && statusCode < 300) resp.statusCode = 502;
+    return resp;
+  }
+  const QString want = engineKey(kind) == QStringLiteral("duckduckgo")
+                           ? QStringLiteral("ddg")
+                           : engineKey(kind);
+  for (const QJsonValue& v :
+       doc.object().value(QStringLiteral("results")).toArray()) {
+    const QJsonObject e = v.toObject();
+    if (e.value(QStringLiteral("engine")).toString() != want) continue;
+    if (e.value(QStringLiteral("captcha")).toBool()) {
+      resp.statusCode = 200;
+      resp.restricted = true;
+      resp.error = "引擎受限（验证码/限流）";
+      return resp;
+    }
+    // 升级版服务端在 search-check 里带 links 时直接采信候选。
+    for (const QJsonValue& lv :
+         e.value(QStringLiteral("links")).toArray()) {
+      const QJsonObject item = lv.toObject();
+      const QString url = item.value(QStringLiteral("url")).toString();
+      if (!url.startsWith(QStringLiteral("http"))) continue;
+      lyriccore::SearchCandidate c;
+      c.title = item.value(QStringLiteral("title"))
+                    .toString(QStringLiteral("搜索结果"))
+                    .trimmed().toUtf8().toStdString();
+      if (c.title.empty()) c.title = "搜索结果";
+      c.snippet = item.value(QStringLiteral("snippet")).toString()
+                      .trimmed().toUtf8().toStdString();
+      c.url = url.toUtf8().toStdString();
+      c.source = ("网页搜索 · " + engineLabel(kind) + "（备用线路）")
+                     .toUtf8().toStdString();
+      c.needsFetch = true;
+      resp.candidates.push_back(c);
+    }
+    if (!resp.candidates.empty()) {
+      resp.statusCode = 200;
+      return resp;
+    }
+    const int markers = e.value(QStringLiteral("b_algo")).toInt() +
+                        e.value(QStringLiteral("result_links")).toInt() +
+                        e.value(QStringLiteral("h3")).toInt();
+    if (e.value(QStringLiteral("status")).toInt() == 200 && markers > 0) {
+      // 现部署版只回元数据：引擎可达但无链接，perform 直连重试一次。
+      resp.statusCode = 502;
+      resp.error = "enzonic-alive-no-links";
+      return resp;
+    }
+    resp.statusCode = 502;
+    resp.error = "备用线路未确认该引擎可用";
+    return resp;
+  }
+  resp.statusCode = 502;
+  resp.error = "备用线路响应缺少该引擎结果";
+  return resp;
+}
+
 lyriccore::SearchClient::Config SearchNetClient::defaultSearchConfig(
     const QString& fallbackBaseUrl, int timeoutMs) {
   lyriccore::SearchClient::Config cfg;
   cfg.timeoutMs = timeoutMs < 100 ? 100 : timeoutMs;
   QString base = fallbackBaseUrl.trimmed();
   while (base.endsWith(QLatin1Char('/'))) base.chop(1);
-  // 备用模板：{base}/web?q=%1&engine=%2（Electron 备用形状）；
-  // 基址空则 fallbackUrl 空 = 不兜底（默认，生产路由未定案）。
+  // 备用模板：Enzonic 搜索应用走实测端点 /search-check?q=%1；
+  // 自有中转基址走 Electron 形状 /web?q=%1&engine=%2；基址空不兜底。
   const QString fallback =
       base.isEmpty() ? QString()
-                     : base + QStringLiteral("/web?q=%1&engine=%2");
+      : isEnzonicSearchBase(base)
+          ? base + QStringLiteral("/search-check?q=%1")
+          : base + QStringLiteral("/web?q=%1&engine=%2");
   // 顺序照 Electron WM_RELAY_ENGINES：百度→Bing→DuckDuckGo→Google。
   const SearchEngineKind order[] = {SearchEngineKind::Baidu,
                                     SearchEngineKind::Bing,
@@ -187,19 +262,38 @@ lyriccore::SearchClient::Config SearchNetClient::defaultSearchConfig(
   return cfg;
 }
 
+namespace {
+// 配置值解析：未配置 -> 默认基址；填 off/none -> 空（关闭该腿）。
+QString configuredBase(const QString& envValue, const QString& settingsDir,
+                       const char* key, const QString& fallbackDefault) {
+  QString v = envValue.trimmed();
+  if (v.isEmpty()) {
+    QString dir = settingsDir;
+    if (dir.isEmpty())
+      dir = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
+    if (!dir.isEmpty()) {
+      QSettings st(dir + QStringLiteral("/settings.ini"),
+                   QSettings::IniFormat);
+      if (st.contains(QString::fromUtf8(key)))
+        v = st.value(QString::fromUtf8(key)).toString().trimmed();
+      else
+        return fallbackDefault;
+    } else {
+      return fallbackDefault;
+    }
+  }
+  if (v.isEmpty()) return fallbackDefault;
+  if (v.compare(QStringLiteral("off"), Qt::CaseInsensitive) == 0 ||
+      v.compare(QStringLiteral("none"), Qt::CaseInsensitive) == 0)
+    return QString();
+  return v;
+}
+}  // namespace
 QString SearchNetClient::fallbackBaseFromEnvOrSettings(
     const QString& settingsDir) {
-  const QString env =
-      qEnvironmentVariable("LYRICTOOL_SEARCH_BACKUP_BASE").trimmed();
-  if (!env.isEmpty()) return env;
-  QString dir = settingsDir;
-  if (dir.isEmpty())
-    dir = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
-  if (dir.isEmpty()) return QString();
-  QSettings st(dir + QStringLiteral("/settings.ini"), QSettings::IniFormat);
-  return st.value(QStringLiteral("tqQtSearchBackupBase"))
-      .toString()
-      .trimmed();
+  return configuredBase(
+      qEnvironmentVariable("LYRICTOOL_SEARCH_BACKUP_BASE"), settingsDir,
+      "tqQtSearchBackupBase", defaultFallbackBase());
 }
 
 SearchTransportResponse SearchNetClient::mapResponse(
@@ -218,6 +312,15 @@ SearchTransportResponse SearchNetClient::mapResponse(
     return resp;
   }
   if (route == SearchRoute::Fallback) {
+    // Enzonic /search-check 形状：{query,results:[{engine,status,...}]}
+    {
+      const QJsonDocument probe = QJsonDocument::fromJson(body);
+      const QJsonArray arr =
+          probe.object().value(QStringLiteral("results")).toArray();
+      if (!arr.isEmpty() &&
+          arr.first().toObject().contains(QStringLiteral("engine")))
+        return mapEnzonicSearchCheck(kind, statusCode, body);
+    }
     // 备用线路 /web JSON：{ok,results:[{title,url,snippet}],error}
     const QJsonDocument doc = QJsonDocument::fromJson(body);
     if (!doc.isObject()) {
@@ -363,6 +466,35 @@ SearchTransportResponse SearchNetClient::perform(
     mapped = mapResponse(*kind, request.route, status, body, networkError,
                          timedOut);
   }
+  // Enzonic 备用确认引擎可达但现部署版不回链接：直连重试该引擎一次，
+  // 成功则候选标备用线路；仍失败如实报错，不编造候选。
+  if (request.route == SearchRoute::Fallback &&
+      mapped.error == "enzonic-alive-no-links") {
+    const QString directUrl =
+        buildUrl(directUrlTemplate(*kind), request.query, *kind);
+    RawResponse retry = performGet(QUrl(directUrl), true);
+    if (!retry.networkError && !retry.timeout) {
+      auto again = mapResponse(
+          *kind, SearchRoute::Direct, retry.status,
+          QByteArray::fromStdString(
+              decodeBody(retry.body, retry.contentType)),
+          false, false);
+      if (!again.candidates.empty()) {
+        for (auto& c : again.candidates)
+          if (c.source.find("备用线路") == std::string::npos)
+            c.source += "（备用线路）";
+        mapped = again;
+      } else if (again.restricted) {
+        mapped = again;
+      } else {
+        mapped.error =
+            "备用线路确认该引擎可达，但未返回结果链接，直连重试仍无结果";
+      }
+    } else {
+      mapped.error =
+          "备用线路确认该引擎可达，但未返回结果链接，直连重试仍不通";
+    }
+  }
   qCInfo(lcSearch) << "search leg" << engineKey(*kind)
                    << (request.route == SearchRoute::Fallback
                            ? "备用线路"
@@ -376,7 +508,7 @@ SearchTransportResponse SearchNetClient::perform(
 
 // ---- 候选正文抓取 + 多来源（0.3.0 服务批）----
 // 线路口径同文件头：直连优先、网络错误/超时/5xx 才走备用线路、
-// 401/403 明确拒绝不回退；备用基址默认空（生产路由未定案）。
+// 401/403 明确拒绝不回退；备用默认 Enzonic 搜索应用（配置可改/off）。
 namespace {
 QString stripSlash(QString s) {
   while (s.endsWith(QLatin1Char('/'))) s.chop(1);
@@ -397,8 +529,10 @@ QString settingsValue(const QString& settingsDir, const char* envName,
 
 QString SearchNetClient::centralBaseFromEnvOrSettings(
     const QString& settingsDir) {
-  return settingsValue(settingsDir, "LYRICTOOL_CENTRAL_BASE",
-                       "tqQtCentralBase");
+  // 默认现有中央库 Worker；env/QSettings 覆盖，填 off 关闭。
+  return configuredBase(qEnvironmentVariable("LYRICTOOL_CENTRAL_BASE"),
+                        settingsDir, "tqQtCentralBase",
+                        defaultCentralBase());
 }
 QString SearchNetClient::musixmatchKeyFromEnvOrSettings(
     const QString& settingsDir) {
@@ -407,7 +541,8 @@ QString SearchNetClient::musixmatchKeyFromEnvOrSettings(
 }
 
 SearchNetClient::RawResponse SearchNetClient::performGet(
-    const QUrl& url, bool browserHeaders) {
+    const QUrl& url, bool browserHeaders,
+    const std::map<QString, QString>& extraHeaders) {
   RawResponse out;
   if (!url.isValid() || url.scheme().isEmpty()) {
     out.networkError = true;
@@ -417,6 +552,8 @@ SearchNetClient::RawResponse SearchNetClient::performGet(
   QNetworkRequest request(url);
   if (browserHeaders) applyBrowserHeaders(request);
   else request.setRawHeader("User-Agent", "ProPagesTool");
+  for (const auto& [k, v] : extraHeaders)
+    request.setRawHeader(k.toUtf8(), v.toUtf8());
   request.setTransferTimeout(timeoutMs);
   request.setAttribute(QNetworkRequest::RedirectPolicyAttribute,
                        QNetworkRequest::NoLessSafeRedirectPolicy);
@@ -447,6 +584,24 @@ SearchNetClient::RawResponse SearchNetClient::performGet(
   return out;
 }
 
+bool SearchNetClient::setSessionCookie(const QString& url,
+                                       const QString& cookieHeader) {
+  const QString host = QUrl(url.trimmed()).host().toLower();
+  QString cookie = cookieHeader.trimmed();
+  if (cookie.startsWith(QStringLiteral("Cookie:"), Qt::CaseInsensitive))
+    cookie = cookie.mid(7).trimmed();
+  // 只接受 Cookie 头形状（name=value; ...），拒绝换行注入；仅内存保存。
+  if (host.isEmpty() || !cookie.contains(QLatin1Char('=')) ||
+      cookie.contains(QLatin1Char('\n')) ||
+      cookie.contains(QLatin1Char('\r')))
+    return false;
+  sessionCookies_[host] = cookie;
+  return true;
+}
+bool SearchNetClient::hasSessionCookie(const QString& url) const {
+  return sessionCookies_.count(QUrl(url.trimmed()).host().toLower()) > 0;
+}
+
 SearchNetClient::BodyResult SearchNetClient::fetchCandidateBody(
     const lyriccore::SearchCandidate& candidate) {
   BodyResult result;
@@ -468,34 +623,67 @@ SearchNetClient::BodyResult SearchNetClient::fetchCandidateBody(
     result.error = QStringLiteral("候选没有可抓取的链接。");
     return result;
   }
-  // 直连腿
-  RawResponse direct = performGet(QUrl(url), true);
+  const auto loginInfo = lyriccore::loginSourceForUrl(candidate.url);
+  auto fillLoginGate = [&](bool backupDone, int status, bool wall) {
+    lyriccore::LoginGateInput gate;
+    gate.directTried = true;
+    gate.backupTriedOrUnavailable = backupDone;
+    gate.hasText = false;
+    gate.restrictedKind = false;
+    gate.statusCode = status;
+    gate.loginWall = wall;
+    gate.knownLoginSource = loginInfo.has_value();
+    if (lyriccore::shouldOfferLogin(gate)) {
+      result.needsLogin = true;
+      result.loginUrl = loginInfo
+          ? QString::fromUtf8(loginInfo->loginUrl)
+          : QUrl(url).scheme() + QStringLiteral("://") + QUrl(url).host();
+      result.loginName = loginInfo ? QString::fromUtf8(loginInfo->name)
+                                   : QUrl(url).host();
+    }
+  };
+  // 直连腿（有内存会话 Cookie 时带上；凭据本身从不经过本工具）
+  std::map<QString, QString> headers;
+  const QString host = QUrl(url).host().toLower();
+  if (auto it = sessionCookies_.find(host); it != sessionCookies_.end())
+    headers[QStringLiteral("Cookie")] = it->second;
+  RawResponse direct = performGet(QUrl(url), true, headers);
   result.statusCode = direct.status;
-  if (direct.status == 401 || direct.status == 403) {
-    result.error = QStringLiteral("来源拒绝访问（HTTP %1），可能需要登录；请打开来源页复制歌词。")
-                       .arg(direct.status);
-    return result;  // 明确拒绝不回退
-  }
+  bool loginWall = false;
   if (!direct.networkError && !direct.timeout && direct.status >= 200 &&
       direct.status < 300) {
     const std::string html = decodeBody(direct.body, direct.contentType);
+    loginWall = lyriccore::isLoginWallHtml(html);
     const std::string text =
         lyriccore::extractLyricsFromHtml(html, candidate.url);
-    if (!text.empty()) {
+    if (!text.empty() && !loginWall) {
       result.ok = true;
       result.text = QString::fromUtf8(text);
       result.usedRoute = QStringLiteral("direct");
       return result;
     }
   }
-  // 备用线路腿：{base}/fetch?url=<编码>，响应 {ok,text,title} 或 HTML
+  if (direct.status == 401 || direct.status == 403) {
+    // 明确拒绝不回退备用（换路治不好权限）；技术手段至此穷尽，
+    // 命中登录门才提示登录后抓取。
+    fillLoginGate(/*backupDone=*/true, direct.status, loginWall);
+    result.error = result.needsLogin
+        ? QStringLiteral("来源需要登录（HTTP %1）。可点「登录后抓取」在系统浏览器登录后粘贴会话重试。").arg(direct.status)
+        : QStringLiteral("来源拒绝访问（HTTP %1），可能需要登录；请打开来源页复制歌词。").arg(direct.status);
+    return result;
+  }
+  // 备用线路腿：自有中转 {base}/fetch?url=；Enzonic 搜索应用无此
+  // 端点（实测只有 /search-check），不 invent 调用，视为不可用。
   const QString base = stripSlash(config_.fallbackBaseUrl.trimmed());
-  if (!base.isEmpty()) {
+  bool backupDone = base.isEmpty() || isEnzonicSearchBase(base);
+  if (!backupDone) {
     const QUrl fetchUrl(base + QStringLiteral("/fetch?url=") +
                         QString::fromUtf8(QUrl::toPercentEncoding(url)));
     RawResponse backup = performGet(fetchUrl, false);
+    backupDone = true;
     result.statusCode = backup.status;
     if (backup.status == 401 || backup.status == 403) {
+      fillLoginGate(true, backup.status, loginWall);
       result.error = QStringLiteral("备用线路拒绝访问（HTTP %1）。")
                          .arg(backup.status);
       return result;
@@ -522,8 +710,11 @@ SearchNetClient::BodyResult SearchNetClient::fetchCandidateBody(
       }
     }
   }
-  result.error = QStringLiteral(
-      "正文没抓到。点「查看来源」打开，复制回来粘到下方框里编辑生成预览。");
+  fillLoginGate(backupDone, direct.status, loginWall);
+  result.error = result.needsLogin
+      ? QStringLiteral("直连与备用线路都已试过仍抓不到正文，这个来源需要登录。可点「登录后抓取」。")
+      : QStringLiteral(
+            "正文没抓到。点「查看来源」打开，复制回来粘到下方框里编辑生成预览。");
   return result;
 }
 
@@ -559,7 +750,8 @@ std::vector<lyriccore::SearchCandidate> SearchNetClient::fetchExtraSources(
     }
     // 直连失败/无结果才走备用 /lrclib（401 不回退）
     const QString base = stripSlash(config_.fallbackBaseUrl.trimmed());
-    if (!lrclibGot && !base.isEmpty() && r.status != 401 && r.status != 403) {
+    if (!lrclibGot && !base.isEmpty() && !isEnzonicSearchBase(base) &&
+        r.status != 401 && r.status != 403) {
       const QUrl bu(base + QStringLiteral("/lrclib?q=") +
                     QString::fromUtf8(QUrl::toPercentEncoding(q)));
       RawResponse br = performGet(bu, false);
@@ -585,17 +777,48 @@ std::vector<lyriccore::SearchCandidate> SearchNetClient::fetchExtraSources(
       appendUnique(lyriccore::parseMusixmatchCandidates(
           r.body.toStdString(), query.title, query.artist));
   }
-  // 中央共享歌库（基址注入才查，默认空不发请求）
+  // 中央共享歌库（默认现有中央库 Worker；Electron 口径：
+  // GET /search?q=<歌名 歌手> 只回元数据，再 GET /song?id= 取正文。
+  // 直连失败且备用是自有中转时走 {备用}/shared 前缀（relay 形状）；
+  // Enzonic 搜索应用无此端点，不 invent。401/403 不回退。）
   const QString central = stripSlash(config_.centralBaseUrl.trimmed());
   if (!central.isEmpty() && !q.isEmpty()) {
-    const QUrl u(central + QStringLiteral("/search?title=") +
-                 QString::fromUtf8(QUrl::toPercentEncoding(title)) +
-                 QStringLiteral("&artist=") +
-                 QString::fromUtf8(QUrl::toPercentEncoding(artist)));
-    RawResponse r = performGet(u, false);
-    if (!r.networkError && !r.timeout && r.status >= 200 && r.status < 300)
-      appendUnique(lyriccore::parseCentralCandidates(r.body.toStdString(),
-                                                     "中央共享歌库"));
+    const QString backupBase = stripSlash(config_.fallbackBaseUrl.trimmed());
+    auto centralGet = [&](const QString& path) -> RawResponse {
+      RawResponse r = performGet(QUrl(central + path), false);
+      const bool retryable =
+          r.networkError || r.timeout || r.status >= 500;
+      if (retryable && r.status != 401 && r.status != 403 &&
+          !backupBase.isEmpty() && !isEnzonicSearchBase(backupBase))
+        r = performGet(QUrl(backupBase + QStringLiteral("/shared") + path),
+                       false);
+      return r;
+    };
+    RawResponse r = centralGet(
+        QStringLiteral("/search?q=") +
+        QString::fromUtf8(QUrl::toPercentEncoding(q)));
+    if (!r.networkError && !r.timeout && r.status >= 200 && r.status < 300) {
+      // 列表项若已带正文直接采信；否则按 id 取全文（最多 5 首入池）。
+      auto withText = lyriccore::parseCentralCandidates(
+          r.body.toStdString(), "中央共享歌库");
+      appendUnique(withText);
+      if (withText.empty()) {
+        int fetched = 0;
+        for (const auto& ref :
+             lyriccore::parseCentralSearchList(r.body.toStdString())) {
+          if (ref.id.empty() || fetched >= 5) continue;
+          ++fetched;
+          RawResponse sr = centralGet(
+              QStringLiteral("/song?id=") +
+              QString::fromUtf8(QUrl::toPercentEncoding(
+                  QString::fromUtf8(ref.id))));
+          if (!sr.networkError && !sr.timeout && sr.status >= 200 &&
+              sr.status < 300)
+            appendUnique(lyriccore::parseCentralSong(
+                sr.body.toStdString(), "中央共享歌库", ref.title));
+        }
+      }
+    }
   }
   qCInfo(lcSearch) << "extra sources candidates" << int(out.size());
   return out;

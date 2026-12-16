@@ -121,6 +121,26 @@ struct CcliSettings {
   bool empty() const { return author.empty() && artist.empty() &&
     songTitle.empty() && publisher.empty() && year == 0 && number == 0; }
 };
+// 编排（Arrangement，Presentation 11/10）：一组 cue_groups 的顺序视图。
+// 实读依据：presentation.proto Arrangement{1 uuid,2 name,
+// 3 group_identifiers[]}、Presentation.selected_arrangement=10；
+// Electron .pro 写单个 "Master" 含全部分组并 selected 指向它
+// （index.html L15681/L15813-15830），sample-zanmei.pro 同形；
+// 21.4.2 真实样件只有 selected_arrangement、无 arrangements 本体
+// （ProPresenter 打开时自建 Master 的推断，未真机验）。
+// groupNames 空 = 全部分组按导出顺序；写不认识的分组名跳过。
+struct ArrangementSettings {
+  std::string name = "Master";
+  std::vector<std::string> groupNames;
+};
+// 时间线触发点（Timeline.Cue）：trigger_time 秒 + cue_id 指向导出 cue。
+// pageIndex 为导出 cue 序（0=歌名页，含空白页跳过后的实际序）；
+// 越界跳过。name 空则用该页分组名。
+struct TimelineCueSettings {
+  double triggerTime = 0;  // 秒
+  int pageIndex = -1;
+  std::string name;
+};
 struct ProOptions {
   double canvasW = kCanvasBaseW, canvasH = kCanvasBaseH;  // 画布随输出屏幕
   // 首次设置/设置里改画布后统一入口：只换画布尺寸，字号/装饰/防溢出
@@ -180,6 +200,27 @@ struct ProOptions {
   CcliSettings ccli;
   std::optional<MediaRef> backgroundMedia;  // 背景视频：每页挂载
   std::optional<MediaRef> media;                     // 只挂歌名页 cue；无则行为不变
+  // 编排 + 时间线（1.0.0；字段号实读 presentation.proto，见上）。
+  // 默认写单个 Master 编排（全部分组）+ selected 指向它，照 Electron；
+  // arrangements 非空时按表写多编排，selectedArrangement 按名选
+  // （空/不匹配选第一个）。writeArrangement=false 则两字段都不写
+  // （旧行为）。
+  bool writeArrangement = true;
+  std::vector<ArrangementSettings> arrangements;
+  std::string selectedArrangement;
+  // 时间线（Presentation 17 Timeline{1 cues,5 duration,6 loop,
+  // 8 audio_action,9 timecode_enable,10 timecode_offset,11 cues_v2}）：
+  // 21.4.2 真实样件 timeline 只有 duration=300（6 份一致），故默认
+  // 写 duration=300、无触发点，与样件同形。触发点只写 cues_v2(11)
+  // 不写旧 cues(1)，避免 ProPresenter 两表合并重复触发（无带触发点
+  // 的真实样件，此取舍未真机验）；导入侧两表都读并去重。
+  // loop/timecode 默认关/0 不写（proto3 默认值口径，同 duration=0 不写）。
+  bool writeTimeline = true;
+  double timelineDuration = 300;  // 秒；<=0 不写该字段
+  bool timelineLoop = false;
+  bool timelineTimecodeEnable = false;
+  double timelineTimecodeOffset = 0;  // 秒
+  std::vector<TimelineCueSettings> timelineCues;
 };
 struct PptxOptions {
   double canvasW = kCanvasBaseW, canvasH = kCanvasBaseH;   // 画布坐标（同 .pro，默认 16:9）

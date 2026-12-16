@@ -39,6 +39,37 @@ struct CcliInfo {
            publisher.empty() && year == 0 && number == 0;
   }
 };
+// 编排导入（Presentation 11 arrangements / 10 selected_arrangement）：
+// groupNames 由 group_identifiers 经 cue_groups 的 Group uuid 解析；
+// 解析不到的 uuid 原样保留在 groupUuids、不进 groupNames。
+// 真实 21.4.2 样件只有 selected、无 arrangements 本体：此时
+// arrangements 为空、selectedArrangementUuid 有值、
+// selectedArrangementName 为空（如实报告，不编造 Master）。
+struct ProArrangementImport {
+  std::string uuid, name;
+  std::vector<std::string> groupUuids;
+  std::vector<std::string> groupNames;
+  bool selected = false;
+};
+// 时间线导入（17 Timeline）：cues(1) 与 cues_v2(11) 两表都读、
+// 按 (triggerTime,cueUuid) 去重合并、按 triggerTime 排序；
+// pageIndex 由 cueUuid 在导出 cue 序中解析（-1=解析不到，
+// 如 action 型触发点只记 hasAction）。
+struct ProTimelineCueImport {
+  double triggerTime = 0;
+  std::string name, cueUuid;
+  int pageIndex = -1;
+  bool hasAction = false;
+};
+struct ProTimelineImport {
+  bool present = false;
+  double duration = 0;
+  bool loop = false;
+  bool timecodeEnable = false;
+  double timecodeOffset = 0;
+  bool hasAudioAction = false;
+  std::vector<ProTimelineCueImport> cues;
+};
 struct ProImportResult {
   bool ok = false;
   std::string error;
@@ -47,6 +78,9 @@ struct ProImportResult {
   std::vector<ProImportPage> pages;
   std::vector<std::string> errors;
   std::map<std::string, std::string> hotKeys;  // 分组名 -> 字母
+  std::vector<ProArrangementImport> arrangements;
+  std::string selectedArrangementUuid, selectedArrangementName;
+  ProTimelineImport timeline;
 };
 // 每页只取字号最大段（拼音/译文小字不进歌词）；零页 ok=false。
 ProImportResult parseProImport(const std::vector<uint8_t>& bytes);

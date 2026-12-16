@@ -14,6 +14,7 @@
 #include "lyriccore/theme.hpp"
 #include "lyriccore/extras040.hpp"
 #include "lyriccore/export_options.hpp"
+#include "lyriccore/import.hpp"
 #include <map>
 #include <functional>
 #include <QStringList>
@@ -231,6 +232,16 @@ class MainWindow : public QMainWindow {
                           const QString& musixmatchBase = QString());
   bool fetchSearchCandidateBody(int idx);  // 抓正文入候选+重算共识
   QString searchBodyError() const { return searchBodyError_; }
+  // 登录后抓取：穷尽直连+备用后才出现入口；系统浏览器登录 +
+  // 手动粘贴 Cookie（仅内存、不落盘），无 QWebEngine 时的务实方案。
+  bool searchNeedsLogin() const { return pendingLoginIdx_ >= 0; }
+  QDialog* createLoginFetchDialog(int idx);
+  bool submitLoginCookieAndFetch(int idx, const QString& cookieHeader);
+  int crossLanguagePairCount() const {
+    return lastSearchOutcome_.comparison
+               ? (int)lastSearchOutcome_.comparison->crossLanguagePairs.size()
+               : 0;
+  }
   // AI 翻译多提供方/模型（密钥按提供方本地存，端点可配置）
   bool setAiProvider(const QString& id);
   QString aiProviderId() const { return aiProviderId_; }
@@ -258,6 +269,28 @@ class MainWindow : public QMainWindow {
   bool updateAvailableKnown() const { return lastUpdate_.updateAvailable; }
   void setUpdateApiBases(const QString& directBase,
                          const QString& backupBase);
+  // 普鲁文腿配置（分享 id 未配置则跳过该腿）；反馈 Worker 基址配置
+  // （空=默认 feedback Worker，off=只走 Issues 预填）。
+  void setPluwenConfig(const QString& base, const QString& shareId);
+  void setFeedbackWorkerBase(const QString& base);
+  QString lastDownloadRoute() const { return lastDownloadRoute_; }
+  // Enzonic 备用镜像 + 用量（150 GB/月）：镜像配置 setter 优先，其次
+  // env LYRICTOOL_ENZONIC_MIRROR_URL / LYRICTOOL_ENZONIC_USAGE_URL，
+  // 其次 QSettings tqQtEnzonicMirrorUrl / tqQtEnzonicUsageUrl；镜像默认
+  // https://jksearch-express.enzonic.dev（off 关闭），用量按源推导
+  // = 该腿关闭（镜像包未部署核验前不写死，见 DECISIONS A21）。用量
+  // 服务端汇总端点可选（token 只在服务端）；无/失败用本地估算（本机
+  // 经 Enzonic 线路下载累计，自然月重置）。80/90/95 提醒、>=100 切线。
+  void setEnzonicMirrorConfig(const QString& mirrorUrl,
+                              const QString& usageUrl = QString());
+  QString enzonicMirrorConfig() const;
+  QString enzonicUsageUrl() const;
+  lyriccore::EnzonicUsage enzonicUsage(bool refreshServer = false);
+  QString enzonicUsageSummaryText(bool refreshServer = false);
+  QDialog* createEnzonicUsageDialog();
+  void recordEnzonicLocalBytes(qint64 bytes);
+  qint64 enzonicLocalBytes() const;
+  int lastEnzonicAlertLevel() const { return lastEnzonicAlert_; }
   // 反馈回执/列表（Issues 状态查询+本地待提交回执）
   QDialog* createFeedbackListDialog();
   bool refreshFeedbackIssues();
@@ -266,7 +299,22 @@ class MainWindow : public QMainWindow {
   }
   QStringList feedbackReceipts() const;
   void recordFeedbackReceipt(const QString& title);
-  // OCR 补包（多语言包可选下载/随包清单）
+  // OCR 多引擎（默认快速 tesseract；Paddle/云端可选，找不到明确降级）
+  // 设置键：tqQtOcrEngine/tqQtOcrLanguages/tqQtPaddleExe/
+  // tqQtPaddleModelDir/tqQtCloudOcrEndpoint/tqQtCloudOcrModel；
+  // 云端密钥独立键 tqQtCloudOcrApiKey（不回显、不进日志）。
+  QDialog* createOcrEngineDialog();
+  QString ocrEngineKind() const;  // "tesseract"/"paddle"/"cloud"
+  bool saveOcrEngineSettings(const QString& kind, const QString& languages,
+                             const QString& paddleExe,
+                             const QString& paddleModelDir,
+                             const QString& cloudEndpoint,
+                             const QString& cloudModel,
+                             const QString& cloudApiKey);  // 密钥空=不改
+  bool clearOcrCloudKey();
+  bool hasOcrCloudKey() const;
+  QString pdfRendererStatusText() const;  // pdftoppm 随包/PATH/缺失
+  // OCR 补包（29 语言包可选下载/随包清单）
   QDialog* createOcrPacksDialog();
   bool downloadOcrPack(const QString& code);
   bool ocrPackInstalled(const QString& code) const;
@@ -479,6 +527,10 @@ class MainWindow : public QMainWindow {
   // ---- 0.3.0 服务批状态 ----
   bool extraSourcesEnabled_ = false;  // main 启用；测试注入假基址后启用
   QString searchBodyError_;
+  int pendingLoginIdx_ = -1;
+  QString pendingLoginUrl_, pendingLoginName_;
+  QPushButton* searchLoginBtn_ = nullptr;
+  lyriccore::SearchConsensusSession consensusSession_;
   QString aiProviderId_ = QStringLiteral("gemini");
   QString aiModel_;
   QString aiEndpointOverride_;
@@ -490,15 +542,25 @@ class MainWindow : public QMainWindow {
   lyriccore::UpdateResult lastUpdate_;
   QString updateDirectBase_, updateBackupBase_;
   QString lastDownloadedUpdate_;
+  QString pluwenBase_, pluwenShareId_, feedbackWorkerBase_;
+  QString lastDownloadRoute_;
+  QString enzonicMirrorUrl_, enzonicUsageUrl_;
+  lyriccore::EnzonicUsage enzonicServerUsage_;  // 最近一次服务端汇总
+  int lastEnzonicAlert_ = 0;
   std::vector<lyriccore::FeedbackIssue> feedbackIssues_;
   QString ocrPackBaseUrl_;  // 空=core 钉版地址；测试注入假服务端
+  lyriccore::OcrEngineConfig loadOcrEngineConfig();
+  lyriccore::OcrResult cloudOcrTransport(
+      const std::string& imagePath,
+      const lyriccore::CloudOcrConfig& config);
   QTimer* draftTimer_ = nullptr;
   QString draftFilePath() const;
   void scheduleDraftSave();
   struct SyncHttpResult { int status = 0; QByteArray body; bool networkError = false; bool timeout = false; };
-  SyncHttpResult syncHttp(const QString& method, const QString& url,
-                          const QByteArray& body,
-                          const QString& bearerToken = QString());
+  SyncHttpResult syncHttp(
+      const QString& method, const QString& url, const QByteArray& body,
+      const QString& bearerToken = QString(),
+      const std::map<QString, QString>& extraHeaders = {});
   SyncHttpResult githubApi(const QString& method, const QString& path,
                            const QByteArray& body = QByteArray());
   QString githubApiBase() const;

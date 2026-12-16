@@ -21,6 +21,10 @@
 #include <QTemporaryDir>
 #include <QDir>
 #include <QTextEdit>
+#include <QDesktopServices>
+#include <QDialog>
+#include <QDialogButtonBox>
+#include <QUrl>
 #include "search_client.hpp"
 #include "lyriccore/import.hpp"
 #include "lyriccore/paginate.hpp"
@@ -158,10 +162,18 @@ connect(searchApplyRecBtn_, &QPushButton::clicked, this,
         [this] { applySearchRecommendation(); });
 searchApplyRow->addWidget(searchApplyBtn_);
 searchApplyRow->addWidget(searchApplyRecBtn_);
+searchLoginBtn_ = new QPushButton(QStringLiteral("登录后抓取"), importPage);
+searchLoginBtn_->setObjectName("searchLoginFetch");
+searchLoginBtn_->setEnabled(false);  // 穷尽技术手段后才启用
+connect(searchLoginBtn_, &QPushButton::clicked, this, [this] {
+  if (pendingLoginIdx_ >= 0) createLoginFetchDialog(pendingLoginIdx_)->exec();
+});
+searchApplyRow->addWidget(searchLoginBtn_);
 searchApplyRow->addStretch();
 il->addLayout(searchApplyRow);
-// 真实 transport 默认接线：直连四引擎，备用线路基址经环境变量/
-// QSettings 注入、默认空（生产路由未定案，不写死端点）。
+// 真实 transport 默认接线：直连四引擎优先，备用线路默认 Enzonic
+// 搜索网页应用 jksearch-hono、中央库默认现有 Worker，均可经
+// 环境变量/QSettings 改（填 off 关闭）。
 searchNet_ = new SearchNetClient(this);
 {
   SearchNetClient::Config cfg;
@@ -276,21 +288,13 @@ bool MainWindow::importFile(const QString& path) {
   if (lowerExt == QStringLiteral("pro")) return importProFile(path);
   if (lowerExt == QStringLiteral("protheme"))
     return importProThemeFile(path);
-  // OCR 语言：设置 tqQtOcrLanguages（默认 chi_sim+eng；下载的语言包
-  // 在 ocr/tessdata 或数据目录 ocr-tessdata，makeTesseractEngine 解析）。
-  QString ocrLangs = QStringLiteral("chi_sim+eng");
-  {
-    QString dir = settingsDir_;
-    if (dir.isEmpty())
-      dir = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
-    QSettings st(dir + QStringLiteral("/settings.ini"), QSettings::IniFormat);
-    const QString v =
-        st.value(QStringLiteral("tqQtOcrLanguages")).toString().trimmed();
-    if (!v.isEmpty()) ocrLangs = v;
-  }
-  auto ocr = lyriccore::makeTesseractEngine(
+  // OCR 多引擎：默认快速 tesseract；帮助→OCR 引擎设置可选
+  // Paddle/云端，找不到/未配置时 core 自动降级快速识别并在
+  // notice 说明（makeOcrEngine 的 FallbackOcrEngine）。
+  auto ocrEngine = lyriccore::makeOcrEngine(
       QCoreApplication::applicationDirPath().toUtf8().toStdString(),
-      ocrLangs.toUtf8().toStdString());
+      loadOcrEngineConfig());
+  lyriccore::OcrEngine& ocr = *ocrEngine;
   QString effectivePath = path;
   QTemporaryDir tmpDir;
   const QString ext = QFileInfo(path).suffix().toLower();
@@ -307,8 +311,9 @@ bool MainWindow::importFile(const QString& path) {
   importOpt.clean = cleanOptions();  // 文件导入读校对六开关
   auto r = lyriccore::importFile(effectivePath.toUtf8().toStdString(),
                                  importOpt, &ocr);
-  // 扫描型 PDF 自动转 OCR：无文本层时渲染页图（pdftoppm 可用时）
-  // 逐页识别；加密 PDF 不转、工具缺失如实报错，不假装已识别。
+  // 扫描型 PDF 自动转 OCR：无文本层时用随包优先的 pdftoppm 渲染
+  // 页图逐页识别；加密 PDF 不转。渲染工具/OCR 引擎/渲染失败三类
+  // 原因分别报错，不假装已识别。
   if (!r.ok && ext == QStringLiteral("pdf")) {
     QFile pf(path);
     if (pf.open(QIODevice::ReadOnly)) {
@@ -316,25 +321,51 @@ bool MainWindow::importFile(const QString& path) {
       auto pdf = lyriccore::extractPdfText(
           std::vector<uint8_t>(bytes.begin(), bytes.end()));
       if (lyriccore::pdfShouldFallbackToOcr(pdf)) {
-        const QString tool =
-            QStandardPaths::findExecutable(QStringLiteral("pdftoppm"));
-        if (!tool.isEmpty() && tmpDir.isValid() && ocr.available()) {
+        const auto renderer = lyriccore::resolvePdfRenderer(
+            QCoreApplication::applicationDirPath()
+                .toUtf8()
+                .toStdString());
+        if (!renderer.usable) {
+          r.error = renderer.notice;
+        } else if (!ocr.available()) {
+          r.error = "这是扫描型 PDF（无文本层），渲染工具可用但 OCR "
+                    "引擎不可用：" +
+                    ocr.unavailableReason();
+        } else if (!tmpDir.isValid()) {
+          r.error = "扫描型 PDF 渲染临时目录创建失败，请重试或把页面"
+                    "导出为图片后导入。";
+        } else {
+          QStringList args;
+          for (const std::string& a : lyriccore::pdfRendererArgs(
+                   path.toUtf8().toStdString(),
+                   (tmpDir.path() + QStringLiteral("/page"))
+                       .toUtf8()
+                       .toStdString(),
+                   200))
+            args << QString::fromUtf8(a);
           QProcess proc;
-          proc.start(tool, {QStringLiteral("-png"), QStringLiteral("-r"),
-                            QStringLiteral("200"), path,
-                            tmpDir.path() + QStringLiteral("/page")});
-          if (proc.waitForFinished(120000) && proc.exitCode() == 0) {
+          proc.start(QString::fromUtf8(renderer.exePath), args);
+          if (!proc.waitForFinished(120000) || proc.exitCode() != 0) {
+            r.error = "扫描型 PDF 渲染失败（pdftoppm 退出码 " +
+                      std::to_string(proc.exitCode()) +
+                      "），请把页面导出为图片后导入。";
+          } else {
             QStringList pages = QDir(tmpDir.path())
                                     .entryList({QStringLiteral("page*.png")},
                                                QDir::Files, QDir::Name);
             QStringList texts;
+            QString pageNotice;
             for (const QString& pg : pages) {
               auto page = lyriccore::importImageFile(
                   (tmpDir.path() + QLatin1Char('/') + pg)
                       .toUtf8()
                       .toStdString(),
-                  &ocr, {});
-              if (page.ok) texts << QString::fromUtf8(page.text);
+                  &ocr, importOpt);
+              if (page.ok) {
+                texts << QString::fromUtf8(page.text);
+                if (pageNotice.isEmpty() && !page.notice.empty())
+                  pageNotice = QString::fromUtf8(page.notice);
+              }
             }
             if (!texts.isEmpty()) {
               r.ok = true;
@@ -343,17 +374,15 @@ bool MainWindow::importFile(const QString& path) {
                            .toUtf8()
                            .toStdString();
               r.notice = "扫描型 PDF 已自动转 OCR 识别，请人工校对。";
+              if (!pageNotice.isEmpty())
+                r.notice += " " + pageNotice.toUtf8().toStdString();
               r.error.clear();
+            } else {
+              r.error = "扫描型 PDF 已渲染但没识别出文字。换更清晰的"
+                        "谱面，或在第 2 步粘贴歌词。";
             }
           }
         }
-        if (!r.ok)
-          r.error = QStringLiteral(
-                        "这是扫描型 PDF（无文本层），自动转 OCR 需要 "
-                        "pdftoppm 与可用 OCR 引擎；当前未能识别，"
-                        "请把页面导出为图片后导入。")
-                        .toUtf8()
-                        .toStdString();
       }
     }
   }
@@ -428,20 +457,17 @@ bool MainWindow::runSearch(const QString& title, const QString& artist) {
   auto outcome = searchClient_.search(q);
   // 0.3.0 多来源：LRCLIB/Musixmatch/中央库有正文候选入共识池，
   // 与网页候选一起比对（只推荐不覆盖）。测试默认关，注入假基址后开。
+  // 共识增量：网页候选先入会话，多来源候选增量入池（去重后重算）。
+  consensusSession_.reset();
+  consensusSession_.addCandidates(outcome.candidates);
   if (extraSourcesEnabled_ && searchNet_ &&
       outcome.state != lyriccore::SearchState::Paused &&
       outcome.state != lyriccore::SearchState::Stopped) {
     auto extra = searchNet_->fetchExtraSources(q);
-    for (auto& c : extra) {
-      bool dup = false;
-      for (const auto& e : outcome.candidates)
-        if (!c.text.empty() && e.text == c.text && e.source == c.source)
-          dup = true;
-      if (!dup) outcome.candidates.push_back(c);
-    }
     if (!extra.empty()) {
-      outcome.comparison =
-          lyriccore::compareSearchCandidates(outcome.candidates);
+      auto delta = consensusSession_.addCandidates(extra);
+      outcome.candidates = consensusSession_.candidates();
+      outcome.comparison = delta.comparison;
       outcome.restrictedHint = lyriccore::shouldShowSearchRestrictedHint(
           outcome.candidates.size(), outcome.anyEngineRestricted);
     }
@@ -504,15 +530,31 @@ bool MainWindow::fetchSearchCandidateBody(int idx) {
   auto r = searchNet_->fetchCandidateBody(c);
   if (!r.ok) {
     searchBodyError_ = r.error;
+    if (r.needsLogin) {
+      pendingLoginIdx_ = idx;
+      pendingLoginUrl_ = r.loginUrl;
+      pendingLoginName_ = r.loginName;
+    }
     showStatus(r.error);
+    refreshSearchUi();
     return false;
   }
   c.text = r.text.toUtf8().toStdString();
   c.needsFetch = false;
   searchBodyError_.clear();
-  // 正文到达后重算共识（真实候选链路：抓取->入池->推荐更新）
-  lastSearchOutcome_.comparison =
-      lyriccore::compareSearchCandidates(lastSearchOutcome_.candidates);
+  if (pendingLoginIdx_ == idx) pendingLoginIdx_ = -1;
+  // 正文到达增量重算共识（抓取->入池->推荐更新）
+  if (consensusSession_.candidates().size() ==
+      lastSearchOutcome_.candidates.size()) {
+    auto delta = consensusSession_.replaceText(
+        (size_t)idx, c.text);
+    lastSearchOutcome_.comparison = delta.comparison;
+  } else {
+    consensusSession_.reset();
+    lastSearchOutcome_.comparison =
+        consensusSession_.addCandidates(lastSearchOutcome_.candidates)
+            .comparison;
+  }
   refreshSearchUi();
   return true;
 }
@@ -580,6 +622,9 @@ void MainWindow::refreshSearchUi() {
         title.replace(QStringLiteral("{m}"),
                       QString::number((int)cmp->totalCandidates));
       }
+      if (!cmp->crossLanguagePairs.empty())
+        title += QStringLiteral(" · 跨语言疑似同一首 %1 对（只关联不合并）")
+                     .arg((int)cmp->crossLanguagePairs.size());
       searchRecommendTitle_->setText(title);
       QString html;
       if (!cmp->lineMarks.empty()) {
@@ -608,6 +653,8 @@ void MainWindow::refreshSearchUi() {
     searchApplyBtn_->setEnabled(!lastSearchOutcome_.candidates.empty());
   if (searchApplyRecBtn_)
     searchApplyRecBtn_->setEnabled(!searchRecommendText().trimmed().isEmpty());
+  if (searchLoginBtn_)
+    searchLoginBtn_->setEnabled(pendingLoginIdx_ >= 0);
 }
 void MainWindow::applySearchOutcome(const lyriccore::SearchOutcome& outcome) {
   lastSearchOutcome_ = outcome;
@@ -638,11 +685,100 @@ void MainWindow::applySearchOutcome(const lyriccore::SearchOutcome& outcome) {
 QString MainWindow::ocrStatusText() const {
   auto ocr = lyriccore::makeTesseractEngine(
       QCoreApplication::applicationDirPath().toUtf8().toStdString());
-  return ocr.available() ? uiTr(QStringLiteral("qt.ocrAvailable"))
-      : dynTr(QString::fromUtf8(lyriccore::ocrUnavailableNotice()));
+  const QString base = ocr.available()
+                           ? uiTr(QStringLiteral("qt.ocrAvailable"))
+                           : dynTr(QString::fromUtf8(
+                                 lyriccore::ocrUnavailableNotice()));
+  const QString kind = ocrEngineKind();
+  if (kind == QStringLiteral("tesseract")) return base;
+  return (kind == QStringLiteral("paddle")
+              ? QStringLiteral("增强识别（PaddleOCR）已选；")
+              : QStringLiteral("云端识别已选；")) +
+         base;
 }
 QString MainWindow::searchStatusText() const {
   if (!searchHint_.isEmpty()) return searchHint_;
   return uiTr(QStringLiteral("qt.searchIdle"));
 }
 
+
+QDialog* MainWindow::createLoginFetchDialog(int idx) {
+  auto* dialog = new QDialog(this);
+  dialog->setObjectName(QStringLiteral("loginFetchDialog"));
+  dialog->setWindowTitle(QStringLiteral("登录后抓取歌词"));
+  dialog->setModal(true);
+  auto* layout = new QVBoxLayout(dialog);
+  const QString name = pendingLoginName_.isEmpty()
+                           ? QStringLiteral("这个来源")
+                           : pendingLoginName_;
+  auto* note = new QLabel(
+      QStringLiteral(
+          "直连与备用线路都已试过，%1 仍需要登录才给正文。\n"
+          "1）点「打开系统浏览器登录」，在浏览器里登录（密码只进浏览器，"
+          "本工具不碰、不存）。\n"
+          "2）登录后把该站的 Cookie 头粘贴到下面（浏览器开发者工具 "
+          "Network 里任一请求的 Cookie 行），点「粘贴会话并重试抓取」。\n"
+          "Cookie 只存内存、关程序即失效，不落盘、不进日志。没有该站"
+          "账号就不用登，登了也抓不到。")
+          .arg(name),
+      dialog);
+  note->setWordWrap(true);
+  note->setObjectName(QStringLiteral("loginFetchNote"));
+  layout->addWidget(note);
+  auto* openBtn = new QPushButton(QStringLiteral("打开系统浏览器登录"), dialog);
+  openBtn->setObjectName(QStringLiteral("loginOpenBrowserBtn"));
+  const QString loginUrl = pendingLoginUrl_;
+  connect(openBtn, &QPushButton::clicked, dialog, [loginUrl] {
+    if (!loginUrl.isEmpty()) QDesktopServices::openUrl(QUrl(loginUrl));
+  });
+  layout->addWidget(openBtn);
+  auto* cookieEdit = new QLineEdit(dialog);
+  cookieEdit->setObjectName(QStringLiteral("loginCookieEdit"));
+  cookieEdit->setEchoMode(QLineEdit::Password);
+  cookieEdit->setPlaceholderText(
+      QStringLiteral("粘贴 Cookie 头（name=value; ...）"));
+  layout->addWidget(cookieEdit);
+  auto* error = new QLabel(dialog);
+  error->setObjectName(QStringLiteral("loginFetchError"));
+  error->setWordWrap(true);
+  layout->addWidget(error);
+  auto* buttons = new QDialogButtonBox(dialog);
+  auto* retryBtn = buttons->addButton(
+      QStringLiteral("粘贴会话并重试抓取"), QDialogButtonBox::AcceptRole);
+  retryBtn->setObjectName(QStringLiteral("loginRetryBtn"));
+  auto* skipBtn = buttons->addButton(QStringLiteral("跳过这一步"),
+                                     QDialogButtonBox::RejectRole);
+  skipBtn->setObjectName(QStringLiteral("loginSkipBtn"));
+  layout->addWidget(buttons);
+  connect(buttons, &QDialogButtonBox::rejected, dialog, [this, dialog] {
+    pendingLoginIdx_ = -1;  // 跳过：隐藏登录入口，不卡搜索流水线
+    refreshSearchUi();
+    dialog->reject();
+  });
+  connect(retryBtn, &QPushButton::clicked, dialog,
+          [this, dialog, idx, cookieEdit, error] {
+            if (!submitLoginCookieAndFetch(idx, cookieEdit->text())) {
+              error->setText(searchBodyError_.isEmpty()
+                                 ? QStringLiteral("仍抓不到正文，已如实保留原状态。")
+                                 : searchBodyError_);
+              return;
+            }
+            dialog->accept();
+          });
+  dialog->resize(540, 360);
+  return dialog;
+}
+bool MainWindow::submitLoginCookieAndFetch(int idx,
+                                           const QString& cookieHeader) {
+  if (idx < 0 || idx >= (int)lastSearchOutcome_.candidates.size() ||
+      !searchNet_)
+    return false;
+  const QString url =
+      QString::fromUtf8(lastSearchOutcome_.candidates[(size_t)idx].url);
+  if (!searchNet_->setSessionCookie(url, cookieHeader)) {
+    searchBodyError_ = QStringLiteral(
+        "Cookie 格式不对（应为 name=value; ...），未保存。");
+    return false;
+  }
+  return fetchSearchCandidateBody(idx);
+}

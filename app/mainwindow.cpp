@@ -31,7 +31,8 @@
 // 方法在 mainwindow_<模块>.cpp，共享状态见 mainwindow.hpp 分组注释。
 MainWindow::MainWindow(QWidget* parent): QMainWindow(parent) {
 setWindowTitle(QStringLiteral("Pro Pages tool"));
-auto* central = new QWidget(this);
+// 中央区底为液态玻璃模糊层（GlassBackdrop 真模糊 body 背景），
+auto* central = new uistyle::GlassBackdrop(this);
 auto* layout = new QVBoxLayout(central);
 // 9 模块导航（与 Electron 版对应）
 auto* nav = new QHBoxLayout();
@@ -263,10 +264,14 @@ mkAction(helpMenu, "menuFeedbackList", QStringLiteral("我的反馈 / 回执"),
          QKeySequence(), [this] { createFeedbackListDialog()->exec(); });
 mkAction(helpMenu, "menuOcrPacks", QStringLiteral("OCR 语言包"),
          QKeySequence(), [this] { createOcrPacksDialog()->exec(); });
+mkAction(helpMenu, "menuOcrEngine", QStringLiteral("OCR 引擎设置"),
+         QKeySequence(), [this] { createOcrEngineDialog()->exec(); });
 mkAction(helpMenu, "menuGithubSync", QStringLiteral("GitHub 歌库同步"),
          QKeySequence(), [this] { createGithubSyncDialog()->exec(); });
 mkAction(helpMenu, "menuCentralLibrary", QStringLiteral("中央共享歌库"),
          QKeySequence(), [this] { createCentralLibraryDialog()->exec(); });
+mkAction(helpMenu, "menuEnzonicUsage", QStringLiteral("备用线路流量"),
+         QKeySequence(), [this] { createEnzonicUsageDialog()->exec(); });
 mkAction(helpMenu, "menuAbout", QStringLiteral("关于"),
          QKeySequence(), [this] { createAboutDialog()->exec(); });
 setUiThemeId(uiTheme_);
@@ -345,6 +350,9 @@ void MainWindow::setUiThemeId(const QString& id) {
   uiTheme_ = QString::fromUtf8(t.id);
   // 对齐后的 5 主题色值/渐变/液态玻璃 chrome/胶囊按钮配套（ui_style）
   setStyleSheet(uistyle::styleSheetForTheme(t));
+  if (auto* glass = findChild<uistyle::GlassBackdrop*>(
+          QStringLiteral("glassBackdrop")))
+    glass->setGlassTheme(t);
   scheduleAutoSave();
 }
 

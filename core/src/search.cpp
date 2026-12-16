@@ -1167,6 +1167,80 @@ result.excluded.push_back({items[i].index, "cap"});
 items = std::move(kept);
 }
 result.poolCandidates = items.size();
+for (const auto& it : items)
+  if (std::find(result.languages.begin(), result.languages.end(), it.lang) ==
+      result.languages.end())
+    result.languages.push_back(it.lang);
+// 跨语言结构关联：行数比 + 重复行型（副歌重复位置）+ 共享拉丁词。
+// 只关联不合并：译文与原文不是同一文本，不进同一共识组。
+for (std::size_t i = 0; i < items.size(); ++i)
+  for (std::size_t j = i + 1; j < items.size(); ++j) {
+    if (items[i].lang == items[j].lang) continue;
+    const double lo = std::min(items[i].flat.size(), items[j].flat.size());
+    const double hi = std::max(items[i].flat.size(), items[j].flat.size());
+    const double countRatio = hi ? lo / hi : 0.0;
+    if (countRatio < 0.7) continue;
+    auto pattern = [](const PoolItem& it, bool& hasRepeat) {
+      std::map<std::string, int> ids;
+      std::vector<int> seq;
+      hasRepeat = false;
+      for (const auto& k : it.keys) {
+        auto [pos, inserted] =
+            ids.emplace(k, static_cast<int>(ids.size()));
+        if (!inserted) hasRepeat = true;
+        seq.push_back(pos->second);
+      }
+      return seq;
+    };
+    bool repA = false, repB = false;
+    const auto pa = pattern(items[i], repA), pb = pattern(items[j], repB);
+    double patternScore = 0.5;
+    if (repA || repB) {
+      std::size_t same = 0;
+      const std::size_t m = std::min(pa.size(), pb.size());
+      // 重复型只比「是否与前面某行重复」布尔序列，语言无关。
+      auto repSeq = [](const std::vector<int>& seq) {
+        std::set<int> seen;
+        std::vector<int> out;
+        for (int v : seq) out.push_back(seen.insert(v).second ? 0 : 1);
+        return out;
+      };
+      const auto ra = repSeq(pa), rb = repSeq(pb);
+      for (std::size_t k = 0; k < m; ++k)
+        if (ra[k] == rb[k]) ++same;
+      patternScore = m ? static_cast<double>(same) / m : 0.0;
+    }
+    auto latinTokens = [](const PoolItem& it) {
+      std::set<std::string> out;
+      for (const auto& line : it.flat) {
+        std::string cur;
+        for (char ch : line + " ") {
+          if ((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z'))
+            cur += static_cast<char>(std::tolower((unsigned char)ch));
+          else {
+            if (cur.size() >= 3) out.insert(cur);
+            cur.clear();
+          }
+        }
+      }
+      return out;
+    };
+    const auto ta = latinTokens(items[i]), tb = latinTokens(items[j]);
+    double tokenScore = 0.0;
+    if (!ta.empty() && !tb.empty()) {
+      std::size_t inter = 0;
+      for (const auto& t : ta) if (tb.count(t)) ++inter;
+      tokenScore = static_cast<double>(inter) /
+                   static_cast<double>(ta.size() + tb.size() - inter);
+    }
+    double score = 0.45 * countRatio + 0.40 * patternScore +
+                   0.15 * tokenScore;
+    if (!repA && !repB && tokenScore < 0.1) score = std::min(score, 0.60);
+    if (score >= 0.65)
+      result.crossLanguagePairs.push_back({items[i].index, items[j].index,
+                                           items[i].lang, items[j].lang,
+                                           score, "structural"});
+  }
 if (items.empty()) return result;
 
 // 两两行键 Jaccard（scores/similarity 兼容字段）。
@@ -1365,6 +1439,57 @@ return result;
 bool shouldShowSearchRestrictedHint(std::size_t candidateCount,
 bool anyEngineRestricted) {
 return candidateCount < 3 && anyEngineRestricted;
+}
+
+void SearchConsensusSession::reset() {
+  candidates_.clear();
+  comparison_ = SearchComparison{};
+  lastRecommended_ = -2;
+  lastRecommendedText_.clear();
+}
+SearchConsensusDelta SearchConsensusSession::addCandidates(
+    const std::vector<SearchCandidate>& batch) {
+  SearchConsensusDelta delta;
+  for (const auto& c : batch) {
+    bool dup = false;
+    for (const auto& e : candidates_) {
+      const bool sameText = !c.text.empty() && e.text == c.text;
+      if (sameText && (e.source == c.source ||
+                       (!c.url.empty() && e.url == c.url)))
+        dup = true;
+      if (c.text.empty() && !c.url.empty() && e.url == c.url &&
+          e.title == c.title)
+        dup = true;
+    }
+    if (dup) { ++delta.duplicates; continue; }
+    candidates_.push_back(c);
+    ++delta.added;
+  }
+  comparison_ = compareSearchCandidates(candidates_);
+  delta.comparison = comparison_;
+  delta.recommendationChanged =
+      comparison_.recommendedIndex != lastRecommended_ ||
+      comparison_.recommendedText != lastRecommendedText_;
+  lastRecommended_ = comparison_.recommendedIndex;
+  lastRecommendedText_ = comparison_.recommendedText;
+  return delta;
+}
+SearchConsensusDelta SearchConsensusSession::replaceText(
+    std::size_t index, const std::string& text) {
+  SearchConsensusDelta delta;
+  if (index < candidates_.size() && candidates_[index].text != text) {
+    candidates_[index].text = text;
+    candidates_[index].needsFetch = text.empty();
+    ++delta.updated;
+  }
+  comparison_ = compareSearchCandidates(candidates_);
+  delta.comparison = comparison_;
+  delta.recommendationChanged =
+      comparison_.recommendedIndex != lastRecommended_ ||
+      comparison_.recommendedText != lastRecommendedText_;
+  lastRecommended_ = comparison_.recommendedIndex;
+  lastRecommendedText_ = comparison_.recommendedText;
+  return delta;
 }
 
 std::string SearchQuery::queryString() const {

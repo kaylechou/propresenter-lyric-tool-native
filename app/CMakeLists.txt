@@ -63,7 +63,12 @@ install(TARGETS ProPagesTool
   LIBRARY DESTINATION .)
 
 # ocr/ 随包：CI 在 configure 之前生成工程根 ocr/（Win 官方安装包解压
-# exe+DLL、Mac 源码静态构建 universal，见 tools/ci/ 与 OCR_PACKAGING.md），
+# exe+DLL、Mac 源码静态构建 universal，见 tools/ci/ 与 OCR_PACKAGING.md；
+# 扫描 PDF 渲染工具 pdftoppm 与可选 Paddle 引擎同落 ocr/ 布局——
+# Win ocr/pdftoppm.exe、ocr/paddle/paddle_ocr.exe+models/，
+# Mac ocr/bin/pdftoppm、ocr/bin/paddle_ocr+ocr/paddle/models/，
+# 暂存脚本 tools/ci/stage_pdf_renderer.py，运行时解析见
+# lyriccore::resolvePdfRenderer/resolvePaddleOcr），
 # 整目录随包；ocr/ 已 gitignore，二进制不入仓。本机无 ocr/ 时装一个
 # 占位文件把空目录撑进包（NSIS/ZIP 会丢纯空目录），运行时走降级文案。
 # Mac 放 bundle 内 Contents/Resources/ocr（resolveTesseract 以
@@ -94,7 +99,7 @@ endif()
 
 # Mac ocr 二进制 ad-hoc 签名。顺序要紧：install 规则按声明顺序执行，
 # 本 CODE 在 ocr 目录安装之后、下方 macdeployqt CODE 之前——先把
-# Resources/ocr/bin/tesseract（及将来若有的 lib/*.dylib）签好，
+# Resources/ocr/bin/{tesseract,pdftoppm,paddle_ocr}（及 lib/*.dylib）签好，
 # macdeployqt -codesign=- 最后签整个 bundle 时封存的才是最终内容；
 # 反过来在 bundle 签名后再改 ocr 文件会破封。macdeployqt 本身不签
 # Resources 里的嵌套可执行文件，arm64 代码无签名会被系统直接杀掉。
@@ -104,9 +109,12 @@ if(APPLE)
     set(_lyrictool_ocr_root
       "${CMAKE_INSTALL_PREFIX}/Pro Pages tool.app/Contents/Resources/ocr")
     set(_lyrictool_ocr_bins "")
-    if(EXISTS "${_lyrictool_ocr_root}/bin/tesseract")
-      list(APPEND _lyrictool_ocr_bins "${_lyrictool_ocr_root}/bin/tesseract")
-    endif()
+    foreach(_lyrictool_ocr_exe IN ITEMS tesseract pdftoppm paddle_ocr)
+      if(EXISTS "${_lyrictool_ocr_root}/bin/${_lyrictool_ocr_exe}")
+        list(APPEND _lyrictool_ocr_bins
+          "${_lyrictool_ocr_root}/bin/${_lyrictool_ocr_exe}")
+      endif()
+    endforeach()
     file(GLOB _lyrictool_ocr_dylibs "${_lyrictool_ocr_root}/lib/*.dylib")
     list(APPEND _lyrictool_ocr_bins ${_lyrictool_ocr_dylibs})
     foreach(_lyrictool_ocr_bin IN LISTS _lyrictool_ocr_bins)

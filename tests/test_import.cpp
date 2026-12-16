@@ -496,14 +496,15 @@ int main() {
     CHECK_NOT_CONTAINS(mix.text, "Amazing grace how sweet the sound");
     std::printf("mixed title=[%s] text=[%s]\n", mix.title.c_str(),
                 mix.text.c_str());
-    // 多页：两页歌词都在；页脚内容流顺序在前（与 pdftotext 视觉序不同）
+    // 多页：两页歌词都在；页脚按版面位置（y=40）排到本页最后，
+    // 与 pdftotext 视觉序一致（内容流里页脚写在歌词之前）
     auto multiRaw = extractPdfText([&] {
       std::ifstream in(dir + "multipage_sheet.pdf", std::ios::binary);
       return Bytes(std::istreambuf_iterator<char>(in),
                    std::istreambuf_iterator<char>());
     }());
     CHECK(multiRaw.ok);
-    CHECK(multiRaw.text.find("第 2 页") <
+    CHECK(multiRaw.text.find("第 2 页") >
           multiRaw.text.find("哈利路亚赞美祢"));
     auto multi = importPdfFile(dir + "multipage_sheet.pdf");
     CHECK(multi.ok);
@@ -516,6 +517,257 @@ int main() {
     auto scan = importPdfFile(dir + "scanned_image_only.pdf");
     CHECK(!scan.ok);
     CHECK_CONTAINS(scan.error, "OCR");
+  }
+
+  // ---- OCR 多引擎：29 包清单 / Paddle 解析 / 云端 / 降级组合 ----
+  {
+    // 29 包与 Electron app/tessdata/ 实列对齐：随包 2 + 可选 27，
+    // 代码无重复、每包都有钉版下载地址、未知码无地址。
+    auto packs = ocrLanguagePacks();
+    CHECK(packs.size() == 29);
+    std::map<std::string, int> seen;
+    int bundled = 0;
+    for (const auto& pack : packs) {
+      seen[pack.code]++;
+      if (pack.bundled) ++bundled;
+      CHECK(!pack.nameZh.empty());
+      CHECK_CONTAINS(ocrPackDownloadUrl(pack.code),
+                     pack.code + ".traineddata");
+    }
+    CHECK(bundled == 2);
+    CHECK(seen.size() == 29);
+    for (const char* code :
+         {"chi_sim", "eng", "chi_tra", "jpn", "kor", "ara", "ces", "dan",
+          "deu", "ell", "fin", "fra", "heb", "hin", "hun", "ind", "ita",
+          "msa", "nld", "nor", "pol", "por", "rus", "spa", "swe", "tha",
+          "tur", "ukr", "vie"})
+      CHECK(seen.count(code) == 1);
+    CHECK(parseOcrEngineKind("paddle") == OcrEngineKind::Paddle);
+    CHECK(parseOcrEngineKind("cloud") == OcrEngineKind::Cloud);
+    CHECK(parseOcrEngineKind("fast") == OcrEngineKind::Tesseract);
+    CHECK(parseOcrEngineKind("nonsense") == OcrEngineKind::Tesseract);
+    CHECK(std::string(ocrEngineKindName(OcrEngineKind::Tesseract)) ==
+          "tesseract");
+
+    namespace fs = std::filesystem;
+    std::error_code ec;
+    fs::path root = fs::temp_directory_path(ec) / "lyric_ocr_multi_test";
+    fs::remove_all(root, ec);
+    auto fakeExe = [](const fs::path& p) {
+      fs::create_directories(p.parent_path());
+      std::ofstream out(p, std::ios::binary);
+      out << "fake";
+      out.close();
+      std::error_code e2;
+      fs::permissions(p, fs::perms::owner_exec | fs::perms::group_exec |
+                             fs::perms::others_exec,
+                      fs::perm_options::add, e2);
+    };
+    auto fakeFile = [](const fs::path& p, const std::string& body) {
+      fs::create_directories(p.parent_path());
+      std::ofstream out(p, std::ios::binary);
+      out << body;
+    };
+    // Paddle 随包齐全（Mac 布局）-> usable；缺模型 -> 点名降级
+    fs::path macContents = root / "App.app" / "Contents";
+    fakeExe(macContents / "Resources" / "ocr" / "bin" / "paddle_ocr");
+    for (const std::string& f : requiredPaddleModelFiles())
+      fakeFile(macContents / "Resources" / "ocr" / "paddle" / "models" / f,
+               "model");
+    auto paddleOk = resolvePaddleOcr((macContents / "MacOS").string(), "",
+                                     OcrPlatform::MacOS);
+    CHECK(paddleOk.usable && paddleOk.source == OcrEngineSource::Bundled);
+    CHECK_CONTAINS(paddleOk.exePath, "Resources/ocr/bin/paddle_ocr");
+    fs::remove(macContents / "Resources" / "ocr" / "paddle" / "models" /
+               "ppocr_keys_v1.txt");
+    auto paddleMiss = resolvePaddleOcr((macContents / "MacOS").string(), "",
+                                       OcrPlatform::MacOS);
+    CHECK(paddleMiss.found && !paddleMiss.usable);
+    CHECK(paddleMiss.missingModels.size() == 1);
+    CHECK_CONTAINS(paddleMiss.notice, "ppocr_keys_v1.txt");
+    CHECK_CONTAINS(paddleMiss.notice, "改用本地快速识别");
+    // 两处皆无 -> 明确降级；显式配错 -> 点名路径
+    auto paddleNone = resolvePaddleOcr((root / "noapp").string(), "",
+                                       OcrPlatform::Posix);
+    CHECK(!paddleNone.found && !paddleNone.usable);
+    CHECK_CONTAINS(paddleNone.notice, "PaddleOCR");
+    auto paddleBad = resolvePaddleOcr("", "", OcrPlatform::Posix,
+                                      "/nonexistent/paddle_ocr", "");
+    CHECK(!paddleBad.usable);
+    CHECK_CONTAINS(paddleBad.notice, "/nonexistent/paddle_ocr");
+    // PATH 救援（自带模型不预检）
+    fs::path sysDir = root / "sysbin";
+    fakeExe(sysDir / "paddleocr");
+    auto paddleSys = resolvePaddleOcr((root / "noapp").string(),
+                                      sysDir.string(), OcrPlatform::Posix);
+    CHECK(paddleSys.usable &&
+          paddleSys.source == OcrEngineSource::SystemPath);
+
+    // 云端：未配置端点/密钥/transport 分别明确不可用
+    CloudOcrEngine cloudEmpty({}, nullptr);
+    CHECK(!cloudEmpty.available());
+    CHECK_CONTAINS(cloudEmpty.unavailableReason(), "未配置端点");
+    CloudOcrConfig cloudCfg;
+    cloudCfg.endpoint = "https://example.invalid/ocr";
+    CloudOcrEngine cloudNoKey(cloudCfg, nullptr);
+    CHECK_CONTAINS(cloudNoKey.unavailableReason(), "未填写密钥");
+    cloudCfg.apiKey = "test-key";
+    CloudOcrEngine cloudNoTransport(cloudCfg, nullptr);
+    CHECK_CONTAINS(cloudNoTransport.unavailableReason(), "传输未接线");
+    // 云端 transport 成功/失败透传
+    const std::string imgPath = (root / "page.png").string();
+    fakeFile(root / "page.png", "png-bytes");
+    CloudOcrEngine cloudOk(cloudCfg,
+                           [](const std::string&,
+                              const CloudOcrConfig& c) {
+                             OcrResult r;
+                             r.ok = c.apiKey == "test-key";
+                             r.text = "奇异恩典何等甘甜";
+                             return r;
+                           });
+    CHECK(cloudOk.available());
+    auto cloudRes = cloudOk.recognize(imgPath);
+    CHECK(cloudRes.ok && cloudRes.engineUsed == "cloud");
+
+    // 降级组合：首选不可用 -> 兜底跑，notice 点名降级
+    struct StubEngine : OcrEngine {
+      bool avail;
+      std::string label;
+      StubEngine(bool a, std::string l) : avail(a), label(std::move(l)) {}
+      std::string name() const override { return label; }
+      bool available() const override { return avail; }
+      std::string unavailableReason() const override {
+        return avail ? "" : label + " 不可用，已改用本地快速识别。";
+      }
+      OcrResult recognize(const std::string&) override {
+        OcrResult r;
+        r.ok = avail;
+        r.text = "奇异恩典何等甘甜";
+        r.engineUsed = label;
+        if (!avail) r.error = unavailableReason();
+        return r;
+      }
+    };
+    FallbackOcrEngine fb(std::make_unique<StubEngine>(false, "paddle-cli"),
+                         std::make_unique<StubEngine>(true,
+                                                      "tesseract-cli"));
+    CHECK(fb.available());
+    auto fbRes = fb.recognize(imgPath);
+    CHECK(fbRes.ok && fbRes.engineUsed == "tesseract-cli");
+    CHECK_CONTAINS(fbRes.notice, "paddle-cli 不可用");
+    // 首选可用不降级；两者皆不可用合并原因
+    FallbackOcrEngine fb2(std::make_unique<StubEngine>(true, "cloud"),
+                          std::make_unique<StubEngine>(true,
+                                                       "tesseract-cli"));
+    auto fb2Res = fb2.recognize(imgPath);
+    CHECK(fb2Res.ok && fb2Res.engineUsed == "cloud" &&
+          fb2Res.notice.empty());
+    FallbackOcrEngine fb3(std::make_unique<StubEngine>(false, "cloud"),
+                          std::make_unique<StubEngine>(false,
+                                                       "tesseract-cli"));
+    CHECK(!fb3.available());
+    CHECK_CONTAINS(fb3.unavailableReason(), "cloud 不可用");
+    CHECK_CONTAINS(fb3.unavailableReason(), "tesseract-cli 不可用");
+    // makeOcrEngine：默认 tesseract；选 paddle 但无引擎时降级组合
+    OcrEngineConfig defCfg;
+    auto defEngine = makeOcrEngine((root / "noapp").string(), defCfg);
+    CHECK(defEngine->name() == "tesseract-cli");
+    OcrEngineConfig paddleCfg;
+    paddleCfg.kind = OcrEngineKind::Paddle;
+    auto paddleEngine =
+        makeOcrEngine((root / "noapp").string(), paddleCfg);
+    CHECK(paddleEngine->name() == "paddle-cli");
+    fs::remove_all(root, ec);
+  }
+  // ---- 扫描 PDF 渲染工具解析 + 双栏基础还原 ----
+  {
+    namespace fs = std::filesystem;
+    std::error_code ec;
+    fs::path root = fs::temp_directory_path(ec) / "lyric_pdf_render_test";
+    fs::remove_all(root, ec);
+    auto fakeExe = [](const fs::path& p) {
+      fs::create_directories(p.parent_path());
+      std::ofstream out(p, std::ios::binary);
+      out << "fake";
+      out.close();
+      std::error_code e2;
+      fs::permissions(p, fs::perms::owner_exec | fs::perms::group_exec |
+                             fs::perms::others_exec,
+                      fs::perm_options::add, e2);
+    };
+    // Win 随包优先于 PATH；Mac Resources 布局；皆无明确降级
+    fakeExe(root / "winapp" / "ocr" / "pdftoppm.exe");
+    fakeExe(root / "sysbin" / "pdftoppm.exe");
+    auto winR = resolvePdfRenderer((root / "winapp").string(),
+                                   (root / "sysbin").string(),
+                                   OcrPlatform::Windows);
+    CHECK(winR.usable && winR.source == OcrEngineSource::Bundled);
+    CHECK_CONTAINS(winR.exePath, "ocr/pdftoppm.exe");
+    fakeExe(root / "App.app" / "Contents" / "Resources" / "ocr" / "bin" /
+            "pdftoppm");
+    auto macR = resolvePdfRenderer(
+        (root / "App.app" / "Contents" / "MacOS").string(), "",
+        OcrPlatform::MacOS);
+    CHECK(macR.usable && macR.source == OcrEngineSource::Bundled);
+    CHECK_CONTAINS(macR.libraryDir, "ocr/lib");
+    auto sysR = resolvePdfRenderer((root / "noapp").string(),
+                                   (root / "sysbin").string(),
+                                   OcrPlatform::Windows);
+    CHECK(sysR.usable && sysR.source == OcrEngineSource::SystemPath);
+    auto noneR = resolvePdfRenderer((root / "noapp").string(), "",
+                                    OcrPlatform::Posix);
+    CHECK(!noneR.usable);
+    CHECK_CONTAINS(noneR.notice, "pdftoppm");
+    CHECK_CONTAINS(noneR.notice, "导出为图片");
+    auto args = pdfRendererArgs("a b.pdf", "/tmp/page", 200);
+    CHECK(args.size() == 5 && args[0] == "-png" && args[2] == "200" &&
+          args[3] == "a b.pdf");
+    CHECK(pdfRendererArgs("x.pdf", "p", 10)[2] == "72");
+    CHECK(pdfRendererArgs("x.pdf", "p", 9999)[2] == "400");
+    fs::remove_all(root, ec);
+
+    // 双栏：内容流交错（左1右1左2右2）应还原先左栏后右栏，
+    // 横跨标题在前、页脚在后
+    std::vector<PdfTextRun> runs = {
+        {"右栏第一行", 330, 700, 140, 16, 0},
+        {"左栏第一行", 60, 700, 140, 16, 0},
+        {"右栏第二行", 330, 670, 140, 16, 0},
+        {"左栏第二行", 60, 670, 140, 16, 0},
+        {"双栏歌谱标题横跨整页宽度", 150, 750, 320, 22, 0},
+        {"第 1 页", 280, 40, 60, 10, 0},
+    };
+    auto lines = orderPdfTextRuns(runs, 612);
+    CHECK(lines.size() == 6);
+    if (lines.size() == 6) {
+      CHECK(lines[0] == "双栏歌谱标题横跨整页宽度");
+      CHECK(lines[1] == "左栏第一行" && lines[2] == "左栏第二行");
+      CHECK(lines[3] == "右栏第一行" && lines[4] == "右栏第二行");
+      CHECK(lines[5] == "第 1 页");
+    }
+    // 单栏不误判双栏：居中标题 + 左对齐正文按 y 序
+    std::vector<PdfTextRun> single = {
+        {"正文第二行", 72, 670, 200, 16, 0},
+        {"标题", 280, 750, 60, 22, 0},
+        {"正文第一行", 72, 700, 200, 16, 0},
+    };
+    auto singleLines = orderPdfTextRuns(single, 612);
+    CHECK(singleLines.size() == 3 && singleLines[0] == "标题" &&
+          singleLines[1] == "正文第一行" &&
+          singleLines[2] == "正文第二行");
+    // 双栏 PDF 内容流端到端：交错 Tj + MediaBox -> 先左后右
+    std::string content =
+        "BT /F1 16 Tf 60 700 Td (Left one) Tj ET "
+        "BT /F1 16 Tf 330 700 Td (Right one) Tj ET "
+        "BT /F1 16 Tf 60 670 Td (Left two) Tj ET "
+        "BT /F1 16 Tf 330 670 Td (Right two) Tj ET";
+    auto pdf = makePdf(
+        {{"/Type /Page /MediaBox [0 0 612 792] /Contents 2 0 R", ""},
+         {"", content}});
+    auto raw = extractPdfText(pdf);
+    CHECK(raw.ok);
+    CHECK(raw.text.find("Left one") < raw.text.find("Left two"));
+    CHECK(raw.text.find("Left two") < raw.text.find("Right one"));
+    CHECK(raw.text.find("Right one") < raw.text.find("Right two"));
   }
 
   std::printf("%d checks, %d failures\n", checks, failures);

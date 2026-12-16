@@ -22,9 +22,29 @@
 | A12 | 首发时机 | Phase 0–5 全部完成即发 0.1.0 pre-release（用户 2026-12-16 决定），真机项在说明中如实标待验。 |
 | A13 | 使用说明四语 | 已补齐：zh-TW/en/ja/ko 与 zh-CN 章节一一对应（各 18 标题/107 要点，机器翻译自查、未经母语校对），拆 USER_GUIDE.<lang>.md。 |
 | A14 | 仓库改名计划（后续） | Qt 版确定可用后：本仓库去掉 native（改名）、网页版仓库名后加「网页嵌入版」标识；现在不改名（2026-12-16 用户定）。改名时同步更新检查/反馈/Release 链接与 app 内仓库地址，并核对 GitHub 旧链接重定向。Qt 为主线，Electron/网页版仅作功能补缺参考。 |
+| A15 | 正式版本号 1.0.0 | 2026-12-17 用户决定升 1.0.0 正式版（取代 A11 的 D3 待定；0.1.x–0.4.0 pre-release 号段结束）。版本号单一来源根 CMakeLists.txt，关于/更新检查/产物名/Mac bundle 由此注入；发版说明 RELEASE_NOTES_1.0.0.md。真机未验项在说明中如实标，不因 1.0.0 假装已验。 |
+| A16 | 分发渠道 | GitHub Releases 为准 + file.pluwen.com 第 9 分享镜像（用户手动上传，清单 PLUWEN_UPLOAD_1.0.0.md：先同步新包验过再删旧版，传完通知助手核对）+ TG 每件只发一份、只 push 不 dispatch。更新检查只认 GitHub，pluwen 只是下载镜像。原未决 3 关闭。 |
+| A17 | 未签名维持 | 不购证书（原未决 16 关闭）：Win SmartScreen「更多信息→仍要运行」、Mac 右键打开/提示已损坏 `xattr -cr` 后右键打开，写清在 RELEASE_NOTES_1.0.0.md、README、使用说明与关于对话框。 |
+| A18 | 仓库改名后续 | 见 A14 并细化：Qt 版确定可用后本仓库去掉 native、网页版仓库名后加「网页嵌入版」标识；现在不改名。改名时同步：app 内更新检查/反馈/关于的仓库地址、README/说明链接、Release 链接，核对 GitHub 旧链接重定向是否覆盖 Releases 附件与 Issues；改名与发版不要同日做，先发版验稳再改名。 |
+| A19 | 1.0.0 功能补齐项 | 五语回退链复刻 Electron（请求语→en→zh-CN→key）、液态玻璃真模糊（QGraphicsBlurEffect+半透明 chrome 层）、.pro timeline/arrangement 写出与导入（实读 presentation.proto 与 21.4.2 样件字段）纳入 1.0.0。 |
+| A20 | 主线定位 | Qt 版为主要版本，Electron/网页嵌入版仅作功能补缺对照参考；软件显示名统一 Pro Pages tool，仓库名暂保留 native（改名见 A18）。 |
+| A21 | 文件 CDN / 更新选线（2026-12-17 用户追加） | 选线定案：GitHub Releases 主 → Enzonic 备用镜像 → pluwen 手动镜像 → 备用模板；Enzonic 用量 80/90/95% 提醒、>=100% 自动跳过镜像切其它线路。镜像 URL 走配置（setter/env `LYRICTOOL_ENZONIC_MIRROR_URL`/QSettings `tqQtEnzonicMirrorUrl`，模板 `{name}`/`%1`/`{url}`、`/download` 单包端点、或基址拼 `/download/<附件名>`）；2026-12-17 占位应用部署 jksearch-express 实测 `/download/<附件名>`（带扩展名）与 `/usage-summary` 路由通后，默认值写为 `https://jksearch-express.enzonic.dev`（配置 `off` 关闭）；1.0.0 三件包随发版重部署进镜像并下载 sha256 核对，旧版随重部署删除。对比见下「文件 CDN 对比」。 |
+| A22 | Enzonic 用量显示口径 | 官方接口存在：`GET /v1/usage`（panel.enzonic.com/api/cloud/v1，openapi 核实，`products.deploy.metrics[]` 含 bandwidth 指标 used/limit/unit/percent），但须账号 Bearer token，公开分发包绝不内嵌。故工具内双口径：① 服务端可选汇总端点（镜像应用公开 `/usage-summary`，token 只放服务端环境变量代查 `/v1/usage`；客户端也认官方形状原样转发），显示全账号本月已用/150GB；② 无汇总端点/失败时本地估算（本机经 Enzonic 线路下载字节累计、自然月重置），界面明注「仅本机、不含其它设备/用途」。有效百分比取服务端/本地高者定提醒与切线。帮助菜单「备用线路流量」+ 关于对话框显示；下载走镜像前自动查一次。服务端 `/usage-summary` 已随镜像应用部署（tools/enzonic-mirror-app）：账号 token 不能经连接器 surrogate 导出明文注入服务端环境变量，故当前未配置 token，端点如实回 `local-estimate` 形状（无 used_bytes），工具显示本地估算口径并明注仅本机；将来用户在 Enzonic 面板给该项目加 `ENZONIC_API_TOKEN` 环境变量后，端点自动代查官方用量回全账号汇总，客户端无需改。 |
+
+### 文件 CDN 对比（2026-12-17 探索结论，A21 依据）
+
+| 方案 | 结论 | 理由 |
+|---|---|---|
+| GitHub Releases | **主线路** | 已是更新检查权威源、附件+同名 .sha256 现成、无流量上限顾虑；缺点大陆直连不稳，故需备用镜像兜底。 |
+| Enzonic Node 应用流式发包 | **备用镜像（已接入选线，配置启用）** | 实测通：jksearch-express.enzonic.dev/download 35MB 下载 sha256 一致、热约 2.86MB/s、冷启动数秒；部署包随应用、更新重部署即删旧版（无旧包残留）；150GB/月约可下 2600–3400 次（35–58MB 包）；缺点免费档流量上限+冷启动，故只作备用且用量提示/超额切线（A22）。 |
+| file.pluwen.com 第 9 分享 | 手动镜像（保留） | 用户手动上传、无自动同步；分享协议已接入选线（配置 share id），作 Enzonic 超额/未部署时的再兜底。 |
+| Cloudflare R2 | 不选 | 需绑卡开通，与目前无可用信用卡约束冲突；免费额度本身够用，有卡后再议。 |
+| jsDelivr | 不适合大包 | 面向小静态文件 CDN，大安装包（35MB+）超其单文件/仓库体积惯例且经 GitHub 仓库中转无收益。 |
+| 数据库存包（D1/Enzonic DB 分片存 blob） | 备选不选 | 分片/重组/校验复杂度高、读写额度与行大小限制、发包速度不如应用流式直发；Enzonic 应用发包已验通，无必要。 |
+
 | A10 | 导出边界 | 不做 .pro6、不考虑 ProPresenter 7.16、以 21.4.2 真实样件为准；画布随输出屏幕；祢繁简一致不转禰（用户 2026-12-16 决定）。 |
 
-## 未决定（共 13 项，逐项拍板；原 1/2/5 已于 2026-12-16 决定，见 A11–A13）
+## 未决定（原 1/2/5 已于 2026-12-16 决定见 A11–A13；3/16 已于 2026-12-17 决定见 A16/A17；其余逐项拍板）
 
 ### 1. 首发版本号（已决定，见 A11）
 - 现状：代码版本 0.1.0、README 记 0.1.0-dev，未发版；RELEASE_NOTES_0.1.0.md 草稿提案 0.1.0 测试版（pre-release），含版本号方案（0.1.x 修复 / 0.2.0 功能 / 真机齐备再定 1.0.0）。
@@ -38,7 +58,7 @@
 - 建议：① 至少教会电脑一轮（.pro 导入 + Win 安装）再发；字节一致不等于 ProPresenter 渲染正确，首版口碑靠这一轮。
 - 影响：选②则发版说明必须明写未验证项（草稿已含）；选①则 artifact 14 天保留期内要完成下载验证，过期需重跑 CI。
 
-### 3. 发版渠道与同步范围
+### 3. 发版渠道与同步范围（已决定，见 A16）
 - 现状：Electron 版路线是 GitHub + file.pluwen.com 第 9 分享 + TG；Qt 版未定。更新检查默认直连 GitHub Releases（本仓库），反馈已走 Issues（A6）。
 - 选项：① 只发 GitHub Releases；② GitHub + pluwen 第 9 分享同步；③ GitHub + pluwen + TG（每件只发一份、只 push 不 dispatch）。
 - 建议：首发先①，渠道跑顺、真机稳定后再决定是否扩到②③；pluwen 分享位现是 Electron 版在用，混放易拿错包。
@@ -56,7 +76,7 @@
 - 建议：①。界面本身五语文案已齐（1420 条），说明缺译不挡使用；等补齐会拖首发。
 - 影响：选①须在发版说明写清说明完整度；补译工作量约四语各一份九模块逐项，后续版本补。
 
-### 6. 更新备用线路基址
+### 6. 更新备用线路基址（下载镜像部分已定案见 A21/A22；更新检查 API 备用基址仍未定）
 - 现状：更新检查直连 GitHub Releases，备用线路基址默认空、经环境变量 LYRICTOOL_UPDATE_BACKUP_API / QSettings 键 tqQtUpdateBackupApi 注入；生产路由未定案，不写死（直连优先、401/403 不回退）。
 - 选项：① 维持默认空、只直连；② 定案一个备用基址写进默认值；③ 维持注入方式、发版说明里给配置方法。
 - 建议：①。生产路由未定案前写死基址易返工；直连可用，备用是兜底不是必需。
@@ -116,7 +136,7 @@
 - 建议：①。C7 全链重跑已验可复现；加戳是小改，等下次生成链改动顺手做。
 - 影响：不做则源变更后数据过期无人自动发现，靠改 Electron 时记得重跑（§5 表已列重跑时机）。
 
-### 16. 是否购证书签名
+### 16. 是否购证书签名（已决定，见 A17）
 - 现状：无证书、未签名分发；Win 可能弹 SmartScreen（更多信息→仍要运行），Mac 需右键打开、提示已损坏执行 xattr -cr。说明文案已备（PACKAGING.md / USER_GUIDE.md）。
 - 选项：① 维持未签名+说明文案；② 购 Win 代码签名证书 + Apple Developer ID 签名公证。
 - 建议：①。付费证书需绑卡，与目前无可用信用卡的约束冲突；教会内部使用，未签名打开方法一次教会即可。

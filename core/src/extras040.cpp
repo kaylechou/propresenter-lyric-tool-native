@@ -163,6 +163,12 @@ ProImportResult parseProImport(const std::vector<uint8_t>& bytes) {
   }
   r.artist = r.ccli.artist;
   std::map<std::string, std::string> cueLabel;
+  std::map<std::string, std::string> groupNameByUuid;
+  auto pbUuidStr = [](const std::vector<uint8_t>* b) {
+    if (!b) return std::string();
+    std::vector<PbField> f;
+    return pbDecode(*b, &f) ? pbStr(pbFirst(f, 1)) : std::string();
+  };
   for (auto* cgB : pbAll(root, 12)) {
     std::vector<PbField> cgf;
     if (!pbDecode(*cgB, &cgf)) continue;
@@ -171,6 +177,8 @@ ProImportResult parseProImport(const std::vector<uint8_t>& bytes) {
       std::vector<PbField> gf;
       if (pbDecode(*gB, &gf)) {
         gName = pbStr(pbFirst(gf, 2));
+        std::string gUuid = pbUuidStr(pbFirst(gf, 1));
+        if (!gUuid.empty()) groupNameByUuid[gUuid] = gName;
         if (auto* hkB = pbFirst(gf, 4)) {
           std::vector<PbField> hkF; double code;
           if (pbDecode(*hkB, &hkF) && pbNum(hkF, 1, &code)) {
@@ -188,6 +196,7 @@ ProImportResult parseProImport(const std::vector<uint8_t>& bytes) {
       }
     }
   }
+  std::vector<std::string> cueOrder;  // 导出 cue 序 uuid（timeline 解析用）
   int idx = 0;
   for (auto* cueB : pbAll(root, 13)) {
     ++idx;
@@ -198,6 +207,7 @@ ProImportResult parseProImport(const std::vector<uint8_t>& bytes) {
       std::vector<PbField> idf;
       if (pbDecode(*idB, &idf)) cueId = pbStr(pbFirst(idf, 1));
     }
+    cueOrder.push_back(cueId);
     ProImportPage page;
     auto it = cueLabel.find(cueId);
     if (it != cueLabel.end()) page.label = it->second;
@@ -278,6 +288,59 @@ ProImportResult parseProImport(const std::vector<uint8_t>& bytes) {
     for (auto& p : paras) maxPt = std::max(maxPt, p.second);
     for (auto& p : paras) if (p.second == maxPt) page.lines.push_back(p.first);
     r.pages.push_back(page);
+  }
+  // 编排（10 selected_arrangement / 11 arrangements）与时间线（17）。
+  // 放在页解析之后：timeline pageIndex 按 cueOrder 解析。
+  r.selectedArrangementUuid = pbUuidStr(pbFirst(root, 10));
+  for (auto* arrB : pbAll(root, 11)) {
+    std::vector<PbField> af;
+    if (!pbDecode(*arrB, &af)) continue;
+    ProArrangementImport a;
+    a.uuid = pbUuidStr(pbFirst(af, 1));
+    a.name = pbStr(pbFirst(af, 2));
+    for (auto* idB : pbAll(af, 3)) {
+      std::string gu = pbUuidStr(idB);
+      if (gu.empty()) continue;
+      a.groupUuids.push_back(gu);
+      auto git = groupNameByUuid.find(gu);
+      if (git != groupNameByUuid.end()) a.groupNames.push_back(git->second);
+    }
+    a.selected = !a.uuid.empty() && a.uuid == r.selectedArrangementUuid;
+    if (a.selected) r.selectedArrangementName = a.name;
+    r.arrangements.push_back(a);
+  }
+  if (auto* tlB = pbFirst(root, 17)) {
+    std::vector<PbField> tf;
+    if (pbDecode(*tlB, &tf)) {
+      r.timeline.present = true;
+      double v;
+      if (pbNum(tf, 5, &v)) r.timeline.duration = v;
+      if (pbNum(tf, 6, &v)) r.timeline.loop = v != 0;
+      if (pbNum(tf, 9, &v)) r.timeline.timecodeEnable = v != 0;
+      if (pbNum(tf, 10, &v)) r.timeline.timecodeOffset = v;
+      r.timeline.hasAudioAction = pbFirst(tf, 8) != nullptr;
+      std::set<std::pair<double, std::string>> seen;
+      for (int field : {1, 11})  // cues + cues_v2 两表合并去重
+        for (auto* tcB : pbAll(tf, field)) {
+          std::vector<PbField> cf;
+          if (!pbDecode(*tcB, &cf)) continue;
+          ProTimelineCueImport tc;
+          if (pbNum(cf, 1, &v)) tc.triggerTime = v;
+          tc.cueUuid = pbUuidStr(pbFirst(cf, 2));
+          tc.name = pbStr(pbFirst(cf, 3));
+          tc.hasAction = pbFirst(cf, 4) != nullptr;
+          if (!seen.insert({tc.triggerTime, tc.cueUuid}).second) continue;
+          for (size_t i = 0; i < cueOrder.size(); ++i)
+            if (!tc.cueUuid.empty() && cueOrder[i] == tc.cueUuid)
+              tc.pageIndex = (int)i;
+          r.timeline.cues.push_back(tc);
+        }
+      std::sort(r.timeline.cues.begin(), r.timeline.cues.end(),
+                [](const ProTimelineCueImport& a,
+                   const ProTimelineCueImport& b) {
+                  return a.triggerTime < b.triggerTime;
+                });
+    }
   }
   if (r.pages.empty()) {
     r.error = r.errors.empty() ? "未找到歌词页" : r.errors[0];

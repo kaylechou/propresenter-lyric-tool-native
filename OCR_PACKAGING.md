@@ -95,9 +95,8 @@ configure **之前**（configure 时决定 `install(DIRECTORY ocr/)`
   隔离挡在门外，zlib 用 SDK 的 universal 版）。最低系统 12.0
   （与 Qt 6.8 一致）。x86_64 切片在构建步以 Rosetta best-effort
   实跑 `--version`（无 Rosetta 只警告），架构存在性靠 `lipo` 断言。
-  **已知缺口：Mac 随包 tesseract 不支持 gif 图片 OCR**
-  （leptonica 未编 giflib；导入格式含 gif，Win 官方包带 giflib
-  不受影响）。补法是加 giflib 静态构建或 app 层先转码，未做。
+  Mac 随包 tesseract 本身不支持 gif（leptonica 未编 giflib），
+  app 层已先用 QImage 把 gif 转码 png 再识别（全平台统一）。
 - **语言包与许可证**（`tools/ci/fetch_ocr_data.py`，双平台共用）：
   chi_sim/eng 按上表 commit 从 tessdata_fast 抓取，逐文件打印
   大小与 **sha256 到 CI 日志**（首跑后把哈希回填本文语言包节）；
@@ -162,11 +161,57 @@ Qt 版最小集（`requiredOcrLanguages()`）：
 `87416418657359cb625c412a48b6e1d6d41c29bd`（CI 生成节），
 sha256 由 CI 首跑日志记录后回填此处：
 chi_sim `待首跑回填`，eng `待首跑回填`。
-Electron 版另带 chi_tra/jpn/kor 等 29 个语言包（共约 79 MB）与
-PaddleOCR 增强模型；Qt 版先只带 chi_sim+eng，繁体/日韩谱面暂走
-系统引擎或后续扩包——扩包只需往 `tessdata/` 加文件并改
-`languages` 参数，解析逻辑不变。注意繁体歌谱用 chi_sim 识别
-错字率更高，校对提示已覆盖。
+可选下载清单已扩到与 Electron 版 `app/tessdata/` 实列对齐的
+**29 包**（随包 chi_sim/eng + 可选 27：chi_tra、jpn、kor、ara、
+ces、dan、deu、ell、fin、fra、heb、hin、hun、ind、ita、msa、
+nld、nor、pol、por、rus、spa、swe、tha、tur、ukr、vie），
+core `ocrLanguagePacks()` 为单一来源，帮助→OCR 语言包按钉版
+commit 下载到 `ocr/tessdata/` 或数据目录 `ocr-tessdata/`；不随包
+分发全部 29 包（约 79 MB）。下载后在帮助→OCR 引擎设置改识别
+语言（如 `chi_tra+eng`）。注意繁体歌谱用 chi_sim 识别错字率
+更高，校对提示已覆盖。
+
+## 多引擎接入点（快速默认 / Paddle / 云端）
+
+core `OcrEngine` 接口三实现 + 降级组合（`makeOcrEngine`）：
+默认快速识别 tesseract；帮助→OCR 引擎设置可选增强
+PaddleOCR 或云端，首选找不到/未配置/执行失败时自动降级快速
+识别，降级原因写进导入 notice，不假装首选已跑。
+
+- **Paddle**：外部命令行契约
+  `paddle_ocr --image <图> --model-dir <目录> --lang <语言>`，
+  stdout 纯文本。随包布局 Win `ocr/paddle/paddle_ocr.exe` +
+  `ocr/paddle/models/`，Mac `ocr/bin/paddle_ocr` +
+  `ocr/paddle/models/`（模型三件
+  `ch_PP-OCRv4_det_infer.onnx`/`ch_PP-OCRv4_rec_infer.onnx`/
+  `ppocr_keys_v1.txt`）；显式配置程序/模型目录优先，其次随包，
+  再系统 PATH（`paddle_ocr`/`paddleocr`）。模型不入仓、未随包
+  分发，用户自备或后续打包批次放入 `ocr/` 即自动可用。
+- **云端**：只在用户手动选时上传图片。设置端点+模型+密钥
+  （密钥独立键 `tqQtCloudOcrApiKey`，不回显、不进日志）；
+  契约 POST JSON `{model,languages,image_base64,mime_type}` +
+  Bearer 密钥，响应取 `text` 或
+  `choices[0].message.content`。直连优先，网络错误/超时/5xx
+  且配了备用端点才走备用，401/403 不回退。无生产端点写死。
+
+## 扫描 PDF 渲染与双栏还原
+
+本机 Qt 6.8.3 与 CI install-qt（modules 仅 qtmultimedia）均无
+QtPdf，故不链接 QtPdf。扫描型 PDF 用 pdftoppm 类工具渲染页图
+逐页 OCR：随包布局 Win `ocr/pdftoppm.exe`+DLL、Mac
+`ocr/bin/pdftoppm`+`ocr/lib/*.dylib`（打包复用 `ocr/` 整目录
+install，Mac 签名步已覆盖 `bin/pdftoppm`），运行时
+`resolvePdfRenderer` 随包优先、系统 PATH 兜底，皆无明确报错
+（装 Poppler 或导出页面图片）；加密 PDF 不转。预构建 Poppler
+用 `tools/ci/stage_pdf_renderer.py --src <目录> --dest ocr`
+暂存（许可证必备、只收 exe/DLL/dylib/许可证，打印 sha256）；
+CI 钉版占位 `PDF_RENDERER_VERSION/SOURCE` 未定案前不随包，
+包校验对缺失警告、入包则断言许可证与执行位。
+
+文本型 PDF 双栏基础还原：内容流追踪 Td/TD/Tm/T* 位置，
+`orderPdfTextRuns` 找纵向空白带分左右栏，先左后右，横跨
+标题在前、页脚在后；单栏按 y 序。边界：只分两栏，不做
+表格/多栏/旋转页与 cm 变换矩阵版面分析。
 
 ## 降级文案（与 Electron 版对齐）
 
@@ -189,7 +234,7 @@ Qt 版逐字对齐打头，括号内附诊断细节：
 - 可执行名与布局：Win 包根 `ocr/tesseract.exe` + DLL 同目录；
   Mac `Contents/Resources/ocr/bin/tesseract` 静态 universal，
   无 dylib、无 rpath。图片格式：双平台 png/jpg/tiff/webp/bmp
-  均可，gif 仅 Win（Mac 未编 giflib，见 CI 生成节缺口）。
+  均可；gif 在 app 层先转码 png（Mac 未编 giflib 也不受影响）。
 - PATH 分隔符 `;` vs `:`；Win 候选名 `tesseract.exe` 优先。
 - 可执行判定：Win 看文件存在，POSIX 看执行位——Mac 打包以
   `USE_SOURCE_PERMISSIONS` 保执行位，CI 校验 zip 内 mode。
@@ -215,18 +260,15 @@ Qt 版逐字对齐打头，括号内附诊断细节：
 
 ## 未验证项（明说）
 
-- **CI 随包生成待首跑**（[ocr-ci] 2026-12-16 接线，本机只验了
-  YAML/脚本语法、包校验逻辑模拟、CMake configure 与同规则
-  最小工程 install 执行位）：
-  Win 安装包 7z 解压形态与 DLL 清单、Mac 双架构静态构建
-  （交叉 x86_64 的各编解码库 CMake 行为、静态链接符号完整性）、
-  tessdata/许可证抓取、HELLO 冒烟、macdeployqt 封存后签名校验，
-  均待 CI 首跑日志确认；首跑后回填语言包 sha256 与产物/ocr 体积。
+- CI 随包生成已双绿（见文首 run 记录）；语言包 sha256 仍待
+  从 CI 日志回填本文语言包节。
 - **真机未实测**：Win/Mac 真机装包后 app 内图片导入走随包引擎、
   Intel Mac 上 x86_64 切片实跑（CI 只在 arm64 runner 实跑 arm64
   切片 + Rosetta best-effort）、Gatekeeper/SmartScreen 实际形态。
-- Mac gif 图片 OCR 不支持（未编 giflib），Win 支持；是否补
-  giflib 静态构建或 app 层转码待定。
+- Paddle 程序与模型、云端生产端点、pdftoppm 预构建包均未
+  随包分发：接口/解析/降级/打包暂存已落地并单测，真实
+  Paddle 模型识别、云端接口联调、随包 pdftoppm 真机渲染
+  均未验证。
 - 图片编解码库许可证为 best-effort 抓取，首跑须看日志确认
   是否齐全；Win 包内 giflib/openjpeg 等 DLL 的许可证未单独附。
 - 真实歌谱图片/PDF（Word/WPS/Chrome 导出、矢量谱）识别效果

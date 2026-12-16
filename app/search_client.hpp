@@ -15,11 +15,16 @@
 //   实测：百度/Bing 反爬只认完整浏览器头，只发 UA 会回验证码/空壳）。
 // 线路口径（ARCHITECTURE §9）：直连优先；网络错误/超时/5xx 才由
 // core 状态机改走备用线路；401/403 明确拒绝不回退（core 判定）。
-// 备用线路：注入点默认空——生产路由未定案，绝不写死任何生产端点；
-// 可经环境变量 LYRICTOOL_SEARCH_BACKUP_BASE 或 QSettings 键
-// tqQtSearchBackupBase 注入备用基址，形状照 Electron 备用线路
-// GET {base}/web?q=<查询+歌词>&engine=<key>，响应 JSON
-// {ok,results:[{title,url,snippet}],error}（index.html L6023 起）。
+// 备用线路默认 = Enzonic 上的普通搜索网页应用 jksearch-hono
+// （2026-12-16 实测通：GET /search-check?q= 返回四引擎状态元数据，
+// Bing/DDG 有结果、无验证码；它不是监控探针，也不做通用转发）。
+// 直连优先，只有直连网络错误/超时/5xx 才走备用；备用确认某引擎
+// 可达后客户端直连重试该引擎一次（现部署版不回结果链接，如实报错，
+// 不编造候选；升级版服务端见 tools/enzonic-search-app，search-check
+// 响应带 links 时客户端直接采信）。配置可改：环境变量
+// LYRICTOOL_SEARCH_BACKUP_BASE 或 QSettings tqQtSearchBackupBase
+// 覆盖基址，填 off 关闭备用；填自有中转基址则走 Electron 形状
+// GET {base}/web?q=<查询+歌词>&engine=<key>。
 // 日志纪律：只记引擎/线路/状态码/候选数/耗时，绝不记查询词与正文。
 //
 // 同步形状：core SearchTransport 是同步回调，本层用 QNetworkAccessManager
@@ -37,14 +42,16 @@ class SearchNetClient : public QObject {
   Q_OBJECT
  public:
   struct Config {
-    // 备用线路基址，默认空（空 = 不兜底，只直连）。
-    QString fallbackBaseUrl;
+    // 备用线路基址，默认 Enzonic 搜索网页应用（见文件头）；空 = 不兜底。
+    QString fallbackBaseUrl =
+        QStringLiteral("https://jksearch-hono.enzonic.dev");
     int timeoutMs = 15000;  // 每腿超时（中转 TIMEOUT_MS 同为 15s）
     // 0.3.0 多来源：LRCLIB 直连基址（官方免费库，可注入假服务端）；
-    // 中央共享歌库基址默认空（生产端点未定案不写死，注入才查）；
+    // 中央共享歌库基址默认现有中央库 Worker（Electron SS_CENTRAL_DIRECT）；
     // Musixmatch 密钥本地设置注入，无密钥不查该来源。
     QString lrclibBaseUrl = QStringLiteral("https://lrclib.net");
-    QString centralBaseUrl;
+    QString centralBaseUrl =
+        QStringLiteral("https://shared.ckaylechou.de5.net");
     QString musixmatchBaseUrl =
         QStringLiteral("https://api.musixmatch.com/ws/1.1");
     QString musixmatchKey;
@@ -58,7 +65,7 @@ class SearchNetClient : public QObject {
   // core 注入点：返回可直接 setTransport 的同步传输函数。
   lyriccore::SearchTransport transport();
 
-  // 四引擎默认配置（直连模板 + 备用基址注入，默认空）。
+  // 四引擎默认配置（直连模板 + 备用基址，默认 Enzonic 搜索应用）。
   // directUrl/fallbackUrl 为模板：%1=编码后查询串（歌名 歌手 歌词），
   // 备用模板另有 %2=引擎 key（baidu/bing/duckduckgo/google）。
   static lyriccore::SearchClient::Config defaultSearchConfig(
@@ -66,6 +73,16 @@ class SearchNetClient : public QObject {
   // 备用基址来源：环境变量优先，其次 QSettings（settingsDir 空时
   // 用 AppDataLocation/settings.ini，同更新检查口径）；默认空。
   static QString fallbackBaseFromEnvOrSettings(const QString& settingsDir);
+  static QString defaultFallbackBase();
+  static QString defaultCentralBase();
+  // Enzonic 搜索应用基址判定（走 /search-check 形状而非中转 /web）。
+  static bool isEnzonicSearchBase(const QString& base);
+  // /search-check 响应 -> 传输响应：captcha 记受限；带 links 时采信
+  // 候选；只有元数据时 error 含标记 enzonic-alive-no-links（perform
+  // 据此直连重试一次）。离线单测直接验。
+  static lyriccore::SearchTransportResponse mapEnzonicSearchCheck(
+      lyriccore::SearchEngineKind kind, int statusCode,
+      const QByteArray& body);
 
   // ---- 纯函数（离线单测直接验，不发网络）----
   static std::optional<lyriccore::SearchEngineKind> kindFromName(
@@ -97,10 +114,18 @@ class SearchNetClient : public QObject {
     bool restricted = false;  // 受限来源（不抓正文，提示查看来源）
     int statusCode = 0;
     QString usedRoute;  // direct / backup
+    // 登录后抓取：穷尽直连+备用仍无正文且命中登录门时才为 true。
+    bool needsLogin = false;
+    QString loginUrl, loginName;
   };
+  // 会话 Cookie：用户在系统浏览器登录后手动粘贴 Cookie 头，
+// 只存内存（不落盘、不进日志），关程序即失效；凭据本身从不经过本工具。
+  bool setSessionCookie(const QString& url, const QString& cookieHeader);
+  bool hasSessionCookie(const QString& url) const;
+  void clearSessionCookies() { sessionCookies_.clear(); }
   // 点开候选抓正文：直连优先（浏览器头、重定向、charset 解码、
   // core extractLyricsFromHtml）；网络错误/超时/5xx/提取为空才走
-  // 备用线路 {base}/fetch?url=（Electron 备用形状，默认空不兜底）；
+  // 自有中转备用 {base}/fetch?url=（Enzonic 搜索应用无此端点、不调用）；
   // 401/403 明确拒绝不回退。受限来源直接返回 restricted 不发请求。
   BodyResult fetchCandidateBody(const lyriccore::SearchCandidate& candidate);
   // LRCLIB（直连优先、备用 /lrclib 兜底）+ Musixmatch（有密钥才查）
@@ -114,9 +139,12 @@ class SearchNetClient : public QObject {
 
  private:
   struct RawResponse { int status = 0; QByteArray body; QByteArray contentType; bool networkError = false; bool timeout = false; };
-  RawResponse performGet(const QUrl& url, bool browserHeaders);
+  RawResponse performGet(
+      const QUrl& url, bool browserHeaders,
+      const std::map<QString, QString>& extraHeaders = {});
   lyriccore::SearchTransportResponse perform(
       const lyriccore::SearchTransportRequest& request);
   Config config_;
   QNetworkAccessManager* nam_ = nullptr;
+  std::map<QString, QString> sessionCookies_;  // host -> Cookie 头（仅内存）
 };

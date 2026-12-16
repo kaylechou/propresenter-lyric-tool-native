@@ -7,9 +7,11 @@
 // LYRICTOOL_UPDATE_BACKUP_API 优先，其次 QSettings 键
 // tqQtUpdateBackupApi（settings.ini），默认空 = 无备用（生产路由
 // 未定案前不写死任何备用端点）。
-// 反馈：app 内不放 token，不能 POST GitHub Issues API；对话框收集
-// 分类/标题/描述后组装预填 URL（core buildGithubIssueUrl），经系统
-// 浏览器打开由用户确认提交。联系方式可选填但不进公开 Issue（隐私）。
+// 反馈：主腿 POST 现有反馈 Worker /submit（服务端存 D1、镜像
+// GitHub Issues、推送 TG；邮件腿关，不发邮件）。Worker 不通时回退
+// Issues 预填页由用户确认提交。联系方式只进私有 Worker，不进
+// 公开 Issue。基址可配置：env LYRICTOOL_FEEDBACK_BASE / QSettings
+// tqQtFeedbackBase，填 off 只走 Issues。
 #include "mainwindow_internal.hpp"
 #include <QComboBox>
 #include <QDesktopServices>
@@ -31,7 +33,7 @@
 #include <memory>
 
 #ifndef LYRICTOOL_VERSION
-#define LYRICTOOL_VERSION "0.1.0-dev"  // 无 CMake 注入时的 fallback
+#define LYRICTOOL_VERSION "1.0.0"  // 无 CMake 注入时的 fallback
 #endif
 
 namespace {
@@ -232,6 +234,51 @@ QDialog* MainWindow::createFeedbackDialog() {
               // 输入保留在对话框内，不丢用户已填内容。
               error->setText(uiTr(QStringLiteral("qt.feedbackInvalid")));
               return;
+            }
+            // 主腿：反馈 Worker（TG/Issues 镜像由服务端触发，邮件关）
+            QString workerBase = feedbackWorkerBase_.trimmed();
+            if (workerBase.isEmpty()) {
+              workerBase =
+                  qEnvironmentVariable("LYRICTOOL_FEEDBACK_BASE").trimmed();
+              if (workerBase.isEmpty()) {
+                QString dir = settingsDir_;
+                if (dir.isEmpty())
+                  dir = QStandardPaths::writableLocation(
+                      QStandardPaths::AppDataLocation);
+                QSettings st(dir + QStringLiteral("/settings.ini"),
+                             QSettings::IniFormat);
+                workerBase = st.value(QStringLiteral("tqQtFeedbackBase"))
+                                 .toString().trimmed();
+              }
+              if (workerBase.isEmpty())
+                workerBase = QString::fromUtf8(
+                    lyriccore::defaultFeedbackRoutes().workerBase);
+            }
+            if (workerBase.compare(QStringLiteral("off"),
+                                   Qt::CaseInsensitive) != 0) {
+              while (workerBase.endsWith(QLatin1Char('/')))
+                workerBase.chop(1);
+              const auto payload =
+                  lyriccore::buildFeedbackWorkerPayload(form);
+              SyncHttpResult r = syncHttp(
+                  QStringLiteral("POST"),
+                  workerBase + QStringLiteral("/submit"),
+                  QByteArray::fromStdString(
+                      lyriccore::stringifyJson(payload, -1)));
+              const std::string id = (r.status >= 200 && r.status < 300)
+                  ? lyriccore::parseFeedbackWorkerId(r.body.toStdString())
+                  : "";
+              if (!id.empty()) {
+                recordFeedbackReceipt(
+                    QString::fromUtf8(form.title) +
+                    QStringLiteral(" · 编号 ") + QString::fromUtf8(id));
+                showStatus(QStringLiteral(
+                    "反馈已提交，编号 %1（TG 推送与 Issues 镜像由服务端触发）。")
+                               .arg(QString::fromUtf8(id)));
+                dialog->accept();
+                return;
+              }
+              // Worker 不通：回退 Issues 预填，不丢用户已填内容。
             }
             const std::string url = lyriccore::buildGithubIssueUrl(
                 lyriccore::defaultUpdateRepo(), form);

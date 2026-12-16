@@ -2,6 +2,10 @@
 // 抓取/多来源共识、AI 多提供方、GitHub 同步、更新下载校验、反馈
 // 列表、OCR 补包、草稿/打印/双击打开。真实接口只冒烟不声称生产可用。
 #include <QApplication>
+#include <QComboBox>
+#include <QLabel>
+#include <QLineEdit>
+#include <QListWidget>
 #include <QCryptographicHash>
 #include <QDialog>
 #include <QDir>
@@ -142,7 +146,7 @@ int main(int argc, char** argv) {
         "{\"number\":4,\"title\":\"pr\",\"state\":\"open\","
         "\"pull_request\":{}}]");
     CHECK(issues.size() == 2 && issues[1].isPullRequest);
-    CHECK(ocrLanguagePacks().size() >= 10);
+    CHECK(ocrLanguagePacks().size() == 29);
     CHECK(ocrPackDownloadUrl("chi_tra").find("chi_tra.traineddata") !=
           std::string::npos);
     CHECK(ocrPackDownloadUrl("nope").empty());
@@ -372,6 +376,7 @@ int main(int argc, char** argv) {
   {
     MainWindow win;
     win.setSettingsDir(tmp.path() + QStringLiteral("/w5"));
+    win.setEnzonicMirrorConfig(QStringLiteral("off"));  // 离线隔离默认镜像
     win.setUpdateApiBases(base, QString());
     win.checkForUpdates();
     // 异步检查：等事件循环
@@ -404,7 +409,41 @@ int main(int argc, char** argv) {
     CHECK(win.ocrPackInstalled(QStringLiteral("chi_tra")));
     auto* ocrDlg = win.createOcrPacksDialog();
     CHECK(ocrDlg != nullptr);
+    if (ocrDlg) {
+      auto* packList = ocrDlg->findChild<QListWidget*>(
+          QStringLiteral("ocrPackList"));
+      CHECK(packList && packList->count() == 29);
+    }
     delete ocrDlg;
+    // OCR 多引擎设置：默认 tesseract，保存/读回/密钥不回显口径
+    CHECK(win.ocrEngineKind() == QStringLiteral("tesseract"));
+    CHECK(win.saveOcrEngineSettings(
+        QStringLiteral("cloud"), QStringLiteral("chi_sim+eng"),
+        QString(), QString(), QStringLiteral("https://example.invalid/ocr"),
+        QStringLiteral("vision-model"), QStringLiteral("secret-key")));
+    CHECK(win.ocrEngineKind() == QStringLiteral("cloud"));
+    CHECK(win.hasOcrCloudKey());
+    auto* engDlg = win.createOcrEngineDialog();
+    CHECK(engDlg != nullptr);
+    if (engDlg) {
+      auto* combo = engDlg->findChild<QComboBox*>(
+          QStringLiteral("ocrEngineCombo"));
+      CHECK(combo && combo->count() == 3 &&
+            combo->currentData().toString() == QStringLiteral("cloud"));
+      auto* keyEdit = engDlg->findChild<QLineEdit*>(
+          QStringLiteral("ocrCloudKeyEdit"));
+      CHECK(keyEdit && keyEdit->text().isEmpty());  // 密钥不回显
+      auto* pdfStatus = engDlg->findChild<QLabel*>(
+          QStringLiteral("ocrPdfRendererStatus"));
+      CHECK(pdfStatus && !pdfStatus->text().isEmpty());
+    }
+    delete engDlg;
+    CHECK(!win.pdfRendererStatusText().isEmpty());
+    CHECK(win.clearOcrCloudKey());
+    CHECK(!win.hasOcrCloudKey());
+    CHECK(win.saveOcrEngineSettings(
+        QStringLiteral("tesseract"), QStringLiteral("chi_sim+eng"),
+        QString(), QString(), QString(), QString(), QString()));
     win.setTitleArtist(QStringLiteral("草稿歌"), QStringLiteral("歌手"));
     win.setInputText(QString::fromUtf8(kLyrics));
     CHECK(win.saveDraftNow());

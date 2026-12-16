@@ -254,7 +254,8 @@ void MainWindow::retranslateUi() {
       {"menuFullScreen", "qt.menuFullScreen"},
       {"menuUsage", "qt.usageTitle"}, {"menuRunLog", "qt.runLogTitle"},
       {"checkUpdateAction", "button.checkUpdate"},
-      {"feedbackAction", "qt.feedback"}, {"menuAbout", "qt.aboutTitle"}};
+      {"feedbackAction", "qt.feedback"}, {"menuAbout", "qt.aboutTitle"},
+      {"menuEnzonicUsage", "qt.enzonicUsageTitle"}};
   for (auto* a : findChildren<QAction*>()) {
     const QString name = a->objectName();
     if (kActionKeys.contains(name)) {

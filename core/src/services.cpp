@@ -216,14 +216,226 @@ UpdateResult checkForUpdate(const UpdateConfig& config,
   }
   return result;
 }
+std::vector<DownloadRoute> updateDownloadRoutes(
+    const std::string& githubUrl, const std::string& enzonicUrl,
+    const std::string& pluwenUrl, const std::string& backupUrl,
+    bool enzonicExhausted) {
+  std::vector<DownloadRoute> routes;
+  auto add = [&routes](const char* name, const std::string& url) {
+    const std::string u = trim(url);
+    if (u.empty()) return;
+    for (const auto& r : routes) if (r.url == u) return;
+    routes.push_back({name, u});
+  };
+  add("github", githubUrl);
+  if (!enzonicExhausted) add("enzonic", enzonicUrl);  // 超额自动切其它线路
+  add("pluwen", pluwenUrl);
+  add("backup", backupUrl);
+  return routes;
+}
+std::vector<DownloadRoute> updateDownloadRoutes(
+    const std::string& githubUrl, const std::string& pluwenUrl,
+    const std::string& backupUrl) {
+  return updateDownloadRoutes(githubUrl, "", pluwenUrl, backupUrl, false);
+}
 std::vector<DownloadRoute> updateDownloadRoutes(const std::string& githubUrl,
                                                 const std::string& backupUrl) {
-  std::vector<DownloadRoute> routes;
-  if (!trim(githubUrl).empty()) routes.push_back({"github", trim(githubUrl)});
-  if (!trim(backupUrl).empty() &&
-      (routes.empty() || routes.front().url != trim(backupUrl)))
-    routes.push_back({"backup", trim(backupUrl)});
-  return routes;
+  return updateDownloadRoutes(githubUrl, "", "", backupUrl, false);
+}
+
+// ---- Enzonic 线路用量 -----------------------------------------------------
+int enzonicUsageAlertLevel(double percent) {
+  if (percent >= 100) return 100;
+  if (percent >= 95) return 95;
+  if (percent >= 90) return 90;
+  if (percent >= 80) return 80;
+  return 0;
+}
+namespace {
+void finalizeUsage(EnzonicUsage& u) {
+  if (u.limitBytes <= 0) u.limitBytes = kEnzonicMonthlyLimitBytes;
+  if (u.usedBytes < 0) u.usedBytes = 0;
+  const double byBytes =
+      100.0 * static_cast<double>(u.usedBytes) /
+      static_cast<double>(u.limitBytes);
+  if (u.percent < byBytes) u.percent = byBytes;
+  u.alertLevel = enzonicUsageAlertLevel(u.percent);
+  u.exhausted = u.percent >= 100;
+}
+double unitMultiplier(const std::string& unitRaw, double limit) {
+  const std::string u = toLowerAscii(trim(unitRaw));
+  if (u == "tb" || u == "tib") return 1e12;
+  if (u == "gb" || u == "gib" || u == "g") return 1e9;
+  if (u == "mb" || u == "mib" || u == "m") return 1e6;
+  if (u == "kb" || u == "kib" || u == "k") return 1e3;
+  if (u == "b" || u == "byte" || u == "bytes") return 1;
+  // 无 unit：limit 约 150 即 150GB 档，按 GB；其余按字节。
+  if (limit > 100 && limit < 200) return 1e9;
+  return 1;
+}
+const JsonValue* numField(const JsonValue& o, const char* key) {
+  const JsonValue* v = o.find(key);
+  return v && v->isNumber() ? v : nullptr;
+}
+std::string strField(const JsonValue& o, const char* key) {
+  const JsonValue* v = o.find(key);
+  return v && v->isString() ? v->stringValue : "";
+}
+}  // namespace
+EnzonicUsage parseEnzonicUsageJson(const std::string& body) {
+  EnzonicUsage u;
+  std::string err;
+  auto root = parseJson(body, &err);
+  if (!root || !root->isObject()) return u;
+  // ① 服务端汇总端点形状
+  const JsonValue* used = numField(*root, "used_bytes");
+  if (!used) used = numField(*root, "bandwidth_bytes");
+  if (!used) used = numField(*root, "usedBytes");
+  if (used) {
+    u.ok = true;
+    u.source = "server";
+    u.usedBytes = static_cast<long long>(used->numberValue);
+    if (const JsonValue* lim = numField(*root, "limit_bytes"))
+      u.limitBytes = static_cast<long long>(lim->numberValue);
+    else if (const JsonValue* lim = numField(*root, "limitBytes"))
+      u.limitBytes = static_cast<long long>(lim->numberValue);
+    u.periodStart = strField(*root, "period_start");
+    u.periodEnd = strField(*root, "period_end");
+    finalizeUsage(u);
+    return u;
+  }
+  // ② 官方 /v1/usage 形状（服务端代查后原样转发时也能认）
+  const JsonValue* products = root->find("products");
+  if (!products || !products->isObject()) return u;
+  u.periodStart = strField(*root, "period_start");
+  u.periodEnd = strField(*root, "period_end");
+  for (const char* prod : {"deploy", "cloud"}) {
+    const JsonValue* p = products->find(prod);
+    if (!p || !p->isObject()) continue;
+    const JsonValue* metrics = p->find("metrics");
+    if (!metrics || !metrics->isArray()) continue;
+    for (const auto& m : metrics->arrayValue) {
+      if (!m.isObject()) continue;
+      const std::string hay = toLowerAscii(strField(m, "key") + " " +
+                                           strField(m, "label") + " " +
+                                           strField(m, "unit"));
+      if (hay.find("bandwidth") == std::string::npos &&
+          hay.find("traffic") == std::string::npos &&
+          hay.find("transfer") == std::string::npos)
+        continue;
+      const JsonValue* mu = numField(m, "used");
+      if (!mu) continue;
+      const JsonValue* ml = numField(m, "limit");
+      const double limit = ml ? ml->numberValue : 0;
+      const double mult = unitMultiplier(strField(m, "unit"), limit);
+      u.ok = true;
+      u.source = "server";
+      u.usedBytes = static_cast<long long>(mu->numberValue * mult);
+      if (limit > 0)
+        u.limitBytes = static_cast<long long>(limit * mult);
+      if (const JsonValue* pct = numField(m, "percent"))
+        u.percent = pct->numberValue;
+      finalizeUsage(u);
+      return u;
+    }
+  }
+  return u;
+}
+EnzonicUsage mergeEnzonicUsage(const EnzonicUsage& server,
+                               long long localBytes) {
+  EnzonicUsage u = server;
+  u.localBytes = localBytes < 0 ? 0 : localBytes;
+  if (!u.ok) {
+    u.ok = true;  // 本地估算口径始终可用（0 也如实显示）
+    u.source = "local-estimate";
+    u.usedBytes = u.localBytes;
+    u.limitBytes = kEnzonicMonthlyLimitBytes;
+    u.percent = 0;
+  }
+  finalizeUsage(u);
+  // 本地单独超额必然全账号超额：有效百分比取高者，提醒/切线据此。
+  const double localPct = 100.0 * static_cast<double>(u.localBytes) /
+                          static_cast<double>(kEnzonicMonthlyLimitBytes);
+  if (localPct > u.percent) {
+    u.percent = localPct;
+    u.alertLevel = enzonicUsageAlertLevel(u.percent);
+    u.exhausted = u.percent >= 100;
+  }
+  return u;
+}
+std::string enzonicMirrorUrl(const std::string& mirrorConfig,
+                             const std::string& assetName,
+                             const std::string& githubUrl) {
+  std::string cfg = trim(mirrorConfig);
+  if (cfg.empty() || cfg == "off") return "";
+  auto replaceAll = [](std::string s, const std::string& from,
+                       const std::string& to) {
+    std::size_t pos = 0;
+    while ((pos = s.find(from, pos)) != std::string::npos) {
+      s.replace(pos, from.size(), to);
+      pos += to.size();
+    }
+    return s;
+  };
+  if (cfg.find("{name}") != std::string::npos ||
+      cfg.find("%1") != std::string::npos ||
+      cfg.find("{url}") != std::string::npos) {
+    cfg = replaceAll(cfg, "{name}", urlEncode(trim(assetName)));
+    cfg = replaceAll(cfg, "%1", urlEncode(trim(assetName)));
+    cfg = replaceAll(cfg, "{url}", urlEncode(trim(githubUrl)));
+    return cfg;
+  }
+  cfg = stripTrailingSlash(cfg);
+  const std::string tail = "/download";
+  if (cfg.size() >= tail.size() &&
+      cfg.compare(cfg.size() - tail.size(), tail.size(), tail) == 0)
+    return cfg;  // 单包端点（实测形状），原样用
+  if (trim(assetName).empty()) return "";
+  return cfg + "/download/" + urlEncode(trim(assetName));
+}
+std::string pluwenTokenUrl(const PluwenConfig& cfg) {
+  if (trim(cfg.shareId).empty()) return "";
+  return stripTrailingSlash(trim(cfg.base)) + "/api/shares/" +
+         urlEncode(trim(cfg.shareId)) + "/token";
+}
+std::string pluwenShareUrl(const PluwenConfig& cfg) {
+  if (trim(cfg.shareId).empty()) return "";
+  return stripTrailingSlash(trim(cfg.base)) + "/api/shares/" +
+         urlEncode(trim(cfg.shareId));
+}
+std::string pluwenCookieHeader(const PluwenConfig& cfg,
+                               const std::string& token) {
+  if (trim(cfg.shareId).empty() || trim(token).empty()) return "";
+  return "share_" + trim(cfg.shareId) + "_token=" + trim(token);
+}
+std::string parsePluwenToken(const std::string& json) {
+  std::string err;
+  auto root = parseJson(json, &err);
+  if (!root) return "";
+  const JsonValue* t = root->find("token");
+  return t && t->isString() ? t->stringValue : "";
+}
+std::string parsePluwenFileId(const std::string& shareJson,
+                              const std::string& assetName) {
+  std::string err;
+  auto root = parseJson(shareJson, &err);
+  if (!root) return "";
+  const JsonValue* files = root->find("files");
+  if (!files || !files->isArray()) return "";
+  for (const auto& f : files->arrayValue) {
+    const JsonValue* n = f.find("name");
+    const JsonValue* id = f.find("id");
+    if (n && n->isString() && n->stringValue == assetName && id) {
+      if (id->isString() && !id->stringValue.empty()) return id->stringValue;
+      if (id->isNumber()) return std::to_string((long long)id->numberValue);
+    }
+  }
+  return "";
+}
+std::string pluwenFileUrl(const PluwenConfig& cfg,
+                          const std::string& fileId) {
+  if (trim(cfg.shareId).empty() || trim(fileId).empty()) return "";
+  return pluwenShareUrl(cfg) + "/files/" + urlEncode(trim(fileId));
 }
 
 // ---- 反馈入口 -------------------------------------------------------------
@@ -346,6 +558,47 @@ FeedbackResult submitFeedback(const FeedbackForm& form,
                        : "HTTP " + std::to_string(resp.status);
   }
   return result;
+}
+
+
+FeedbackRoutesConfig defaultFeedbackRoutes() {
+  FeedbackRoutesConfig cfg;
+  cfg.issuesRepo = defaultUpdateRepo();
+  cfg.tgLegEnabled = true;
+  cfg.emailLegEnabled = false;  // 邮件腿关（Resend 未配置，不发、不假装）
+  return cfg;
+}
+JsonValue buildFeedbackWorkerPayload(const FeedbackForm& form) {
+  std::string content = trim(form.title);
+  if (!trim(form.body).empty()) content += "\n\n" + trim(form.body);
+  const char* type = form.category == FeedbackCategory::Bug
+                         ? "问题"
+                         : form.category == FeedbackCategory::Suggestion
+                               ? "建议"
+                               : "其他";
+  std::vector<std::pair<std::string, JsonValue>> fields = {
+      {"content", JsonValue(content)},
+      {"type", JsonValue(std::string(type))},
+      {"version", JsonValue(trim(form.appVersion))},
+  };
+  if (!trim(form.contact).empty())
+    fields.push_back({"contact", JsonValue(trim(form.contact))});
+  return JsonValue::makeObject(fields);
+}
+std::string parseFeedbackWorkerId(const std::string& json) {
+  std::string err;
+  auto root = parseJson(json, &err);
+  if (!root || !root->isObject()) return "";
+  if (const JsonValue* ok = root->find("ok");
+      ok && ok->isBool() && !ok->boolValue)
+    return "";
+  for (const char* key : {"id", "feedbackId", "number"}) {
+    const JsonValue* v = root->find(key);
+    if (!v) continue;
+    if (v->isString() && !v->stringValue.empty()) return v->stringValue;
+    if (v->isNumber()) return std::to_string((long long)v->numberValue);
+  }
+  return "";
 }
 
 // ---- 共享歌库手动同步 -----------------------------------------------------

@@ -257,4 +257,106 @@ std::vector<SearchCandidate> parseCentralCandidates(
   }
   return out;
 }
+
+std::vector<CentralSongRef> parseCentralSearchList(const std::string& json) {
+  std::vector<CentralSongRef> out;
+  std::string err;
+  auto root = parseJson(json, &err);
+  if (!root) return out;
+  std::vector<JsonValue> items;
+  if (root->isArray()) items = root->arrayValue;
+  else if (root->isObject())
+    for (const char* key : {"results", "songs", "items", "list"}) {
+      const JsonValue* r = root->find(key);
+      if (r && r->isArray()) { items = r->arrayValue; break; }
+    }
+  for (const auto& it : items) {
+    if (!it.isObject()) continue;
+    CentralSongRef ref;
+    if (const JsonValue* v = it.find("id")) {
+      if (v->isNumber()) ref.id = std::to_string((long long)v->numberValue);
+      else if (v->isString()) ref.id = v->stringValue;
+    }
+    if (ref.id.empty()) ref.id = jsonStr(it, "songId");
+    ref.title = jsonStr(it, "title");
+    if (ref.title.empty()) ref.title = jsonStr(it, "name");
+    ref.artist = jsonStr(it, "artist");
+    if (ref.artist.empty()) ref.artist = jsonStr(it, "singer");
+    if (!ref.id.empty() || !ref.title.empty()) out.push_back(ref);
+    if (out.size() >= 20) break;
+  }
+  return out;
+}
+
+std::vector<SearchCandidate> parseCentralSong(
+    const std::string& json, const std::string& sourceLabel,
+    const std::string& fallbackTitle) {
+  std::string err;
+  auto root = parseJson(json, &err);
+  if (!root || !root->isObject()) return {};
+  const JsonValue* obj = &*root;
+  for (const char* key : {"song", "result", "data", "item"}) {
+    const JsonValue* v = root->find(key);
+    if (v && v->isObject()) { obj = v; break; }
+  }
+  std::string text = jsonStr(*obj, "lyrics");
+  if (trim(text).empty()) text = jsonStr(*obj, "text");
+  if (trim(text).empty() && obj != &*root) {
+    text = jsonStr(*root, "lyrics");
+    if (trim(text).empty()) text = jsonStr(*root, "text");
+  }
+  // 错误页文本不冒充歌词（Electron ssCentralIsErrText 口径）。
+  const std::string t = trim(text);
+  if (t.empty() || t[0] == '<') return {};
+  SearchCandidate c;
+  std::string title = jsonStr(*obj, "title");
+  if (title.empty()) title = jsonStr(*obj, "name");
+  if (title.empty()) title = fallbackTitle.empty() ? "未命名" : fallbackTitle;
+  const std::string artist = jsonStr(*obj, "artist");
+  c.title = artist.empty() ? title : title + " · " + artist;
+  c.source = sourceLabel;
+  c.text = text;
+  c.needsFetch = false;
+  return {c};
+}
+
+// ---- 登录后抓取（Electron wmTier2Info/wmTier2IsLoginWall 口径）----
+std::optional<LoginSourceInfo> loginSourceForUrl(const std::string& url) {
+  const std::string u = lower(url);
+  auto hostIs = [&u](const char* domain) {
+    return u.find(std::string("://") + domain) != std::string::npos ||
+           u.find(std::string(".") + domain) != std::string::npos;
+  };
+  if (hostIs("songselect.ccli.com"))
+    return LoginSourceInfo{"ccli", "CCLI SongSelect", "songselect.ccli.com",
+                           "https://songselect.ccli.com"};
+  if (hostIs("melon.com"))
+    return LoginSourceInfo{"melon", "Melon", "melon.com",
+                           "https://www.melon.com"};
+  if (hostIs("bugs.co.kr"))
+    return LoginSourceInfo{"bugs", "Bugs", "music.bugs.co.kr",
+                           "https://music.bugs.co.kr"};
+  if (hostIs("genie.co.kr"))
+    return LoginSourceInfo{"genie", "Genie", "genie.co.kr",
+                           "https://www.genie.co.kr"};
+  if (hostIs("uta-net.com"))
+    return LoginSourceInfo{"utanet", "Uta-Net", "uta-net.com",
+                           "https://www.uta-net.com"};
+  if (hostIs("music.youtube.com"))
+    return LoginSourceInfo{"ytmusic", "YouTube Music", "music.youtube.com",
+                           "https://music.youtube.com"};
+  return std::nullopt;
+}
+bool isLoginWallHtml(const std::string& html) {
+  const std::string low = lower(html);
+  return low.find("type=\"password\"") != std::string::npos ||
+         low.find("type='password'") != std::string::npos ||
+         low.find("type=password") != std::string::npos;
+}
+bool shouldOfferLogin(const LoginGateInput& in) {
+  if (in.hasText || in.restrictedKind) return false;
+  if (!in.directTried || !in.backupTriedOrUnavailable) return false;
+  return in.loginWall || in.knownLoginSource || in.statusCode == 401 ||
+         in.statusCode == 403;
+}
 }  // namespace lyriccore

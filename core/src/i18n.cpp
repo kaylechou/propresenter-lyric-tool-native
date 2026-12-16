@@ -1068,13 +1068,13 @@ std::string uiTextIn(const std::vector<UiTextEntry>& entries,
                      const std::string& key, UiLang lang) {
   for (const auto& e : entries) {
     if (e.key != key) continue;
-    const std::string& want = e.texts[langIndex(lang)];
-    if (!want.empty()) return want;
-    // themeSuffix 的 zh 两格有意为空（中文主题名不加后缀，Electron 原样）；
-    // 按 Electron uiT 回退 en，避免把 key 本身拼进主题名。
-    if (key == "themeSuffix") return e.texts[langIndex(UiLang::En)];
-    const std::string& zh = e.texts[langIndex(UiLang::ZhCN)];
-    if (!zh.empty()) return zh;  // 缺译回退 zh-CN
+    // 回退链复刻 Electron uiT：请求语 -> en -> zh-CN -> key 本身。
+    // themeSuffix 的 zh 两格有意为空（中文主题名不加后缀，Electron 原样），
+    // 通用链即回退 en 的 " Theme"，不再需要特判。
+    for (UiLang step : {lang, UiLang::En, UiLang::ZhCN}) {
+      const std::string& t = e.texts[langIndex(step)];
+      if (!t.empty()) return t;
+    }
     return key;
   }
   return key;  // 未知键原样返回，便于发现漏键

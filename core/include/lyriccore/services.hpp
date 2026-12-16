@@ -88,12 +88,78 @@ UpdateResult parseUpdateReleaseJson(const std::string& body,
                                     const std::string& platform = "");
 
 struct DownloadRoute {
-  std::string name;  // "github" / "backup"
+  std::string name;  // "github" / "enzonic" / "pluwen" / "backup"
   std::string url;
 };
-// 下载线路顺序：GitHub 直连 -> 备用线路；空地址跳过、重复地址去重。
+// 下载线路顺序：GitHub 直连（主）-> Enzonic 备用镜像（配置才启用，
+// 用量 >=100% 自动跳过切其它线路）-> 普鲁文（配置分享）-> 备用线路；
+// 空地址跳过、重复地址去重。普鲁文分享 id 须配置（Qt 包与 Electron
+// 包不混放同一分享，未配置时该腿自动跳过、不报错）。
+std::vector<DownloadRoute> updateDownloadRoutes(
+    const std::string& githubUrl, const std::string& enzonicUrl,
+    const std::string& pluwenUrl, const std::string& backupUrl,
+    bool enzonicExhausted);
+std::vector<DownloadRoute> updateDownloadRoutes(
+    const std::string& githubUrl, const std::string& pluwenUrl,
+    const std::string& backupUrl);
 std::vector<DownloadRoute> updateDownloadRoutes(
     const std::string& githubUrl, const std::string& backupUrl);
+
+// ---- Enzonic 线路用量（150 GB/月）---------------------------------------
+// 官方接口 GET /v1/usage（panel.enzonic.com/api/cloud/v1）存在，但须
+// 账号 Bearer token——公开分发包绝不内嵌 token。故客户端只认两种口径：
+// ① 服务端可选汇总端点（镜像应用公开 /usage-summary，token 只放服务端
+// 环境变量，响应形状见 parseEnzonicUsageJson）；② 本地估算（本机经
+// Enzonic 线路下载字节累计，按自然月重置，只代表本机、非全账号）。
+// 80/90/95% 提醒，>=100% 自动切 GitHub/普鲁文等其它线路。
+inline constexpr long long kEnzonicMonthlyLimitBytes = 150LL * 1000 * 1000 * 1000;
+struct EnzonicUsage {
+  bool ok = false;                    // 是否有可用口径（服务端或本地）
+  long long usedBytes = 0;            // 显示口径已用字节
+  long long limitBytes = kEnzonicMonthlyLimitBytes;
+  long long localBytes = 0;           // 本机累计（本地估算口径）
+  double percent = 0;                 // 有效百分比（服务端/本地取高，保安全）
+  int alertLevel = 0;                 // 0 / 80 / 90 / 95 / 100
+  bool exhausted = false;             // percent >= 100
+  std::string source;                 // "server" / "local-estimate" / ""
+  std::string periodStart, periodEnd; // 服务端给的计费周期（可空）
+};
+int enzonicUsageAlertLevel(double percent);
+// 解析用量响应：① 汇总端点 {used_bytes|bandwidth_bytes|usedBytes,
+// limit_bytes?, period_start?, period_end?}；② 官方 /v1/usage 形状
+// {products:{deploy:{metrics:[{key,label,used,limit,unit,percent}]}}}
+// （挑 bandwidth/traffic/transfer 指标，unit 支持 B/KB/MB/GB/TB，
+// 无 unit 且 limit 约 150 按 GB）。解析不出带宽指标 ok=false，不编造。
+EnzonicUsage parseEnzonicUsageJson(const std::string& body);
+// 合并服务端（可为 !ok）与本地累计：显示取服务端（无则本地估算），
+// 有效百分比取两者高者（本地单独超额也必然超额），据此定提醒/切线。
+EnzonicUsage mergeEnzonicUsage(const EnzonicUsage& server,
+                               long long localBytes);
+// Enzonic 镜像地址组装：配置可为模板（含 {name}/%1 占位，替换为附件名；
+// {url} 替换为 GitHub 原地址编码）、以 /download 结尾的单包端点（原样，
+// 2026-12-17 实测 jksearch-express.enzonic.dev/download 形状）、或基址
+// （拼 /download/<附件名>）。空配置/空附件名（模板外）返回空。
+std::string enzonicMirrorUrl(const std::string& mirrorConfig,
+                             const std::string& assetName,
+                             const std::string& githubUrl = "");
+// 普鲁文协议（Electron main.js pluwen* 口径）：POST
+// {base}/api/shares/{id}/token {password:""} -> {token}；GET
+// {base}/api/shares/{id}（Cookie share_{id}_token=...）-> {files:[{id,name}]}；
+// 下载 {base}/api/shares/{id}/files/{fileId}（带同一 Cookie）。
+struct PluwenConfig {
+  std::string base = "https://file.pluwen.com";
+  std::string shareId;  // 配置注入，默认空 = 该腿关闭
+};
+std::string pluwenTokenUrl(const PluwenConfig& cfg);
+std::string pluwenShareUrl(const PluwenConfig& cfg);
+std::string pluwenCookieHeader(const PluwenConfig& cfg,
+                               const std::string& token);
+std::string parsePluwenToken(const std::string& json);
+// 按文件名精确找文件 id，找不到返回空（静默跳过该腿）。
+std::string parsePluwenFileId(const std::string& shareJson,
+                              const std::string& assetName);
+std::string pluwenFileUrl(const PluwenConfig& cfg,
+                          const std::string& fileId);
 
 // ---- 反馈入口 -------------------------------------------------------------
 enum class FeedbackCategory { Bug, Suggestion, Question, Other };
@@ -143,6 +209,24 @@ struct FeedbackResult {
 FeedbackResult submitFeedback(const FeedbackForm& form,
                               const std::string& endpoint,
                               const HttpTransport& transport);
+
+// ---- 反馈 Worker 腿（Issues 镜像 + TG 推送由服务端触发，邮件腿关）----
+// 现有反馈 Worker（Electron FBK_DIRECT）POST {base}/submit
+// {content,type,contact?,version} -> {ok,id}；服务端存 D1、镜像
+// GitHub Issues、推送 TG。邮件腿未启用（Resend 未配置），本工具
+// 不发邮件、也不假装已发。Worker 不通时 app 层回退 Issues 预填页。
+struct FeedbackRoutesConfig {
+  std::string workerBase = "https://feedback.ckaylechou.de5.net";
+  std::string issuesRepo;       // 空 = defaultUpdateRepo()
+  bool tgLegEnabled = true;     // 服务端触发（尽力推送）
+  bool emailLegEnabled = false; // 邮件关：恒 false，配置也不能打开
+};
+FeedbackRoutesConfig defaultFeedbackRoutes();
+// Worker 形状 payload：content=标题+正文，type=问题/建议/其他
+// （Electron fbkTypeStd 口径），contact 仅进私有 Worker、不进 Issues。
+JsonValue buildFeedbackWorkerPayload(const FeedbackForm& form);
+// 解析 Worker 响应 id（id/feedbackId/number）；ok=false 或无 id 返回空。
+std::string parseFeedbackWorkerId(const std::string& json);
 
 // ---- 共享歌库手动同步 -----------------------------------------------------
 // 只同步歌库（歌曲 + 分类树），不碰设置/主题/学员数据。

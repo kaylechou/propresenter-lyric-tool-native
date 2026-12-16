@@ -115,7 +115,7 @@ const Entry kEntries[] = {
     {"qt.searchDone", {"全网搜索完成：%1 条候选（比对推荐只供复制，不覆盖原文）", "全網搜尋完成：%1 條候選（比對推薦只供複製，不覆蓋原文）", "Web search done: %1 candidates (recommendation is for copying only; original not overwritten)", "ウェブ検索完了：候補 %1 件（推奨はコピー用、原文は上書きしません）", "웹 검색 완료: 후보 %1개 (추천은 복사용, 원문 덮어쓰지 않음)"}},
     {"qt.searchError", {"全网搜索：%1", "全網搜尋：%1", "Web search: %1", "ウェブ検索：%1", "웹 검색: %1"}},
     {"qt.searchNone", {"全网搜索：无结果", "全網搜尋：無結果", "Web search: no results", "ウェブ検索：結果なし", "웹 검색: 결과 없음"}},
-    {"qt.searchIdle", {"全网搜索：直连优先、备用线路兜底（线路待配置）", "全網搜尋：直連優先、備用線路兜底（線路待設定）", "Web search: direct first, backup route as fallback (route not configured yet)", "ウェブ検索：直接接続優先、予備回線で補完（回線未設定）", "웹 검색: 직접 연결 우선, 예비 회선 보완 (회선 미설정)"}},
+    {"qt.searchIdle", {"全网搜索：直连优先、备用线路兜底", "全網搜尋：直連優先、備用線路兜底", "Web search: direct first, backup route as fallback", "ウェブ検索：直接接続優先、予備回線で補完", "웹 검색: 직접 연결 우선, 예비 회선 보완"}},
     {"qt.searchResultsTitle", {"搜索结果（来源 · 标题 · 片段；双击有正文的候选填入）", "搜尋結果（來源 · 標題 · 片段；雙擊有正文的候選填入）", "Search results (source · title · snippet; double-click a candidate with text to fill in)", "検索結果（出典 · タイトル · 抜粋。本文のある候補をダブルクリックで入力）", "검색 결과 (출처 · 제목 · 발췌; 본문이 있는 후보를 더블클릭해 채우기)"}},
     {"qt.searchApplyCandidate", {"填入所选候选", "填入所選候選", "Fill in selected candidate", "選択した候補を入力", "선택한 후보 채우기"}},
     {"qt.searchApplyRecommend", {"填入推荐文本", "填入推薦文本", "Fill in recommended text", "おすすめテキストを入力", "추천 텍스트 채우기"}},
@@ -151,6 +151,15 @@ const Entry kEntries[] = {
     {"qt.updateAvailable", {"发现新版本 %1：%2", "發現新版本 %1：%2", "New version %1 available: %2", "新しいバージョン %1 があります：%2", "새 버전 %1 사용 가능: %2"}},
     {"qt.updateLatestVersion", {"已是最新版本（%1）", "已是最新版本（%1）", "Up to date (%1)", "最新版です（%1）", "최신 버전입니다 (%1)"}},
     {"qt.updateFailed", {"检查更新失败：%1", "檢查更新失敗：%1", "Update check failed: %1", "アップデート確認に失敗：%1", "업데이트 확인 실패: %1"}},
+    {"qt.enzonicUsageTitle", {"备用线路流量", "備用線路流量", "Backup route data usage", "予備回線のデータ使用量", "예비 회선 데이터 사용량"}},
+    {"qt.enzonicUsageBody", {"备用线路本月已用 %1 GB / %2 GB（%3%）", "備用線路本月已用 %1 GB / %2 GB（%3%）", "Backup route used this month: %1 GB / %2 GB (%3%)", "予備回線の今月の使用量: %1 GB / %2 GB（%3%）", "예비 회선 이번 달 사용량: %1 GB / %2 GB (%3%)"}},
+    {"qt.enzonicUsageServerNote", {"口径：服务端汇总（全账号本月用量）。", "口徑：服務端彙總（全帳號本月用量）。", "Basis: server summary (whole account, this month).", "基準: サーバー集計（アカウント全体の今月分）。", "기준: 서버 집계(전체 계정 이번 달)."}},
+    {"qt.enzonicUsageLocalNote", {"口径：本地估算（仅本机经备用线路下载累计，自然月重置，不含其它设备/用途）。", "口徑：本地估算（僅本機經備用線路下載累計，自然月重置，不含其它裝置/用途）。", "Basis: local estimate (this device's backup-route downloads only, resets monthly; excludes other devices/uses).", "基準: ローカル推定（この端末の予備回線ダウンロードのみ、月次リセット、他端末・他用途は含まない）。", "기준: 로컬 추정(이 기기의 예비 회선 다운로드만, 매월 초기화, 다른 기기/용도 제외)."}},
+    {"qt.enzonicUsageLocalPart", {"其中本机累计 %1 GB。", "其中本機累計 %1 GB。", "Of which this device: %1 GB.", "うちこの端末分: %1 GB。", "이 중 이 기기: %1 GB."}},
+    {"qt.enzonicUsagePeriod", {"计费周期至 %1。", "計費週期至 %1。", "Billing period ends %1.", "請求期間終了: %1。", "청구 기간 종료: %1."}},
+    {"qt.enzonicUsageAlert", {"提醒：备用线路流量已达 %1%，请留意本月用量。", "提醒：備用線路流量已達 %1%，請留意本月用量。", "Notice: backup route data has reached %1% this month.", "お知らせ: 予備回線のデータが今月 %1% に達しました。", "알림: 예비 회선 데이터가 이번 달 %1%에 도달했습니다."}},
+    {"qt.enzonicUsageExhausted", {"备用线路本月流量已用满，已自动切换到其它线路下载。", "備用線路本月流量已用滿，已自動切換到其它線路下載。", "Backup route data is used up this month; downloads switched to other routes automatically.", "予備回線の今月のデータを使い切りました。ダウンロードは他の回線へ自動切替済みです。", "예비 회선 이번 달 데이터를 모두 사용해 다운로드를 다른 회선으로 자동 전환했습니다."}},
+    {"qt.enzonicUsageRefresh", {"刷新", "重新整理", "Refresh", "更新", "새로고침"}},
     {"qt.feedbackTitlePh", {"标题（简要说明问题）", "標題（簡要說明問題）", "Title (brief summary)", "タイトル（概要）", "제목 (간단한 요약)"}},
     {"qt.feedbackBodyPh", {"详细描述：发生了什么、期望怎样、复现步骤…", "詳細描述：發生了什麼、期望怎樣、重現步驟…", "Details: what happened, what you expected, steps to reproduce…", "詳細：何が起きたか、期待する動作、再現手順…", "자세히: 무슨 일이 있었는지, 기대한 결과, 재현 단계…"}},
     {"qt.feedbackContactPh", {"联系方式（可选，不会公开）", "聯絡方式（可選，不會公開）", "Contact (optional, not published)", "連絡先（任意、公開されません）", "연락처 (선택, 공개되지 않음)"}},
@@ -220,7 +229,7 @@ const Entry kEntries[] = {
     {"qt.previewBgTitle", {"选择预览背景图", "選擇預覽背景圖", "Choose preview background", "プレビュー背景画像を選択", "미리보기 배경 선택"}},
     {"qt.bgLoadFailed", {"背景图读不到：%1", "背景圖讀不到：%1", "Cannot read background image: %1", "背景画像を読み込めません：%1", "배경 이미지를 읽을 수 없습니다: %1"}},
     {"qt.previewEmpty", {"暂无预览：先在导入页粘贴歌词并清理分页", "暫無預覽：先在匯入頁貼上歌詞並清理分頁", "No preview yet: paste lyrics on the Import page and paginate", "プレビューはまだありません：インポートページに歌詞を貼り付けてページ分割してください", "아직 미리보기가 없습니다: 가져오기 페이지에 가사를 붙여넣고 페이지를 나누세요"}},
-    {"qt.aboutBody", {"Pro Pages tool %1\nQt 原生桌面版（Windows + macOS）\n把歌词整理、分页，导出 ProPresenter / PowerPoint 可用的文件。\n只要歌词，不要谱面。未签名分发，首次打开请按系统提示放行。", "Pro Pages tool %1\nQt 原生桌面版（Windows + macOS）\n把歌詞整理、分頁，匯出 ProPresenter / PowerPoint 可用的檔案。\n只要歌詞，不要譜面。未簽名分發，首次開啟請按系統提示放行。", "Pro Pages tool %1\nNative Qt desktop app (Windows + macOS)\nClean up and paginate lyrics, export files for ProPresenter / PowerPoint.\nLyrics only, no notation. Unsigned build; allow it on first launch as prompted.", "Pro Pages tool %1\nQtネイティブデスクトップ版（Windows + macOS）\n歌詞を整理してページ分割し、ProPresenter / PowerPoint 用ファイルを書き出します。\n歌詞のみ、楽譜は扱いません。未署名配布のため、初回起動時はシステムの案内に従って許可してください。", "Pro Pages tool %1\nQt 네이티브 데스크톱 앱(Windows + macOS)\n가사를 정리하고 페이지를 나누어 ProPresenter / PowerPoint용 파일을 내보냅니다.\n가사만 다루고 악보는 다루지 않습니다. 서명되지 않은 빌드이므로 처음 실행할 때 안내에 따라 허용하세요."}},
+    {"qt.aboutBody", {"Pro Pages tool %1\nQt 原生桌面版（Windows + macOS）\n把歌词整理、分页，导出 ProPresenter / PowerPoint 可用的文件。\n只要歌词，不要谱面。\n未签名分发，首次打开放行法：Windows 弹 SmartScreen 时点「更多信息」→「仍要运行」；Mac 右键点 app→「打开」，提示已损坏时终端执行 xattr -cr 加 app 路径后右键打开。", "Pro Pages tool %1\nQt 原生桌面版（Windows + macOS）\n把歌詞整理、分頁，匯出 ProPresenter / PowerPoint 可用的檔案。\n只要歌詞，不要譜面。\n未簽名分發，首次開啟放行法：Windows 彈 SmartScreen 時點「更多資訊」→「仍要執行」；Mac 右鍵點 app→「打開」，提示已損壞時終端執行 xattr -cr 加 app 路徑後右鍵打開。", "Pro Pages tool %1\nNative Qt desktop app (Windows + macOS)\nClean up and paginate lyrics, export files for ProPresenter / PowerPoint.\nLyrics only, no notation.\nUnsigned build. First launch: on Windows click More info -> Run anyway in SmartScreen; on Mac right-click the app -> Open, and if it says damaged run xattr -cr on the app path in Terminal, then right-click Open again.", "Pro Pages tool %1\nQtネイティブデスクトップ版（Windows + macOS）\n歌詞を整理してページ分割し、ProPresenter / PowerPoint 用ファイルを書き出します。\n歌詞のみ、楽譜は扱いません。\n未署名配布。初回起動時：Windows は SmartScreen で「詳細情報」→「実行」；Mac は app を右クリック→「開く」、破損表示時はターミナルで xattr -cr を app パスに実行して再度右クリックで開いてください。", "Pro Pages tool %1\nQt 네이티브 데스크톱 앱(Windows + macOS)\n가사를 정리하고 페이지를 나누어 ProPresenter / PowerPoint용 파일을 내보냅니다.\n가사만 다루고 악보는 다루지 않습니다.\n서명되지 않은 빌드입니다. 처음 실행할 때: Windows는 SmartScreen에서 추가 정보 -> 실행; Mac은 앱을 마우스 오른쪽 버튼으로 클릭 -> 열기, 손상 표시 시 터미널에서 앱 경로에 xattr -cr 실행 후 다시 오른쪽 클릭으로 여세요."}},
     {"qt.usageBody", {"1. 导入：粘贴歌词，或导入文件（文本/字幕/图片/PDF），也可把文件拖进窗口；全网搜索歌词后点选填入。\n2. 校对：清理开关与三入口整理谱面杂质，转简体/转繁体。\n3. 拆页：每页字数/行数、是否生成歌名页。\n4. 字体/段落/样式：字体字号颜色、逐段逐句逐字格式、34 个主题与装饰、样式模板。\n5. 翻译·拼音：逐字拼音（带调可选）、译文填入后紧贴原文。\n6. 分页预览：所见即所得画布，双击页列表放大；可设预览背景图与画布屏幕。\n7. 歌库：分类、搜索、保存与文件夹导出。\n导出：.txt / .pro / .pptx / .proTheme（各页分别文件）。\n设置、歌库与模板会自动保存，关窗也会保存。完整说明见仓库 USER_GUIDE 文件。", "1. 匯入：貼上歌詞，或匯入檔案（文字/字幕/圖片/PDF），也可把檔案拖進視窗；全網搜尋歌詞後點選填入。\n2. 校對：清理開關與三入口整理譜面雜質，轉簡體/轉繁體。\n3. 拆頁：每頁字數/行數、是否生成歌名頁。\n4. 字體/段落/樣式：字體字號顏色、逐段逐句逐字格式、34 個主題與裝飾、樣式範本。\n5. 翻譯·拼音：逐字拼音（帶調可選）、譯文填入後緊貼原文。\n6. 分頁預覽：所見即所得畫布，雙擊頁清單放大；可設預覽背景圖與畫布螢幕。\n7. 歌庫：分類、搜尋、儲存與資料夾匯出。\n匯出：.txt / .pro / .pptx / .proTheme（各頁分別檔案）。\n設定、歌庫與範本會自動儲存，關窗也會儲存。完整說明見倉庫 USER_GUIDE 檔案。", "1. Import: paste lyrics, import a file (text/subtitles/image/PDF), or drop files into the window; web search results fill in on click.\n2. Proof: cleanup switches and three organizers, convert Simplified/Traditional.\n3. Split: characters/lines per page and the title page toggle.\n4. Font/Paragraph/Style: font, size, color, per-section/line/character formats, 34 themes, decorations, templates.\n5. Translate/Pinyin: per-character pinyin (tones optional); translations sit tight under the original.\n6. Preview: WYSIWYG canvas; double-click the page list to enlarge; set a background image and canvas screen.\n7. Library: categories, search, save and folder export.\nExport: .txt / .pro / .pptx / .proTheme (one file per page).\nSettings, library and templates save automatically and on close. See USER_GUIDE files in the repository for the full guide.", "1. インポート：歌詞を貼り付ける、ファイル（テキスト/字幕/画像/PDF）を読み込む、またはウィンドウにドラッグ＆ドロップ。ウェブ検索結果はクリックで入力されます。\n2. 校正：クリーンアップスイッチと3つの整理入口、簡体/繁体変換。\n3. 分割：1ページの文字数/行数、タイトルページの有無。\n4. フォント/段落/スタイル：フォント・サイズ・色、段落/行/文字単位の書式、34テーマ、装飾、テンプレート。\n5. 翻訳・ピンイン：文字ごとのピンイン（声調は任意）、訳文は原文に密着。\n6. プレビュー：WYSIWYGキャンバス、ページリストをダブルクリックで拡大。背景画像とキャンバス画面を設定できます。\n7. ライブラリ：カテゴリ、検索、保存、フォルダ書き出し。\n書き出し：.txt / .pro / .pptx / .proTheme（ページごとに別ファイル）。\n設定・ライブラリ・テンプレートは自動保存され、終了時にも保存されます。詳しくはリポジトリの USER_GUIDE をご覧ください。", "1. 가져오기: 가사를 붙여넣거나 파일(텍스트/자막/이미지/PDF)을 가져오거나 창에 끌어다 놓으세요. 웹 검색 결과는 클릭하면 입력됩니다.\n2. 교정: 정리 스위치와 세 가지 정리入口, 간체/번체 변환.\n3. 나누기: 페이지당 글자 수/줄 수, 제목 페이지 여부.\n4. 글꼴/단락/스타일: 글꼴·크기·색상, 단락/줄/글자별 서식, 34개 테마, 장식, 템플릿.\n5. 번역·병음: 글자별 병음(성조 선택), 번역은 원문에 바짝 붙습니다.\n6. 미리보기: WYSIWYG 캔버스, 페이지 목록을 두 번 클릭하면 확대됩니다. 배경 이미지와 캔버스 화면을 설정할 수 있습니다.\n7. 라이브러리: 분류, 검색, 저장, 폴더 내보내기.\n내보내기: .txt / .pro / .pptx / .proTheme(페이지별 파일).\n설정·라이브러리·템플릿은 자동 저장되며 창을 닫을 때도 저장됩니다. 자세한 내용은 저장소의 USER_GUIDE 파일을 보세요."}},
 };
 
@@ -241,12 +250,28 @@ int supplementCount() {
 }
 bool has(const QString& key) { return findEntry(key) != nullptr; }
 
+namespace {
+// 补充表同样走回退链 请求语 -> en -> zh-CN（复刻 Electron uiT），
+// 空串视为缺译，不把空文案绑到控件上。
+QString entryText(const Entry& e, lyriccore::UiLang lang) {
+  for (lyriccore::UiLang step :
+       {lang, lyriccore::UiLang::En, lyriccore::UiLang::ZhCN}) {
+    const char* t = e.texts[static_cast<size_t>(step)];
+    if (t && *t) return QString::fromUtf8(t);
+  }
+  return QString();
+}
+}  // namespace
+
 QString text(const QString& key, lyriccore::UiLang lang) {
-  // core 表优先（Electron 对齐文案），补充表兜底 Qt 独有文案。
+  // core 表优先（Electron 对齐文案），补充表兜底 Qt 独有文案；
+  // 两表内部回退链一致：请求语 -> en -> zh-CN -> key。
   const std::string core = lyriccore::uiText(key.toStdString(), lang);
   if (core != key.toStdString()) return QString::fromUtf8(core);
-  if (const Entry* e = findEntry(key))
-    return QString::fromUtf8(e->texts[static_cast<size_t>(lang)]);
+  if (const Entry* e = findEntry(key)) {
+    const QString t = entryText(*e, lang);
+    if (!t.isEmpty()) return t;
+  }
   return key;
 }
 
@@ -261,8 +286,7 @@ QString dynamic(const QString& zhText, lyriccore::UiLang lang,
   for (const auto& e : kEntries) {
     const QString zh = QString::fromUtf8(e.texts[0]);
     if (!zh.contains(QLatin1Char('%'))) {
-      if (zh == zhText)
-        return QString::fromUtf8(e.texts[static_cast<size_t>(lang)]);
+      if (zh == zhText) return entryText(e, lang);
       continue;
     }
     QString pattern = QRegularExpression::escape(zh);
@@ -276,8 +300,7 @@ QString dynamic(const QString& zhText, lyriccore::UiLang lang,
     if (!m.hasMatch()) continue;
     QStringList args;
     for (int i = 1; i <= m.lastCapturedIndex(); ++i) args << m.captured(i);
-    return renderTemplate(
-        QString::fromUtf8(e.texts[static_cast<size_t>(lang)]), args);
+    return renderTemplate(entryText(e, lang), args);
   }
   return zhText;  // 未命中原样返回（与 core 语义一致，不改写未知文本）
 }
