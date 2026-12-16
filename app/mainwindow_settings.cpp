@@ -85,7 +85,7 @@ bool MainWindow::loadSettingsNow() {
   QString dir = settingsDir_;
   if (dir.isEmpty()) {
     dir = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
-    // 0.1.1 改名迁移：0.1.0 数据在同级 ProPagesToolNative/，
+    // 0.1.2 改名迁移：0.1.0 数据在同级 ProPagesToolNative/，
     // 新目录无 settings.ini 时拷入设置/歌库/模板，旧目录保留不删。
     if (!QFile::exists(dir + QStringLiteral("/settings.ini"))) {
       const QString oldDir = QFileInfo(dir).absolutePath() +
