@@ -85,7 +85,11 @@ $dlls = Get-ChildItem -Path $Exe.DirectoryName -Filter "*.dll" -File
 foreach ($dll in $dlls) {
     Copy-Item $dll.FullName (Join-Path $OcrDir $dll.Name) -Force
 }
-Write-Host "ocr/: tesseract.exe + $($dlls.Count) DLLs"
+Write-Host "ocr/: tesseract.exe + $($dlls.Count) DLLs (before prune)"
+# Prune to tesseract.exe transitive import closure: installer also
+# carries training-tool DLLs (ICU data/pango/cairo, 104 MB total).
+python (Join-Path (Get-Location) "tools/ci/pe_deps.py") $OcrDir
+if ($LASTEXITCODE -ne 0) { throw "pe_deps.py prune failed" }
 Get-ChildItem $OcrDir | ForEach-Object { Write-Host "  $($_.Name) $($_.Length) B" }
 if ((Get-Item (Join-Path $OcrDir "tesseract.exe")).Length -eq 0) {
     throw "ocr/tesseract.exe is empty"

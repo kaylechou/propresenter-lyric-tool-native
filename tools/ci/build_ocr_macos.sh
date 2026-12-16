@@ -68,6 +68,19 @@ else
   echo "::warning::pkg-config not found; relying on CMake package configs only"
 fi
 
+# libtiff's installed config exports a CMath::CMath link dependency
+# but ships no FindCMath module; leptonica's generate step then fails
+# ("Target leptonica links to CMath::CMath but target not found",
+# CI run 49750292555). Provide the module: on macOS libm is in libSystem.
+mkdir -p "$WORK/cmake-modules"
+cat > "$WORK/cmake-modules/FindCMath.cmake" <<'EOF'
+if(NOT TARGET CMath::CMath)
+  add_library(CMath::CMath INTERFACE IMPORTED)
+  target_link_libraries(CMath::CMath INTERFACE m)
+endif()
+set(CMath_FOUND TRUE)
+EOF
+
 build_one() {  # arch name srcdir [extra cmake args...]
   local arch="$1" name="$2" src="$3"; shift 3
   local prefix="$WORK/prefix-$arch"
@@ -81,6 +94,7 @@ build_one() {  # arch name srcdir [extra cmake args...]
     -DCMAKE_INSTALL_PREFIX="$prefix" \
     -DCMAKE_PREFIX_PATH="$prefix" \
     -DCMAKE_IGNORE_PREFIX_PATH="/opt/homebrew;/usr/local" \
+    -DCMAKE_MODULE_PATH="$WORK/cmake-modules" \
     -DCMAKE_INSTALL_LIBDIR=lib \
     -DCMAKE_POSITION_INDEPENDENT_CODE=ON \
     -DBUILD_SHARED_LIBS=OFF \
