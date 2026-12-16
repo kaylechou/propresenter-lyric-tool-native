@@ -84,7 +84,7 @@ void MainWindow::startUpdateLeg(const lyriccore::UpdateConfig& cfg,
   QNetworkRequest request(url);
   request.setRawHeader("Accept", "application/vnd.github+json");
   request.setHeader(QNetworkRequest::UserAgentHeader,
-                    QStringLiteral("ProPagesToolNative/") + appVersion());
+                    QStringLiteral("ProPagesTool/") + appVersion());
   request.setTransferTimeout(kUpdateTimeoutMs);
   request.setAttribute(QNetworkRequest::RedirectPolicyAttribute,
                        QNetworkRequest::NoLessSafeRedirectPolicy);

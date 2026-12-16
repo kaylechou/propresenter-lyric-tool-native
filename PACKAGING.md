@@ -8,9 +8,9 @@
 
 | 平台 | 产物 | 说明 |
 |---|---|---|
-| Windows x64 | `ProPagesToolNative-<版本>-windows-x64.exe` | NSIS 安装包，装到 Program Files，桌面+开始菜单快捷方式，带卸载器 |
-| Windows x64 | `ProPagesToolNative-<版本>-windows-x64.zip` | 便携版，解压即用，顶层目录同名，exe 在目录根 |
-| macOS universal | `ProPagesToolNative-<版本>-macos-universal.zip` | 内含 `ProPagesToolNative.app`（arm64+x86_64），拖到「应用程序」 |
+| Windows x64 | `ProPagesTool-<版本>-windows-x64.exe` | NSIS 安装包，装到 Program Files，桌面+开始菜单快捷方式，带卸载器 |
+| Windows x64 | `ProPagesTool-<版本>-windows-x64.zip` | 便携版，解压即用，顶层目录同名，exe 在目录根 |
+| macOS universal | `ProPagesTool-<版本>-macos-universal.zip` | 内含 `Pro Pages tool.app`（arm64+x86_64），拖到「应用程序」 |
 
 每个产物附 `.sha256` 校验文件（`CPACK_PACKAGE_CHECKSUM SHA256`）。
 版本号取根 `CMakeLists.txt` 的 `project(... VERSION ...)`，改版本只改那里。
@@ -20,7 +20,7 @@ NSIS 与便携 zip 共用同一份 install 白名单，内容一致，只差外�
 
 `app/CMakeLists.txt` 的 `install()` 规则是唯一入口，CPack 不扫源码树：
 
-1. **app 本体**：`install(TARGETS ProPagesToolNative ...)`，
+1. **app 本体**：`install(TARGETS ProPagesTool ...)`，
    Win 装 exe 到包根，Mac 装 `.app` bundle 到包根。
    静态库 `lyriccore`/`mainwindow` 已链进 exe，不单独装；测试程序不装。
 2. **Qt 运行时**：install 阶段调 Qt 官方部署工具拷入（见下节），
@@ -90,8 +90,8 @@ zip 若跟随链接复制成普通文件，体积膨胀且 bundle 结构损坏
   ```
   cmake --install build --prefix dist-stage   # 触发 macdeployqt
   ditto -c -k --sequesterRsrc --keepParent \
-    dist-stage/ProPagesToolNative.app \
-    dist/ProPagesToolNative-<版本>-macos-universal.zip
+    dist-stage/Pro Pages tool.app \
+    dist/ProPagesTool-<版本>-macos-universal.zip
   ```
 
 ## 未签名说明文案（发版时随产物附上）
@@ -106,7 +106,7 @@ zip 若跟随链接复制成普通文件，体积膨胀且 bundle 结构损坏
 > **Mac**：首次打开请**右键点 app →「打开」**，在弹窗里再点「打开」；
 > 直接双击会被 Gatekeeper 拦下。若提示「已损坏，无法打开」，
 > 多为下载隔离标记，在终端执行
-> `xattr -cr /Applications/ProPagesToolNative.app` 后再右键打开。
+> `xattr -cr /Applications/Pro Pages tool.app` 后再右键打开。
 
 将来有证书时：Win 在根 CMakeLists 加 `CPACK_NSIS_SIGN_COMMAND` 并签 exe；
 Mac 需 Developer ID 签名 + 公证（notarize），`macdeployqt -codesign=-`
@@ -156,7 +156,7 @@ cpack --config build/CPackConfig.cmake -C Release -B dist   # 生成器由平台
 - `CPackConfig.cmake`/`CPackSourceConfig.cmake` 正常生成，
   包名/生成器/校验和变量正确。
 - 本机 `cpack -G ZIP` 实出包并逐项核对内容：只有
-  `ProPagesToolNative` + `ocr/.gitkeep`（带顶层目录）+ `.sha256`，
+  `ProPagesTool` + `ocr/.gitkeep`（带顶层目录）+ `.sha256`，
   禁入路径零混入——白名单在本机成立。
 - CPack ZIP 保留软链接：独立最小工程实测（framework 式链接结构）。
 - workflow YAML 用 python yaml 解析通过（两 job、步骤、触发器齐全）。

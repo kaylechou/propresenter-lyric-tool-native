@@ -638,7 +638,7 @@ CHECK(win.findChild<QListWidget*>("themeList") != nullptr);
 {
   // [services] 帮助菜单接线：版本单一来源、动作 objectName、反馈对话框
   // 只构造不断言打开浏览器（离线，不真提交）。
-  CHECK(win.appVersion() == QStringLiteral("0.1.0"));
+  CHECK(win.appVersion() == QStringLiteral("0.1.1"));
   CHECK(!win.updateCheckInFlight());
   const QList<QAction*> top = win.menuBar()->actions();
   CHECK(top.size() > 5 && top[5]->menu() != nullptr);

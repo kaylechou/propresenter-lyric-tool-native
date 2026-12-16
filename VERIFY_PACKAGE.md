@@ -51,12 +51,12 @@
    build 运行。已知含 OCR 的双绿运行：run 49770991743
    （2026-12-16）；之后有更新的绿色运行就用更新的。
 2. 运行页底部 **Artifacts** 区下载：
-   - `ProPagesToolNative-windows-x64`（含 OCR 版约 80.8MB）：
-     内含 NSIS 安装包 `ProPagesToolNative-<版本>-windows-x64.exe`
+   - `ProPagesTool-windows-x64`（含 OCR 版约 80.8MB）：
+     内含 NSIS 安装包 `ProPagesTool-<版本>-windows-x64.exe`
      与便携版同名 `.zip`（及 .sha256，如有）。
-   - `ProPagesToolNative-macos-universal`（含 OCR 版约 38.2MB）：
-     内含 `ProPagesToolNative-<版本>-macos-universal.zip`，
-     解压得 `ProPagesToolNative.app`（arm64+x86_64 universal）。
+   - `ProPagesTool-macos-universal`（含 OCR 版约 38.2MB）：
+     内含 `ProPagesTool-<版本>-macos-universal.zip`，
+     解压得 `Pro Pages tool.app`（arm64+x86_64 universal）。
    GitHub 下载下来的 artifact 本身是一个 zip，先解压再用里面的包。
 3. **保留 14 天**：artifact 过期即删，过期后需重跑 CI
    （Actions 页手动触发或推一次提交）再下载。验证排期别拖过保留期。
@@ -71,7 +71,7 @@
   exe 与同目录 DLL、ocr/ 必须在一起，不要只拷 exe 出来跑。
 - **Mac**：未签名，首次请**右键点 app →「打开」**，不要双击。
   若提示「已损坏」，多为隔离标记：终端执行
-  `xattr -cr /Applications/ProPagesToolNative.app`
+  `xattr -cr /Applications/Pro Pages tool.app`
   （路径按实际位置改）后再右键打开。拖到「应用程序」再开亦可。
 
 ## 4. 验证顺序建议

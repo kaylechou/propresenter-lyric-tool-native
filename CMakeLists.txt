@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(ProPagesToolNative VERSION 0.1.0 LANGUAGES CXX)
+project(ProPagesTool VERSION 0.1.1 LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_AUTOMOC ON)
@@ -24,12 +24,12 @@ add_subdirectory(tests)  # tests 在 app 之后，连接测试才能链接 mainw
 # 包内容完全由 app/CMakeLists.txt 的 install() 白名单决定
 # （app 本体 + Qt 运行时 + ocr/ 预留），CPack 不额外扫源码树。
 # 无 app 目标（没装 Qt）时不生成 CPack 配置，避免打出空包。
-if(TARGET ProPagesToolNative)
-  set(CPACK_PACKAGE_NAME "ProPagesToolNative")
+if(TARGET ProPagesTool)
+  set(CPACK_PACKAGE_NAME "ProPagesTool")
   set(CPACK_PACKAGE_VENDOR "JK SPACE")
   set(CPACK_PACKAGE_DESCRIPTION_SUMMARY "ProPresenter 歌词分页工具（Qt 原生版）")
   set(CPACK_PACKAGE_VERSION "${PROJECT_VERSION}")
-  set(CPACK_PACKAGE_INSTALL_DIRECTORY "ProPagesToolNative")
+  set(CPACK_PACKAGE_INSTALL_DIRECTORY "Pro Pages tool")
   set(CPACK_MONOLITHIC_INSTALL ON)
   set(CPACK_PACKAGE_CHECKSUM SHA256)
   # 产物文件名带平台/架构，避免 Win/Mac、arm64/x64 包互相覆盖混淆
@@ -55,10 +55,10 @@ if(TARGET ProPagesToolNative)
   set(CPACK_ARCHIVE_FILE_NAME "${CPACK_PACKAGE_FILE_NAME}")
 
   # NSIS（仅 Win 生成器用到）：exe 在包根目录，故 EXECUTABLES_DIRECTORY="."
-  set(CPACK_NSIS_PACKAGE_NAME "ProPagesToolNative")
-  set(CPACK_NSIS_DISPLAY_NAME "ProPagesToolNative ${PROJECT_VERSION}")
+  set(CPACK_NSIS_PACKAGE_NAME "Pro Pages tool")
+  set(CPACK_NSIS_DISPLAY_NAME "Pro Pages tool ${PROJECT_VERSION}")
   set(CPACK_NSIS_EXECUTABLES_DIRECTORY ".")
-  set(CPACK_NSIS_INSTALLED_ICON_NAME "ProPagesToolNative.exe")
+  set(CPACK_NSIS_INSTALLED_ICON_NAME "Pro Pages tool.exe")
   # NSIS 安装/卸载程序图标（与 exe 内嵌图标同源，见 app/icons/）
   set(CPACK_NSIS_MUI_ICON "${CMAKE_CURRENT_SOURCE_DIR}/app/icons/app.ico")
   set(CPACK_NSIS_MUI_UNIICON "${CMAKE_CURRENT_SOURCE_DIR}/app/icons/app.ico")
@@ -67,9 +67,11 @@ if(TARGET ProPagesToolNative)
   # 桌面 + 开始菜单快捷方式（只改快捷方式，不动 exe 名/productName，
   # 避免重蹈 Electron 改名丢 userData 的坑；卸载时同步删）
   set(CPACK_NSIS_CREATE_ICONS_EXTRA
-    "CreateShortCut \\\"$DESKTOP\\\\ProPagesToolNative.lnk\\\" \\\"$INSTDIR\\\\ProPagesToolNative.exe\\\""
-    "CreateShortCut \\\"$SMPROGRAMS\\\\ProPagesToolNative.lnk\\\" \\\"$INSTDIR\\\\ProPagesToolNative.exe\\\"")
+    "CreateShortCut \\\"$DESKTOP\\\\Pro Pages tool.lnk\\\" \\\"$INSTDIR\\\\Pro Pages tool.exe\\\""
+    "CreateShortCut \\\"$SMPROGRAMS\\\\Pro Pages tool.lnk\\\" \\\"$INSTDIR\\\\Pro Pages tool.exe\\\"")
   set(CPACK_NSIS_DELETE_ICONS_EXTRA
+    "Delete \\\"$DESKTOP\\\\Pro Pages tool.lnk\\\""
+    "Delete \\\"$SMPROGRAMS\\\\Pro Pages tool.lnk\\\""
     "Delete \\\"$DESKTOP\\\\ProPagesToolNative.lnk\\\""
     "Delete \\\"$SMPROGRAMS\\\\ProPagesToolNative.lnk\\\"")
   # 未签名：NSIS 安装包与 exe 均无代码签名，SmartScreen 首次拦截属预期，

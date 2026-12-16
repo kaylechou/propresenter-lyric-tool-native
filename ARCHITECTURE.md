@@ -34,7 +34,7 @@ samples/ 真机验证样件 15 份 + 验证清单.md（导出改动的回验基�
 ```
 
 构建目标只有三个：`lyriccore`（core/CMakeLists.txt，单静态库全模块）、
-`mainwindow`（app 静态库）、`ProPagesToolNative`（exe/.app）。
+`mainwindow`（app 静态库）、`ProPagesTool`（exe/.app）。
 **注意：core 是单库不是每模块一库**——“只更新相应环节”靠的是源码模块边界 +
 测试标签（§7），不是链接隔离；改任一 core .cpp 都会重链 lyriccore 与 app，
 但只需重跑相关套件验证（§6）。

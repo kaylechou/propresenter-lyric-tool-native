@@ -136,7 +136,7 @@ jobs:
           infos = zf.infolist()
           names = [i.filename for i in infos]
           print("\n".join(names))
-          required = ["ProPagesToolNative.exe", "Qt6Core.dll", "Qt6Widgets.dll",
+          required = ["Pro Pages tool.exe", "Qt6Core.dll", "Qt6Widgets.dll",
                       "platforms/qwindows.dll"]
           for r in required:
               assert any(r in n for n in names), f"missing in zip: {r}"
@@ -200,7 +200,7 @@ jobs:
       - name: Upload artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: ProPagesToolNative-windows-x64
+          name: ProPagesTool-windows-x64
           path: |
             dist/*.exe
             dist/*.zip
@@ -300,7 +300,7 @@ jobs:
           infos = zf.infolist()
           names = [i.filename for i in infos]
           print("\n".join(names))
-          required = [".app/Contents/MacOS/ProPagesToolNative",
+          required = [".app/Contents/MacOS/Pro Pages tool",
                       ".app/Contents/Resources/app.icns",
                       ".app/Contents/Frameworks/QtCore.framework/",
                       ".app/Contents/PlugIns/platforms/libqcocoa.dylib"]
@@ -353,7 +353,7 @@ jobs:
           dest="$RUNNER_TEMP/pkg-mac"
           mkdir -p "$dest"
           ditto -x -k "$zip" "$dest"
-          app="$(echo "$dest"/*/ProPagesToolNative.app)"
+          app="$(echo "$dest"/*/"Pro Pages tool.app")"
           tess="$app/Contents/Resources/ocr/bin/tesseract"
           echo "app=$app"
           test -x "$tess"
@@ -376,7 +376,7 @@ jobs:
       - name: Upload artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: ProPagesToolNative-macos-universal
+          name: ProPagesTool-macos-universal
           path: |
             dist/*.zip
             dist/*.sha256

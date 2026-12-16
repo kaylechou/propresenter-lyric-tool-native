@@ -1,5 +1,8 @@
 # CHANGELOG
 
+## 0.1.1（2026-12-16，pre-release 补丁）
+- [打包] 真机反馈修复：桌面图标太淡（浅色液态玻璃白底洗白）→ 深蓝圆角底衬+LOGO 内嵌增强对比，Win .ico/Mac .icns/NSIS/快捷方式全更新，白底桌面模拟核对；去 native 字样：产品名/窗口标题/快捷方式/安装显示名统一 Pro Pages tool，exe `Pro Pages tool.exe`、Mac `Pro Pages tool.app`，资产改名 ProPagesTool-0.1.1-*（更新检查按平台后缀匹配旧名兼容），仓库名不变；0.1.0 设置/歌库/模板自动迁移、旧快捷方式删除。版本 0.1.0→0.1.1。
+
 ## 0.1.0（2026-12-16，pre-release 测试版；D3 正式号段待用户另定）
 - [release] Phase 0–5 全部完成发布 0.1.0 pre-release：Win NSIS+便携、Mac universal zip 挂本仓库 Releases；发版前全量 ctest 20/20；四语使用说明补齐；首启画布向导、搜索/翻译真实接线。真机项（ProPresenter/Win/Mac 安装）如实标待验，见 RELEASE_NOTES_0.1.0.md。
 - [search] 搜索真实 transport 接线（2026-12-16）：依据

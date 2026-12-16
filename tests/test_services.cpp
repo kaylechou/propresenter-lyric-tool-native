@@ -220,9 +220,9 @@ int main() {
   }
   {
     std::vector<ReleaseAsset> assets = {
-        {"ProPagesToolNative-0.2.0-macos-universal.zip",
+        {"ProPagesTool-0.2.0-macos-universal.zip",
          "https://example.invalid/mac.zip"},
-        {"ProPagesToolNative-0.2.0-windows-x64.exe",
+        {"ProPagesTool-0.2.0-windows-x64.exe",
          "https://example.invalid/win.exe"},
         {"checksums.txt", "https://example.invalid/sums.txt"}};
     // 平台匹配优先于顺序；无提示/无匹配退回首个（兼容旧行为）

@@ -362,7 +362,7 @@ TranslateClient::BuiltRequest TranslateClient::googleBuildRequest(
   url.setQuery(query);
   QNetworkRequest request(url);
   request.setHeader(QNetworkRequest::UserAgentHeader,
-                    QStringLiteral("ProPagesToolNative"));
+                    QStringLiteral("ProPagesTool"));
   return {request, QByteArray()};
 }
 
@@ -390,7 +390,7 @@ TranslateClient::BuiltRequest TranslateClient::myMemoryBuildRequest(
   url.setQuery(query);
   QNetworkRequest request(url);
   request.setHeader(QNetworkRequest::UserAgentHeader,
-                    QStringLiteral("ProPagesToolNative"));
+                    QStringLiteral("ProPagesTool"));
   return {request, QByteArray()};
 }
 

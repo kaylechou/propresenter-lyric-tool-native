@@ -3,6 +3,9 @@
 #include "mainwindow.hpp"
 int main(int argc, char** argv) {
   QApplication app(argc, argv);
+  QApplication::setOrganizationName(QStringLiteral("JK SPACE"));
+  QApplication::setApplicationName(QStringLiteral("Pro Pages tool"));
+  QApplication::setApplicationDisplayName(QStringLiteral("Pro Pages tool"));
   MainWindow win;
   win.loadSettingsNow();  // 含画布记录：有记录不弹向导
   win.show();

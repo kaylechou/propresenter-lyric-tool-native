@@ -16,12 +16,13 @@ target_link_libraries(mainwindow PUBLIC lyriccore Qt6::Widgets Qt6::Network)
 target_compile_definitions(mainwindow PUBLIC
   LYRICTOOL_VERSION="${PROJECT_VERSION}")
 target_include_directories(mainwindow PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
-qt_add_executable(ProPagesToolNative main.cpp)
-target_link_libraries(ProPagesToolNative PRIVATE mainwindow)
-set_target_properties(ProPagesToolNative PROPERTIES
+qt_add_executable(ProPagesTool main.cpp)
+target_link_libraries(ProPagesTool PRIVATE mainwindow)
+set_target_properties(ProPagesTool PROPERTIES
   WIN32_EXECUTABLE ON
   MACOSX_BUNDLE ON
-  MACOSX_BUNDLE_BUNDLE_NAME "ProPagesToolNative"
+  OUTPUT_NAME "Pro Pages tool"
+  MACOSX_BUNDLE_BUNDLE_NAME "Pro Pages tool"
   MACOSX_BUNDLE_BUNDLE_VERSION "${PROJECT_VERSION}"
   MACOSX_BUNDLE_SHORT_VERSION_STRING "${PROJECT_VERSION}"
   # Mac bundle 图标（Info.plist 的 CFBundleIconFile）；.icns 本体在下方
@@ -35,9 +36,9 @@ set_target_properties(ProPagesToolNative PROPERTIES
 #      BUNDLE) 一并进包，不需要单独 install 规则（白名单不变）。
 # Linux：不接（桌面文件图标将来再说），图标文件只在源码树里。
 if(WIN32)
-  target_sources(ProPagesToolNative PRIVATE app.rc)
+  target_sources(ProPagesTool PRIVATE app.rc)
 elseif(APPLE)
-  target_sources(ProPagesToolNative PRIVATE icons/app.icns)
+  target_sources(ProPagesTool PRIVATE icons/app.icns)
   set_source_files_properties(icons/app.icns PROPERTIES
     MACOSX_PACKAGE_LOCATION "Resources")
 endif()
@@ -52,7 +53,7 @@ option(LYRICTOOL_DEPLOY_QT "打包时用 windeployqt/macdeployqt 拷 Qt 运行�
 
 # app 本体：Win/Linux 可执行文件装到包根目录（便携版解压即用、NSIS 同布局）；
 # Mac 装 .app bundle 到包根目录。静态库 mainwindow/lyriccore 已链进 exe，不单独装。
-install(TARGETS ProPagesToolNative
+install(TARGETS ProPagesTool
   BUNDLE DESTINATION .
   RUNTIME DESTINATION .
   LIBRARY DESTINATION .)
@@ -67,7 +68,7 @@ install(TARGETS ProPagesToolNative
 # （与 exe 同级）。USE_SOURCE_PERMISSIONS 保 Mac bin/tesseract 执行位
 # （install(DIRECTORY) 默认权限会把它抹掉，POSIX 可执行判定即失败）。
 if(APPLE)
-  set(_lyrictool_ocr_dest "ProPagesToolNative.app/Contents/Resources/ocr")
+  set(_lyrictool_ocr_dest "Pro Pages tool.app/Contents/Resources/ocr")
 else()
   set(_lyrictool_ocr_dest "ocr")
 endif()
@@ -97,7 +98,7 @@ endif()
 if(APPLE)
   install(CODE [[
     set(_lyrictool_ocr_root
-      "${CMAKE_INSTALL_PREFIX}/ProPagesToolNative.app/Contents/Resources/ocr")
+      "${CMAKE_INSTALL_PREFIX}/Pro Pages tool.app/Contents/Resources/ocr")
     set(_lyrictool_ocr_bins "")
     if(EXISTS "${_lyrictool_ocr_root}/bin/tesseract")
       list(APPEND _lyrictool_ocr_bins "${_lyrictool_ocr_root}/bin/tesseract")
@@ -131,7 +132,7 @@ if(LYRICTOOL_DEPLOY_QT AND (WIN32 OR APPLE))
       execute_process(
         COMMAND \"${_lyrictool_qt_bin}/windeployqt.exe\"
                 --release --compiler-runtime
-                \"\${CMAKE_INSTALL_PREFIX}/ProPagesToolNative.exe\"
+                \"\${CMAKE_INSTALL_PREFIX}/Pro Pages tool.exe\"
         RESULT_VARIABLE _lyrictool_deploy_rc)
       if(NOT _lyrictool_deploy_rc EQUAL 0)
         message(FATAL_ERROR \"windeployqt 失败，退出码 \${_lyrictool_deploy_rc}\")
@@ -142,10 +143,10 @@ if(LYRICTOOL_DEPLOY_QT AND (WIN32 OR APPLE))
     # 原 Qt 签名失效，Apple Silicon 上签名失效的 arm64 代码会被系统直接杀掉；
     # ad-hoc 不是 Developer ID 签名，Gatekeeper 仍会拦，须右键打开/xattr -cr。
     install(CODE "
-      message(STATUS \"macdeployqt: 拷 Qt 运行时进 \${CMAKE_INSTALL_PREFIX}/ProPagesToolNative.app\")
+      message(STATUS \"macdeployqt: 拷 Qt 运行时进 \${CMAKE_INSTALL_PREFIX}/Pro Pages tool.app\")
       execute_process(
         COMMAND \"${_lyrictool_qt_bin}/macdeployqt\"
-                \"\${CMAKE_INSTALL_PREFIX}/ProPagesToolNative.app\"
+                \"\${CMAKE_INSTALL_PREFIX}/Pro Pages tool.app\"
                 -verbose=1 -codesign=-
         RESULT_VARIABLE _lyrictool_deploy_rc)
       if(NOT _lyrictool_deploy_rc EQUAL 0)

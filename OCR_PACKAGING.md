@@ -24,7 +24,7 @@ Windows（安装根目录 = exe 所在目录）：
 
 ```
 <appDir>/
-  ProPagesToolNative.exe
+  Pro Pages tool.exe
   ocr/
     tesseract.exe
     *.dll              （leptonica 及图片格式等依赖，与 exe 同目录，
@@ -39,8 +39,8 @@ Windows（安装根目录 = exe 所在目录）：
 macOS（.app 包内，打包目的地 `Contents/Resources/ocr`）：
 
 ```
-ProPagesToolNative.app/Contents/
-  MacOS/ProPagesToolNative
+Pro Pages tool.app/Contents/
+  MacOS/ProPagesTool
   Resources/ocr/
     bin/tesseract      （universal arm64+x86_64，静态链接，须可执行位；
                         ad-hoc 签名，见 CI 生成节与差异节）
