@@ -142,6 +142,23 @@ build_arch() {  # arch
     -DSW_BUILD=OFF -DBUILD_PROG=OFF \
     -DENABLE_PNG=ON -DENABLE_JPEG=ON -DENABLE_TIFF=ON -DENABLE_WEBP=ON \
     -DENABLE_GIF=OFF -DENABLE_JP2K=OFF
+  # LeptonicaConfig only find_dependency()s OpenJPEG/WebP, but its
+  # exported target interface references ZLIB::ZLIB/JPEG::JPEG (via
+  # libtiff); tesseract's try_run scratch project then fails to
+  # generate (CI run 49751576776). Inject the missing dependencies.
+  python3 - "$prefix/lib/cmake/leptonica/LeptonicaConfig.cmake" <<'PYEOF'
+import sys
+path = sys.argv[1]
+s = open(path).read()
+inject = ("include(CMakeFindDependencyMacro)\n"
+          "find_dependency(ZLIB)\n"
+          "find_dependency(JPEG)\n"
+          "find_dependency(CMath)\n")
+marker = "include(${CMAKE_CURRENT_LIST_DIR}/LeptonicaTargets.cmake)"
+assert marker in s and "find_dependency(ZLIB)" not in s
+open(path, "w").write(s.replace(marker, inject + marker))
+print("patched", path)
+PYEOF
   build_one "$arch" tesseract "$WORK/src/tesseract-$TESSERACT_VERSION" "${cross[@]}" \
     -DBUILD_TRAINING_TOOLS=OFF -DBUILD_TESTS=OFF \
     -DOPENMP_BUILD=OFF -DDISABLE_CURL=ON -DGRAPHICS_DISABLED=ON
