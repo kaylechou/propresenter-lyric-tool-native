@@ -117,6 +117,10 @@ build_arch() {  # arch
     # feature defaults (libpng NEON/SSE etc.) follow the slice,
     # not the arm64 host.
     cross+=(-DCMAKE_SYSTEM_PROCESSOR="$arch")
+    # Xcode 16 SDK math.h declares _Float16 functions unguarded;
+    # x86_64 clang rejects them without F16C enabled (libwebp
+    # sharpyuv_csp.c, CI run 49755301802). F16C is Ivy Bridge+.
+    cross+=(-DCMAKE_C_FLAGS=-mf16c -DCMAKE_CXX_FLAGS=-mf16c)
   fi
 
   build_one "$arch" libpng "$WORK/src/libpng-$LIBPNG_VERSION" "${cross[@]}" \
