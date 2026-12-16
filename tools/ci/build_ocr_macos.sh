@@ -120,7 +120,8 @@ build_arch() {  # arch
     # Xcode 16 SDK math.h declares _Float16 functions unguarded;
     # x86_64 clang rejects them without F16C enabled (libwebp
     # sharpyuv_csp.c, CI run 49755301802). F16C is Ivy Bridge+.
-    cross+=(-DCMAKE_C_FLAGS=-mf16c -DCMAKE_CXX_FLAGS=-mf16c)
+    # (flag itself is passed only to libwebp below: global C_FLAGS
+    # also hit host-side generator tools built without -arch)
   fi
 
   build_one "$arch" libpng "$WORK/src/libpng-$LIBPNG_VERSION" "${cross[@]}" \
@@ -133,7 +134,9 @@ build_arch() {  # arch
     -Dtiff-tools=OFF -Dtiff-tests=OFF -Dtiff-contrib=OFF -Dtiff-docs=OFF \
     -Djpeg=ON -Dzlib=ON -Dwebp=OFF -Dzstd=OFF -Dlzma=OFF -Djbig=OFF \
     -Dlibdeflate=OFF -Dcxx=OFF
-  build_one "$arch" libwebp "$WORK/src/libwebp-$LIBWEBP_VERSION" "${cross[@]}" \
+  local webp_flags=(-DLYRICTOOL_OCR_ARCH="$arch")
+  if [ "$arch" = "x86_64" ]; then webp_flags+=(-DCMAKE_C_FLAGS=-mf16c); fi
+  build_one "$arch" libwebp "$WORK/src/libwebp-$LIBWEBP_VERSION" "${cross[@]}" "${webp_flags[@]}" \
     -DWEBP_ENABLE_SIMD=OFF -DWEBP_BUILD_EXTRAS=OFF \
     -DWEBP_BUILD_ANIM_UTILS=OFF -DWEBP_BUILD_CWEBP=OFF \
     -DWEBP_BUILD_DWEBP=OFF -DWEBP_BUILD_GIF2WEBP=OFF \
