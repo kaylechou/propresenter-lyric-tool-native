@@ -384,13 +384,13 @@ CHECK(win.findChild<QListWidget*>("themeList") != nullptr);
                 QStringLiteral("&")) ==
             QString::fromUtf8(lyriccore::uiText(navKeys[i], lang)));
       CHECK(nav->geometry().right() <= win.width());
-      if (QFontMetrics(nav->font()).horizontalAdvance(nav->text()) >
+      if (QFontMetrics(nav->font()).horizontalAdvance(QString(nav->text()).replace(QStringLiteral("&&"), QStringLiteral("&"))) >
           nav->width() - 12)
         std::printf("NAVDIAG lang=%s i=%d text=%s adv=%d width=%d winw=%d pt=%d\n",
                     qPrintable(code), i, qPrintable(nav->text()),
-                    QFontMetrics(nav->font()).horizontalAdvance(nav->text()),
+                    QFontMetrics(nav->font()).horizontalAdvance(QString(nav->text()).replace(QStringLiteral("&&"), QStringLiteral("&"))),
                     nav->width(), win.width(), nav->font().pointSize());
-      CHECK(QFontMetrics(nav->font()).horizontalAdvance(nav->text()) <=
+      CHECK(QFontMetrics(nav->font()).horizontalAdvance(QString(nav->text()).replace(QStringLiteral("&&"), QStringLiteral("&"))) <=
             nav->width() - 12);
     }
     // 菜单六项 + 文件/帮助动作
@@ -481,7 +481,7 @@ CHECK(win.findChild<QListWidget*>("themeList") != nullptr);
     for (int i = 0; i < 9; ++i) {
       auto* nav = win.findChild<QPushButton*>(QStringLiteral("nav%1").arg(i));
       CHECK(nav->geometry().right() <= win.width());
-      CHECK(QFontMetrics(nav->font()).horizontalAdvance(nav->text()) <=
+      CHECK(QFontMetrics(nav->font()).horizontalAdvance(QString(nav->text()).replace(QStringLiteral("&&"), QStringLiteral("&"))) <=
             nav->width() - 12);
     }
     CHECK(!win.previewDetailText().isEmpty());
