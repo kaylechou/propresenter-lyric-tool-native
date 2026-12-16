@@ -121,8 +121,8 @@ build_arch() {  # arch
     # x86_64 clang rejects them without F16C enabled (libwebp
     # sharpyuv_csp.c, CI run 49755301802). F16C is Ivy Bridge+.
     # Apple clang has no _Float16 on x86_64 at all, yet Xcode 16 SDK
-    # math.h declares _Float16 functions; mapping the type to __fp16
-    # (supported everywhere, declarations unused by libwebp) lets it
+    # math.h declares _Float16 functions; mapping the type to float
+    # (declarations unused by libwebp) lets it
     # parse. Flag only for libwebp: global C_FLAGS hit host tools.
   fi
 
@@ -137,7 +137,7 @@ build_arch() {  # arch
     -Djpeg=ON -Dzlib=ON -Dwebp=OFF -Dzstd=OFF -Dlzma=OFF -Djbig=OFF \
     -Dlibdeflate=OFF -Dcxx=OFF
   local webp_flags=(-DLYRICTOOL_OCR_ARCH="$arch")
-  if [ "$arch" = "x86_64" ]; then webp_flags+=("-DCMAKE_C_FLAGS=-D_Float16=__fp16"); fi
+  if [ "$arch" = "x86_64" ]; then webp_flags+=("-DCMAKE_C_FLAGS=-D_Float16=float"); fi
   build_one "$arch" libwebp "$WORK/src/libwebp-$LIBWEBP_VERSION" "${cross[@]}" "${webp_flags[@]}" \
     -DWEBP_ENABLE_SIMD=OFF -DWEBP_BUILD_EXTRAS=OFF \
     -DWEBP_BUILD_ANIM_UTILS=OFF -DWEBP_BUILD_CWEBP=OFF \
