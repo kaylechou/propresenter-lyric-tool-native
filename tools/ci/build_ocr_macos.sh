@@ -137,7 +137,7 @@ build_arch() {  # arch
     -Djpeg=ON -Dzlib=ON -Dwebp=OFF -Dzstd=OFF -Dlzma=OFF -Djbig=OFF \
     -Dlibdeflate=OFF -Dcxx=OFF
   local webp_flags=(-DLYRICTOOL_OCR_ARCH="$arch")
-  if [ "$arch" = "x86_64" ]; then webp_flags+=("-DCMAKE_C_FLAGS=-D_Float16=float -msse2"); fi
+  if [ "$arch" = "x86_64" ]; then webp_flags+=("-DCMAKE_C_FLAGS=-D_Float16=float" -DWEBP_ENABLE_SIMD=ON); fi
   build_one "$arch" libwebp "$WORK/src/libwebp-$LIBWEBP_VERSION" "${cross[@]}" "${webp_flags[@]}" \
     -DWEBP_ENABLE_SIMD=OFF -DWEBP_BUILD_EXTRAS=OFF \
     -DWEBP_BUILD_ANIM_UTILS=OFF -DWEBP_BUILD_CWEBP=OFF \
