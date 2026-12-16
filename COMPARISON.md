@@ -4,7 +4,7 @@
 
 ## 汇总
 
-共 86 项：完整 33、部分 19、缺失 15、已写未真机验 19。
+共 111 项：完整 33、部分 34、缺失 25、已写未真机验 19。
 
 结论：Qt 0.1.0 不是 Electron 1.8.1 的功能等价版。core 层（清理/分页/拼音/装饰/四导出/34 主题/五语数据）对齐度高且有新增铁律；实质缺口在搜索正文抓取、GitHub 同步/共享歌库、AI 翻译多提供方、预览背景/演示窗、菜单空项、设置自动落盘不完整；全部导出与界面渲染未真机验证。
 
@@ -184,6 +184,36 @@
 |---|---|---|---|---|
 | ProPresenter 21.4.2 导入 | Electron 版已实机使用 | 已写未真机验 | 样件 15 份本机回验，教会电脑未验 | VERIFY_PACKAGE.md；RELEASE_CHECKLIST.md:58-69 |
 | Win/Mac 真机安装渲染 | Electron 版已实机使用 | 已写未真机验 | 仅 CI+offscreen 截图 | RELEASE_CHECKLIST.md:44-49,70-71 |
+
+## 补充核查（界面入口与行为差异）
+
+| 功能 | Electron 1.8.1 | Qt 0.1.0 状态 | 差异与缺口 | 依据 |
+|---|---|---|---|---|
+| 文件导入读校对六开关 | 按当前六开关清理 | 部分 | app 导入传默认选项，不读校对页开关，改开关对文件导入不生效 | app/mainwindow_import.cpp importFile() |
+| 清理并分页直达清理强度 | 经三入口整理 | 部分 | runPipeline 只用 cleanText 子集，不经六开关与三入口 | app/mainwindow_import.cpp:172-197 |
+| 乱码清单明细 | 列原行/删掉内容/结果 | 部分 | Qt 只报删除处数，不列明细 | app/mainwindow_proof.cpp:67-73 |
+| 分页方式选项 | pageBy/mode/labelAsTag 按段落/标签成页 | 缺失 | 只有字数/行数/歌名页三控件 | app/mainwindow_split.cpp |
+| 描边/阴影/渐变/字距/段距/边距/大小写设置 | 全套设置项 | 缺失 | core 字段靠主题带入，界面无入口；charSpacing 成员未使用 | core/export_options.hpp:95-115；app 无入口 |
+| 歌名页单独字体/字号/颜色 | titleFont/titlePt/titleColor 等 | 缺失 | core 预留 TitleStyleOverride，界面无入口，全跟随全歌 | core/export_options.hpp:55-70 |
+| 选主题后字体页设置生效 | 个体改动优先 | 部分 | 导出时 applyTheme 覆盖字体页字体/颜色/粗斜/对齐/行距（字号除外） | app/mainwindow_import.cpp exportProTo |
+| 逐字格式界面完整度 | 颜色/粗/斜/倍率/字体 | 部分 | core 五字段贯通导出，界面只有颜色+粗体；逐字格式不入歌库 JSON | app/mainwindow_para.cpp:42-70 |
+| 逐页指定主题 | 逐页/歌名页分别指派、随歌保存 | 缺失 | Qt 全歌单主题，歌库 themes 字段只保留互通不写指派 | app/mainwindow_style.cpp:16-44 |
+| 主题形状几何 | gen-circle/diamond/bottom-bar 等形状 | 部分 | 34 主题只存文字参数，形状几何无实现，靠装饰五选一近似 | core/theme.hpp:7-50 |
+| 形状/逐行显示/段落名颜色快捷键/下一句 | shape/reveal/labelColors/labelHotKeys/下一句 | 缺失 | 仅 settings 字段保留，无渲染无界面 | core/settings.hpp:75-105 |
+| 样式模板描边阴影保存 | 模板含 stroke/shadow | 部分 | 保存不写描边、shadow 恒 null，应用不恢复 | app/mainwindow_style.cpp；mainwindow_settings.cpp:68-70 |
+| 设置预设界面 | 预设保存/应用/新歌预设/沿用 | 缺失 | core 预设已写，界面无入口；app 只持久化约 12 个键 | core/settings.hpp:147-195；app/mainwindow_settings.cpp:21-53 |
+| 所见即所得渲染 | 画布预览主题/装饰/背景 | 部分 | 页列表+详情文本，只报装饰数值与校验，不画主题颜色/装饰图形/背景；歌名页预览不显拼音 | app/mainwindow_preview.cpp:17-95 |
+| .pro 转场/背景媒体/滚动设置 | 歌名页转场、媒体、滚动文本 | 部分 | core 已写，界面无入口，实际导出恒无转场无媒体不滚动 | core/export_options.hpp:15,36-44,72-131；app exportProTo |
+| .pro 分组快捷键/CCLI/timeline | A/C/S/D 快捷键等 | 缺失 | 分组有，快捷键/CCLI/timeline/arrangement 无 | core/pro_export.cpp:735-765 |
+| 保存捕获主题/歌名页样式 | themes/titlePage/titleStyles 随歌保存 | 部分 | Qt 保存只写歌名/歌手/歌词，不捕获三项（导入的能保留） | app/mainwindow_library.cpp:53-95 |
+| 删分类保护/歌曲归类入口 | 子树有歌拒绝删、归类 | 部分 | Qt 直接删并剥离分类 id，与 Electron 相反；归类无界面入口 | app/mainwindow_library.cpp:99-111 |
+| 文件夹导出格式选择 | txt/pro/pptx 可选 | 部分 | core 支持三格式，界面写死 txt | app/mainwindow_library.cpp:273-296 |
+| LRCLIB/Musixmatch/中央库来源 | 多来源候选入共识 | 缺失 | 只有来源名排序识别，无抓取接线 | SEARCH_ALIGN.md:81-84,115-117 |
+| 共识增量/译文对跨语言比对 | 增量到达、跨语言比对 | 部分 | 聚类已对齐，增量/分帧/译文对/中央库纳入未搬 | SEARCH_ALIGN.md:76-117 |
+| OCR 语言包数量 | 29 个语言包+Paddle+云端 | 部分 | Qt 仅 chi_sim+eng 两包 | OCR_PACKAGING.md:151-169 |
+| 扫描 PDF 自动转 OCR | 扫描版走 OCR | 部分 | 加密/扫描型直接降级报错，不自动串联 OCR | core/import.hpp:18-27,212-240 |
+| 反馈列表/回执/待提交 | 我的反馈/回执缓存 | 缺失 | 只有 Issues 预填，无列表回执队列截图 | core/services.hpp:95-142 |
+| 更新自动下载选线 | GitHub→pluwen→备用自动选 | 缺失 | 只提示+发布链接，手动下载 | app/mainwindow_services.cpp:54-152 |
 
 ## 主要缺口清单（按影响排序）
 
