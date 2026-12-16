@@ -1,6 +1,7 @@
 // 补丁 C（2026-12-16）：mainwindow 按 9 模块分文件实现同一类，行为不变；
 // 共享状态集中在 mainwindow.hpp，本文件只实现本模块 builder + 方法。
 #include "mainwindow_internal.hpp"
+#include "lyriccore/font_names.hpp"
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDoubleSpinBox>
@@ -14,8 +15,11 @@ QWidget* MainWindow::buildFontPage(QWidget* stack) {
 auto* page = new QWidget(stack); auto* pl = new QVBoxLayout(page);
 fontCombo_ = new QComboBox(page); fontCombo_->setObjectName("fontCombo");
 fontCombo_->setEditable(true);
-fontCombo_->addItems(systemFontFamilies());
-fontCombo_->setCurrentText(fontFamily_);
+for (const QString& fam : systemFontFamilies())
+  fontCombo_->addItem(QString::fromUtf8(
+      lyriccore::fontDisplayName(fam.toUtf8().toStdString())), fam);
+fontCombo_->setCurrentText(QString::fromUtf8(
+    lyriccore::fontDisplayName(fontFamily_.toUtf8().toStdString())));
 fontHint_ = new QLabel(page); fontHint_->setObjectName("fontHint"); fontHint_->setWordWrap(true);
 zhSizeSpin_ = new QDoubleSpinBox(page); zhSizeSpin_->setObjectName("zhSizeSpin");
 zhSizeSpin_->setRange(20, 200); zhSizeSpin_->setValue(zhBaseSize_);
@@ -62,8 +66,13 @@ QStringList fams = QFontDatabase::families();
 if (fams.isEmpty())  // offscreen/无字体库环境：退回 Windows/WPS 自带清单，不给空下拉
   fams = {"Microsoft YaHei", "SimHei", "SimSun", "KaiTi", "FangSong",
           "DengXian", "Arial", "Calibri", "Times New Roman"};
-fams.sort(Qt::CaseInsensitive);
-return fams;
+// 过滤 standard xx_xx/符号字体，中文常用字体置顶（core font_names）
+std::vector<std::string> in;
+for (const QString& f : fams) in.push_back(f.toUtf8().toStdString());
+QStringList out;
+for (const auto& f : lyriccore::sortFontFamilies(in))
+  out << QString::fromUtf8(f);
+return out;
 }
 bool MainWindow::isRecommendedFont(const QString& family) const {
 // Windows/WPS 自带清单（~/workspace/your_files/Windows系统自带字体清单.md 实读）
@@ -74,9 +83,14 @@ static const QStringList kRec = {
 return kRec.contains(family.trimmed(), Qt::CaseInsensitive);
 }
 void MainWindow::setFontFamily(const QString& family) {
-fontFamily_ = family.trimmed().isEmpty() ? QStringLiteral("Microsoft YaHei") : family.trimmed();
-if (fontCombo_ && fontCombo_->currentText() != fontFamily_)
-fontCombo_->setCurrentText(fontFamily_);
+// 界面显示中文名（微软雅黑），内部/导出仍用英文 family 名
+QString fam = QString::fromUtf8(lyriccore::fontFamilyFromDisplay(
+    family.trimmed().toUtf8().toStdString()));
+fontFamily_ = fam.isEmpty() ? QStringLiteral("Microsoft YaHei") : fam;
+const QString display = QString::fromUtf8(
+    lyriccore::fontDisplayName(fontFamily_.toUtf8().toStdString()));
+if (fontCombo_ && fontCombo_->currentText() != display)
+fontCombo_->setCurrentText(display);
 if (fontHint_) fontHint_->setText(uiTr(isRecommendedFont(fontFamily_)
   ? QStringLiteral("qt.fontHintOk") : QStringLiteral("qt.fontHintWarn")));
 }

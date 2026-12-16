@@ -3,7 +3,7 @@
 把歌词整理、分页，导出 ProPresenter / PowerPoint 可用的文件。
 Qt 6 / C++17 原生桌面版，Windows + macOS，与 Electron 版功能对齐（基线 1.8.1）。
 
-> 主线说明：Qt 版为主要版本；此前 Electron/网页嵌入版仅作为功能补缺的对照参考仓库。软件显示名统一 Pro Pages tool，GitHub 仓库名 propresenter-lyric-tool-native 保留不变。
+> 主线说明：Qt 版为主要版本；此前 Electron/网页嵌入版仅作为功能补缺的对照参考仓库。软件显示名统一 Pro Pages tool，GitHub 仓库名 propresenter-lyric-tool-native 暂保留；待 Qt 版确定可用后仓库去掉 native、网页版仓库加「网页嵌入版」标识（改名时同步更新检查/反馈/Release 链接并核旧链接重定向，见 DECISIONS A14）。
 
 **当前版本：0.1.1 pre-release（首个公开测试版；正式版号段 D3 待用户另行决定）**
 

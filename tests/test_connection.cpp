@@ -24,6 +24,7 @@
 #include <QTemporaryDir>
 #include <cstdio>
 #include "../app/mainwindow.hpp"
+#include "lyriccore/font_names.hpp"
 #include "lyriccore/ui_theme.hpp"
 #include "lyriccore/i18n.hpp"
 #include "../app/i18n_bind.hpp"
@@ -175,6 +176,28 @@ CHECK(win.findChild<QComboBox*>("fontCombo") != nullptr);
 CHECK(!win.systemFontFamilies().isEmpty());
 CHECK(win.isRecommendedFont(QStringLiteral("Microsoft YaHei")));
 CHECK(!win.isRecommendedFont(QStringLiteral("Coolvetica")));
+  // 字体本地化显示名/过滤/置顶（2026-12-16 真机反馈）
+  CHECK(lyriccore::fontDisplayName("Microsoft YaHei") == "微软雅黑");
+  CHECK(lyriccore::fontDisplayName("SimSun") == "宋体");
+  CHECK(lyriccore::fontDisplayName("SimHei") == "黑体");
+  CHECK(lyriccore::fontDisplayName("KaiTi") == "楷体");
+  CHECK(lyriccore::fontDisplayName("FangSong") == "仿宋");
+  CHECK(lyriccore::fontDisplayName("DengXian") == "等线");
+  CHECK(lyriccore::fontFamilyFromDisplay("微软雅黑") == "Microsoft YaHei");
+  CHECK(lyriccore::fontFamilyFromDisplay("宋体") == "SimSun");
+  CHECK(!lyriccore::isUsableFontFamily("standard 07_57"));
+  CHECK(!lyriccore::isUsableFontFamily("Wingdings"));
+  CHECK(!lyriccore::isUsableFontFamily("@SimSun"));
+  CHECK(lyriccore::isUsableFontFamily("Microsoft YaHei"));
+  {
+    auto sorted = lyriccore::sortFontFamilies(
+        {"Arial", "standard 07_57", "SimSun", "Microsoft YaHei", "Wingdings"});
+    CHECK(sorted.size() == 3);
+    CHECK(sorted[0] == "Microsoft YaHei");
+    CHECK(sorted[1] == "SimSun");
+  }
+  win.setFontFamily(QStringLiteral("微软雅黑"));
+  CHECK(win.fontFamily() == QStringLiteral("Microsoft YaHei"));
 win.setFontFamily(QStringLiteral("SimHei"));
 CHECK(win.fontFamily() == QStringLiteral("SimHei"));
 win.setZhBaseSize(96);
