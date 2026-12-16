@@ -138,11 +138,11 @@ retranslateUi();
 }
 
 void MainWindow::fitNavText() {
-  // 胶囊导航不溢出：长语言（en/ja/ko 模块名）按可用宽缩字号，下限 9pt，
+  // 胶囊导航不溢出：长语言（en/ja/ko 模块名）按可用宽缩字号，下限 7pt（Windows 度量更宽），
   // 全文保留在 tooltip。可用宽按窗口宽均分 9 格估算（边距+间距扣除）。
   const int avail = qMax(60, (width() - 24 - 8 * 8) / 9 - 20);
   int pt = 13;
-  for (; pt > 9; --pt) {
+  for (; pt > 7; --pt) {
     QFont f = font();
     f.setPointSize(pt);
     f.setBold(true);
