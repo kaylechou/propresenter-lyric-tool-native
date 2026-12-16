@@ -15,8 +15,75 @@ namespace lyriccore {
 namespace {
 
 using U = std::vector<char32_t>;
-U toU(const std::string& s) { return decodeUtf8(s); }
-std::string toS(const U& u) { return encodeUtf8(u); }
+// 性能（2026-12-16 profile）：decodeUtf8 无 reserve 逐字 push_back 触发
+// vector 反复重分配（占 CPU 约 29%），encodeUtf8(cp) 每字造临时 string。
+// 本地等价实现：decode 先 reserve 字节数（码点数上界）一次分配，
+// 无效字节 -> U+FFFD 的口径与 utf8.cpp 逐字一致；encode 先算精确长度。
+U toU(const std::string& s) {
+  U out;
+  out.reserve(s.size());
+  for (size_t i = 0; i < s.size();) {
+    unsigned char c = static_cast<unsigned char>(s[i]);
+    if (c < 0x80) { out.push_back(c); i += 1; }
+    else if ((c & 0xE0) == 0xC0 && i + 1 < s.size()) {
+      out.push_back(((c & 0x1F) << 6) | (s[i + 1] & 0x3F)); i += 2;
+    } else if ((c & 0xF0) == 0xE0 && i + 2 < s.size()) {
+      out.push_back(((c & 0x0F) << 12) | ((s[i + 1] & 0x3F) << 6) | (s[i + 2] & 0x3F)); i += 3;
+    } else if ((c & 0xF8) == 0xF0 && i + 3 < s.size()) {
+      out.push_back(((c & 0x07) << 18) | ((s[i + 1] & 0x3F) << 12) |
+                    ((s[i + 2] & 0x3F) << 6) | (s[i + 3] & 0x3F)); i += 4;
+    } else { out.push_back(0xFFFD); i += 1; }
+  }
+  return out;
+}
+void appendCp(std::string& o, char32_t cp) {
+  if (cp < 0x80) o += static_cast<char>(cp);
+  else if (cp < 0x800) { o += char(0xC0 | (cp >> 6)); o += char(0x80 | (cp & 0x3F)); }
+  else if (cp < 0x10000) {
+    o += char(0xE0 | (cp >> 12)); o += char(0x80 | ((cp >> 6) & 0x3F));
+    o += char(0x80 | (cp & 0x3F));
+  } else {
+    o += char(0xF0 | (cp >> 18)); o += char(0x80 | ((cp >> 12) & 0x3F));
+    o += char(0x80 | ((cp >> 6) & 0x3F)); o += char(0x80 | (cp & 0x3F));
+  }
+}
+std::string toS(const U& u) {
+  size_t n = 0;
+  for (char32_t cp : u) n += cp < 0x80 ? 1 : cp < 0x800 ? 2 : cp < 0x10000 ? 3 : 4;
+  std::string o;
+  o.reserve(n);
+  for (char32_t cp : u) appendCp(o, cp);
+  return o;
+}
+// 严格 UTF-8（规范编码）判定：快路径 substr 与 decode->encode 往返等价的前提。
+// 非规范（无效字节/过长编码/代理项）一律走旧 decode 路径，行为不变。
+bool isCanonicalUtf8(const std::string& s) {
+  for (size_t i = 0; i < s.size();) {
+    unsigned char c = static_cast<unsigned char>(s[i]);
+    if (c < 0x80) { ++i; continue; }
+    auto cont = [&](size_t k) {
+      return i + k < s.size() &&
+             (static_cast<unsigned char>(s[i + k]) & 0xC0) == 0x80;
+    };
+    if (c >= 0xC2 && c <= 0xDF) {
+      if (!cont(1)) return false;
+      i += 2;
+    } else if (c >= 0xE0 && c <= 0xEF) {
+      if (!cont(1) || !cont(2)) return false;
+      unsigned char c1 = static_cast<unsigned char>(s[i + 1]);
+      if (c == 0xE0 && c1 < 0xA0) return false;        // 过长
+      if (c == 0xED && c1 > 0x9F) return false;        // 代理项
+      i += 3;
+    } else if (c >= 0xF0 && c <= 0xF4) {
+      if (!cont(1) || !cont(2) || !cont(3)) return false;
+      unsigned char c1 = static_cast<unsigned char>(s[i + 1]);
+      if (c == 0xF0 && c1 < 0x90) return false;        // 过长
+      if (c == 0xF4 && c1 > 0x8F) return false;        // > U+10FFFF
+      i += 4;
+    } else return false;
+  }
+  return true;
+}
 U subU(const U& u, size_t b, size_t e) {  // [b,e)
   if (b > u.size()) b = u.size();
   if (e > u.size()) e = u.size();
@@ -36,7 +103,38 @@ U trimU(const U& u) {
   while (e > b && isJsSpace(u[e - 1])) --e;
   return subU(u, b, e);
 }
-std::string trimJs(const std::string& s) { return toS(trimU(toU(s))); }
+// trim 快路径：规范 UTF-8 只扫两端码点、substr 切片，免整行 decode/encode；
+// 非规范输入走旧路径（decode 归一化口径不变）。
+std::string trimJs(const std::string& s) {
+  if (!isCanonicalUtf8(s)) return toS(trimU(toU(s)));
+  auto cpAt = [&](size_t i, size_t* len) -> char32_t {
+    unsigned char c = static_cast<unsigned char>(s[i]);
+    if (c < 0x80) { *len = 1; return c; }
+    if (c < 0xE0) { *len = 2; return ((c & 0x1F) << 6) | (s[i + 1] & 0x3F); }
+    if (c < 0xF0) {
+      *len = 3;
+      return ((c & 0x0F) << 12) | ((s[i + 1] & 0x3F) << 6) | (s[i + 2] & 0x3F);
+    }
+    *len = 4;
+    return ((c & 0x07) << 18) | ((s[i + 1] & 0x3F) << 12) |
+           ((s[i + 2] & 0x3F) << 6) | (s[i + 3] & 0x3F);
+  };
+  size_t b = 0, e = s.size();
+  while (b < e) {
+    size_t len = 0;
+    if (!isJsSpace(cpAt(b, &len))) break;
+    b += len;
+  }
+  while (e > b) {
+    size_t i = e - 1;
+    while (i > b && (static_cast<unsigned char>(s[i]) & 0xC0) == 0x80) --i;
+    size_t len = 0;
+    if (!isJsSpace(cpAt(i, &len))) break;
+    e = i;
+  }
+  if (b == 0 && e == s.size()) return s;
+  return s.substr(b, e - b);
+}
 bool isDigit(char32_t c) { return c >= '0' && c <= '9'; }
 bool isLatin(char32_t c) { return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z'); }
 bool isHan3400(char32_t c) { return c >= 0x3400 && c <= 0x9FFF; }  // §1.1/1.2 口径
@@ -57,45 +155,75 @@ U lowerU(const U& u) {
   for (auto& c : o) c = lowerCp(c);
   return o;
 }
-// 子串查找（needle 为 UTF-8 字面量）；ci=true 大小写不敏感。返回码点下标或 -1。
-int findSub(const U& hay, const std::string& needle, bool ci) {
-  U n = toU(needle);
-  if (n.empty()) return 0;
-  U h = ci ? lowerU(hay) : hay;
-  U nn = ci ? lowerU(n) : n;
-  if (nn.size() > h.size()) return -1;
-  for (size_t i = 0; i + nn.size() <= h.size(); ++i)
-    if (std::equal(nn.begin(), nn.end(), h.begin() + i)) return (int)i;
-  return -1;
-}
-bool contains(const U& hay, const std::string& needle, bool ci = false) {
-  return findSub(hay, needle, ci) >= 0;
-}
-bool startsWith(const U& u, const std::string& p, bool ci = false) {
-  U n = toU(p);
-  if (n.size() > u.size()) return false;
-  U a = ci ? lowerU(subU(u, 0, n.size())) : subU(u, 0, n.size());
-  U b = ci ? lowerU(n) : n;
-  return a == b;
-}
-// startsWith 的偏移版：不复制尾串（逐行首调用时 subU(u,i,size) 是 O(n^2)）。
-bool startsWithAt(const U& u, size_t pos, const std::string& p,
-                  bool ci = false) {
-  U n = toU(p);
-  if (pos > u.size() || n.size() > u.size() - pos) return false;
-  for (size_t k = 0; k < n.size(); ++k) {
+// 子串/前缀/后缀匹配（性能 2026-12-16）：旧实现每调用拷贝整行 hay 并
+// lowerU 小写化（lowerU 占 CPU 约 21%、startsWith 约 7%），needle 每次
+// decode 分配。现改为原地逐码点比较（ci 时两侧现折 lowerCp，口径不变），
+// needle 解到栈缓冲（超长才走 toU 分配）；词表类调用方另用预解码 U 版。
+struct NeedleBuf {
+  char32_t buf[128];
+  U heap;
+  const char32_t* p = buf;
+  size_t n = 0;
+  explicit NeedleBuf(const std::string& s) {
+    if (s.size() <= 128) {
+      for (size_t i = 0; i < s.size();) {
+        unsigned char c = static_cast<unsigned char>(s[i]);
+        if (c < 0x80) { buf[n++] = c; i += 1; }
+        else if ((c & 0xE0) == 0xC0 && i + 1 < s.size()) {
+          buf[n++] = ((c & 0x1F) << 6) | (s[i + 1] & 0x3F); i += 2;
+        } else if ((c & 0xF0) == 0xE0 && i + 2 < s.size()) {
+          buf[n++] = ((c & 0x0F) << 12) | ((s[i + 1] & 0x3F) << 6) | (s[i + 2] & 0x3F); i += 3;
+        } else if ((c & 0xF8) == 0xF0 && i + 3 < s.size()) {
+          buf[n++] = ((c & 0x07) << 18) | ((s[i + 1] & 0x3F) << 12) |
+                     ((s[i + 2] & 0x3F) << 6) | (s[i + 3] & 0x3F); i += 4;
+        } else { buf[n++] = 0xFFFD; i += 1; }
+      }
+    } else {
+      heap = toU(s);
+      p = heap.data();
+      n = heap.size();
+    }
+  }
+};
+bool eqAt(const U& u, size_t pos, const char32_t* n, size_t nn, bool ci) {
+  if (pos > u.size() || nn > u.size() - pos) return false;
+  for (size_t k = 0; k < nn; ++k) {
     char32_t a = u[pos + k], b = n[k];
     if (ci) { a = lowerCp(a); b = lowerCp(b); }
     if (a != b) return false;
   }
   return true;
 }
-bool endsWith(const U& u, const std::string& p, bool ci = false) {
-  U n = toU(p);
-  if (n.size() > u.size()) return false;
-  U a = ci ? lowerU(subU(u, u.size() - n.size(), u.size())) : subU(u, u.size() - n.size(), u.size());
-  U b = ci ? lowerU(n) : n;
-  return a == b;
+int findSubU(const U& hay, const char32_t* n, size_t nn, bool ci) {
+  if (nn == 0) return 0;
+  if (nn > hay.size()) return -1;
+  for (size_t i = 0; i + nn <= hay.size(); ++i)
+    if (eqAt(hay, i, n, nn, ci)) return (int)i;
+  return -1;
+}
+bool containsU(const U& hay, const U& n, bool ci = false) {
+  return findSubU(hay, n.data(), n.size(), ci) >= 0;
+}
+bool startsWithAtU(const U& u, size_t pos, const U& n, bool ci = false) {
+  return eqAt(u, pos, n.data(), n.size(), ci);
+}
+// 子串查找（needle 为 UTF-8 字面量）；ci=true 大小写不敏感。返回码点下标或 -1。
+int findSub(const U& hay, const std::string& needle, bool ci) {
+  NeedleBuf nb(needle);
+  return findSubU(hay, nb.p, nb.n, ci);
+}
+bool contains(const U& hay, const std::string& needle, bool ci = false) {
+  return findSub(hay, needle, ci) >= 0;
+}
+bool startsWith(const U& u, const std::string& p, bool ci = false) {
+  NeedleBuf nb(p);
+  return eqAt(u, 0, nb.p, nb.n, ci);
+}
+// startsWith 的偏移版：不复制尾串（逐行首调用时 subU(u,i,size) 是 O(n^2)）。
+bool startsWithAt(const U& u, size_t pos, const std::string& p,
+                  bool ci = false) {
+  NeedleBuf nb(p);
+  return eqAt(u, pos, nb.p, nb.n, ci);
 }
 std::vector<std::string> splitWs(const std::string& s) {  // JS split(/\s+/) 后滤空
   std::vector<std::string> out;
@@ -108,14 +236,29 @@ std::vector<std::string> splitWs(const std::string& s) {  // JS split(/\s+/) 后
   if (!cur.empty()) out.push_back(toS(cur));
   return out;
 }
+std::vector<std::string> splitWsU(const U& u) {
+  std::vector<std::string> out;
+  size_t b = 0;
+  for (size_t i = 0; i <= u.size(); ++i) {
+    if (i == u.size() || isJsSpace(u[i])) {
+      if (i > b) out.push_back(toS(subU(u, b, i)));
+      b = i + 1;
+    }
+  }
+  return out;
+}
 std::string joinStr(const std::vector<std::string>& v, const std::string& sep) {
   std::string o;
+  size_t total = 0;
+  for (auto& x : v) total += x.size() + sep.size();
+  o.reserve(total);
   for (size_t i = 0; i < v.size(); ++i) { if (i) o += sep; o += v[i]; }
   return o;
 }
 // JS replace(/ +/g," ")：只折半角空格串
 std::string collapseSpaces(const std::string& s) {
   std::string o;
+  o.reserve(s.size());
   bool prev = false;
   for (char c : s) {
     if (c == ' ' && prev) continue;
@@ -126,27 +269,34 @@ std::string collapseSpaces(const std::string& s) {
 }
 // §1.1-3 逐行空白归一：\t、全角空格 -> 半角，折连续空格，trim
 std::string normalizeLineWs(const std::string& raw) {
+  // 快路径：无 tab/全角空格/连续半角空格时归一恒等，只剩 trim（免 decode/encode）。
+  if (isCanonicalUtf8(raw) && raw.find(char(9)) == std::string::npos &&
+      raw.find("　") == std::string::npos &&
+      raw.find("  ") == std::string::npos)
+    return trimJs(raw);
   U u = toU(raw);
   for (auto& c : u) if (c == '\t' || c == 0x3000) c = ' ';
   return trimJs(collapseSpaces(toS(u)));
 }
-std::vector<std::string> splitLinesNorm(const std::string& text) {  // \r\n? -> \n 后 split
+std::vector<std::string> splitLinesNorm(const std::string& text) {
+  // 切片版：按 \r\n? / \n 位置 substr，免逐字节 append（语义同旧逐字版）。
   std::vector<std::string> out;
-  std::string cur;
+  size_t b = 0;
   for (size_t i = 0; i < text.size(); ++i) {
     char c = text[i];
-    if (c == '\r') {
-      out.push_back(cur); cur.clear();
-      if (i + 1 < text.size() && text[i + 1] == '\n') ++i;
-    } else if (c == '\n') { out.push_back(cur); cur.clear(); }
-    else cur += c;
+    if (c == char(13) || c == char(10)) {
+      out.push_back(text.substr(b, i - b));
+      if (c == char(13) && i + 1 < text.size() && text[i + 1] == char(10)) ++i;
+      b = i + 1;
+    }
   }
-  out.push_back(cur);
+  out.push_back(text.substr(b));
   return out;
 }
 // JS replace(/\n{3,}/g,"\n\n").replace(/^\n+|\n+$/g,"")
 std::string collapseNewlinesTrim(const std::string& s) {
   std::string o;
+  o.reserve(s.size());
   int run = 0;
   for (char c : s) {
     if (c == '\n') { if (++run <= 2) o += c; }
@@ -160,25 +310,53 @@ std::string collapseNewlinesTrim(const std::string& s) {
 // JS 三条去空格规则（§1.1-9）：A 类字符 + 单空格 + B 类字符（lookahead）-> 去空格，逐条顺序执行。
 // hanLo/hanHi 决定汉字范围：cleanLyrics/applyPunctSetting 用 3400-9fff，stripInlineNoise 用 一-鿿。
 std::string fixHanSpaces(const std::string& s, char32_t hanLo) {
+  // 无半角空格时三条规则恒等（规范 UTF-8 前提，免整串 decode/encode；
+  // stripInlineNoise 逐行调用时多数行无空格）。
+  if (s.find(' ') == std::string::npos && isCanonicalUtf8(s)) return s;
   auto isHanR = [&](char32_t c) { return c >= hanLo && c <= 0x9FFF; };
-  const U punctAfter = toU("，。；：！？、）】」』");
-  const U punctBefore = toU("，。；：！？、（【「『");
-  auto pass = [&](const std::string& in, int mode) {
-    U u = toU(in);
+  static const U punctAfter = toU("，。；：！？、）】」』");
+  static const U punctBefore = toU("，。；：！？、（【「『");
+  // 三遍在码点数组上顺序执行（旧版每遍 decode+encode 整串，现只各一次）。
+  U cur = toU(s);
+  for (int mode = 0; mode < 3; ++mode) {
     U o;
-    for (size_t i = 0; i < u.size();) {
+    o.reserve(cur.size());
+    for (size_t i = 0; i < cur.size();) {
       bool hit = false;
-      if (i + 2 < u.size() && u[i + 1] == ' ') {
-        if (mode == 0) hit = isHanR(u[i]) && isHanR(u[i + 2]);
-        if (mode == 1) hit = isHanR(u[i]) && inSet(u[i + 2], punctAfter);
-        if (mode == 2) hit = inSet(u[i], punctBefore) && isHanR(u[i + 2]);
+      if (i + 2 < cur.size() && cur[i + 1] == ' ') {
+        if (mode == 0) hit = isHanR(cur[i]) && isHanR(cur[i + 2]);
+        if (mode == 1) hit = isHanR(cur[i]) && inSet(cur[i + 2], punctAfter);
+        if (mode == 2) hit = inSet(cur[i], punctBefore) && isHanR(cur[i + 2]);
       }
-      if (hit) { o.push_back(u[i]); i += 2; }  // 跳过空格，下一字正常处理（链式去空格）
-      else { o.push_back(u[i]); ++i; }
+      if (hit) { o.push_back(cur[i]); i += 2; }
+      else { o.push_back(cur[i]); ++i; }
     }
-    return toS(o);
-  };
-  return pass(pass(pass(s, 0), 1), 2);
+    cur = std::move(o);
+  }
+  return toS(cur);
+}
+// 无分配逐码点扫描（decode 口径同 toU，含无效字节 -> U+FFFD）。
+template <typename F>
+void forEachCp(const std::string& s, F&& f) {
+  for (size_t i = 0; i < s.size();) {
+    unsigned char c = static_cast<unsigned char>(s[i]);
+    char32_t cp;
+    if (c < 0x80) { cp = c; i += 1; }
+    else if ((c & 0xE0) == 0xC0 && i + 1 < s.size()) {
+      cp = ((c & 0x1F) << 6) | (s[i + 1] & 0x3F); i += 2;
+    } else if ((c & 0xF0) == 0xE0 && i + 2 < s.size()) {
+      cp = ((c & 0x0F) << 12) | ((s[i + 1] & 0x3F) << 6) | (s[i + 2] & 0x3F); i += 3;
+    } else if ((c & 0xF8) == 0xF0 && i + 3 < s.size()) {
+      cp = ((c & 0x07) << 18) | ((s[i + 1] & 0x3F) << 12) |
+           ((s[i + 2] & 0x3F) << 6) | (s[i + 3] & 0x3F); i += 4;
+    } else { cp = 0xFFFD; i += 1; }
+    if (!f(cp)) return;
+  }
+}
+int countCpIf(const std::string& s, bool (*pred)(char32_t)) {
+  int n = 0;
+  forEachCp(s, [&](char32_t c) { if (pred(c)) ++n; return true; });
+  return n;
 }
 int countIfU(const U& u, bool (*pred)(char32_t)) {
   int n = 0;
@@ -186,8 +364,12 @@ int countIfU(const U& u, bool (*pred)(char32_t)) {
   return n;
 }
 bool hasLatinDigit(const std::string& s) {
-  for (char32_t c : toU(s)) if (isLatin(c) || isDigit(c)) return true;
-  return false;
+  bool found = false;
+  forEachCp(s, [&](char32_t c) {
+    if (isLatin(c) || isDigit(c)) { found = true; return false; }
+    return true;
+  });
+  return found;
 }
 void noteGarble(std::vector<GarbleHit>* g, const std::string& orig,
                 const std::string& removed, const std::string& result) {
@@ -283,16 +465,17 @@ const LabelWords kLabelWordsTable[] = {
 
 // ---------- §1.1-4 简谱行 isNotationLine（L3909-L3920）----------
 bool isNotationLine(const std::string& line) {
-U s;
-for (char32_t c: toU(line)) if (!isJsSpace(c)) s.push_back(c);
-if (s.empty()) return false;
-const U notation = toU("0123456789.·・'’-_—–=|/\\():：*×#");
-int cjk = 0, notn = 0;
-for (char32_t c: s) {
+static const U notation = toU("0123456789.·・'’-_—–=|/\\():：*×#");
+int cjk = 0, notn = 0, total = 0;
+forEachCp(line, [&](char32_t c) {
+if (isJsSpace(c)) return true;
+++total;
 if (isHan3400(c)) ++cjk;
 else if (inSet(c, notation)) ++notn;
-}
-double n = (double)s.size();
+return true;
+});
+if (total == 0) return false;
+double n = (double)total;
 return (cjk / n) < 0.35 && (notn / n) >= 0.5;
 }
 
@@ -304,6 +487,7 @@ return inSet(c, punct);
 }
 std::string stripPunct(const std::string& s) { // replace(PUNCT_RE,"").replace(/ +/g," ").trim()
 U o;
+o.reserve(s.size());
 for (char32_t c: toU(s)) if (!isPunctCp(c)) o.push_back(c);
 return trimJs(collapseSpaces(toS(o)));
 }
@@ -324,10 +508,11 @@ std::string normalizePinyinToken(const std::string& raw) { // L3938
 U u = lowerU(toU(raw));
 if (!u.empty() && u.back() >= '1' && u.back() <= '5') u.pop_back();
 std::string o;
+o.reserve(u.size());
 for (char32_t c: u) {
 char32_t m = c;
 for (auto& kv: kToneMap) if (kv.first == c) { m = kv.second; break;}
-o += encodeUtf8(m);
+appendCp(o, m);
 }
 return o;
 }
@@ -372,7 +557,12 @@ return true;
 
 namespace {
 std::string stripBracketPinyinFromLine(const std::string& line) { // L3965
-if (line.empty() || isLabelLine(trimJs(line))) return line;
+// 快路径：无括号时无论是否段落名结果都是原行（规范 UTF-8 前提），
+// 免逐行 isLabelLine 扫 113 词 + 整行 decode/encode。
+if (line.find('(') == std::string::npos &&
+line.find("（") == std::string::npos && isCanonicalUtf8(line))
+return line;
+if (line.empty() || isLabelLine(line)) return line;
 U u = toU(line);
 U o;
 bool changed = false;
@@ -423,15 +613,55 @@ return joinStr(lines, "\n");
 }
 
 // ---------- §1.8a 整行段落名 LABEL_RE（L10655）----------
+namespace {
+// 词表预解码（性能 2026-12-16）：旧版逐行对 113 个标签词逐个构造
+// std::string + decode + 拷贝前缀小写比较。现词表只解码一次（static），
+// 逐行原地比较 + 首码点快速拒绝（多数歌词行首字不在标签首字集）。
+// kind: 0 普通词 / 1 Pre[-\s]?Chorus / 2 [0-9]+절 / 3 ^桥$（仅 marker）
+struct DecodedWord { U u; int kind; };
+DecodedWord decodeWord(const std::string& w) {
+if (w == "Pre[-\\s]?Chorus" || w == "pre[-\\s]?chorus") return {U{}, 1};
+if (w == "[0-9]+절") return {U{}, 2};
+if (w == "^桥$") return {U{}, 3};
+return {toU(w), 0};
+}
+const std::vector<DecodedWord>& labelWordsDecoded() {
+static const std::vector<DecodedWord> table = [] {
+std::vector<DecodedWord> v;
+for (const char* w : kLabelWords) v.push_back(decodeWord(w));
+return v;
+}();
+return table;
+}
+} // namespace
+
 bool isLabelLine(const std::string& line) {
 U u = trimU(toU(line));
 size_t i = 0;
 if (i < u.size() && (u[i] == 0xFF08 || u[i] == '(' || u[i] == '[' || u[i] == 0x3010)) ++i;
 while (i < u.size() && isJsSpace(u[i])) ++i;
+if (i >= u.size()) return false;
+// 首码点快速拒绝：标签词首字（小写折叠）集合 + 数字（[0-9]+절）
+static const std::vector<char32_t> firstCps = [] {
+std::vector<char32_t> v;
+for (auto& dw : labelWordsDecoded()) {
+if (dw.kind == 1) v.push_back('p');
+else if (dw.kind == 0 && !dw.u.empty()) v.push_back(lowerCp(dw.u[0]));
+}
+std::sort(v.begin(), v.end());
+v.erase(std::unique(v.begin(), v.end()), v.end());
+return v;
+}();
+if (!isDigit(u[i]) &&
+!std::binary_search(firstCps.begin(), firstCps.end(), lowerCp(u[i])))
+return false;
+static const U nums = toU("一二三四五六七八九十");
+static const U kPre = toU("pre");
+static const U kChorus = toU("chorus");
+static const U kJeol = toU("절");
 // 词后须为：\s* [一二三四五六七八九十0-9]* \s* [）)\]】]? \s* [:：]? $
 auto tailOk = [&](size_t p) {
 while (p < u.size() && isJsSpace(u[p])) ++p;
-const U nums = toU("一二三四五六七八九十");
 while (p < u.size() && (inSet(u[p], nums) || isDigit(u[p]))) ++p;
 while (p < u.size() && isJsSpace(u[p])) ++p;
 if (p < u.size() && (u[p] == 0xFF09 || u[p] == ')' || u[p] == ']' || u[p] == 0x3011)) ++p;
@@ -439,24 +669,22 @@ while (p < u.size() && isJsSpace(u[p])) ++p;
 if (p < u.size() && (u[p] == ':' || u[p] == 0xFF1A)) ++p;
 return p == u.size();
 };
-U rest = subU(u, i, u.size());
-for (const char* w: kLabelWords) {
-std::string word = w;
-if (word == "Pre[-\\s]?Chorus") { // pre + 可选[-/空白] + chorus
-if (startsWith(rest, "pre", true)) {
-size_t p = 3;
-if (p < rest.size() && (rest[p] == '-' || isJsSpace(rest[p]))) ++p;
-if (startsWith(subU(rest, p, rest.size()), "chorus", true) && tailOk(i + p + 6)) return true;
+for (auto& dw : labelWordsDecoded()) {
+if (dw.kind == 1) { // pre + 可选[-/空白] + chorus
+if (startsWithAtU(u, i, kPre, true)) {
+size_t p = i + 3;
+if (p < u.size() && (u[p] == '-' || isJsSpace(u[p]))) ++p;
+if (startsWithAtU(u, p, kChorus, true) && tailOk(p + 6)) return true;
 }
 continue;
 }
-if (word == "[0-9]+절") {
-size_t p = 0;
-while (p < rest.size() && isDigit(rest[p])) ++p;
-if (p >= 1 && startsWith(subU(rest, p, rest.size()), "절") && tailOk(i + p + 1)) return true;
+if (dw.kind == 2) {
+size_t p = i;
+while (p < u.size() && isDigit(u[p])) ++p;
+if (p > i && startsWithAtU(u, p, kJeol) && tailOk(p + 1)) return true;
 continue;
 }
-if (startsWith(rest, word, true) && tailOk(i + toU(word).size())) return true;
+if (startsWithAtU(u, i, dw.u, true) && tailOk(i + dw.u.size())) return true;
 }
 return false;
 }
@@ -464,28 +692,45 @@ return false;
 // ---------- §1.8b markerClass / markerLang（L4303-L4351，子串匹配）----------
 namespace {
 // 词表中的特殊模式：pre[-\s]?chorus、^桥$、[0-9]+절；其余为大小写不敏感子串。
-bool markerWordHit(const U& t, const std::string& w) {
-if (w == "pre[-\\s]?chorus") {
+// 词表预解码一次（同 labelWordsDecoded 理由），逐行不再 decode 每个词。
+bool markerWordHit(const U& t, const DecodedWord& dw) {
+static const U kPre = toU("pre");
+static const U kChorus = toU("chorus");
+static const U kJeol = toU("절");
+static const U kBridge = toU("桥");
+if (dw.kind == 1) {
 for (size_t i = 0; i + 3 <= t.size(); ++i) {
-if (!startsWith(subU(t, i, t.size()), "pre", true)) continue;
+if (!startsWithAtU(t, i, kPre, true)) continue;
 size_t p = i + 3;
 if (p < t.size() && (t[p] == '-' || isJsSpace(t[p]))) ++p;
-if (startsWith(subU(t, p, t.size()), "chorus", true)) return true;
+if (startsWithAtU(t, p, kChorus, true)) return true;
 }
 return false;
 }
-if (w == "^桥$") return toS(t) == "桥";
-if (w == "[0-9]+절") {
+if (dw.kind == 3) return t == kBridge;
+if (dw.kind == 2) {
 for (size_t i = 0; i < t.size(); ++i) {
 if (!isDigit(t[i])) continue;
 size_t p = i;
 while (p < t.size() && isDigit(t[p])) ++p;
-if (startsWith(subU(t, p, t.size()), "절")) return true;
+if (startsWithAtU(t, p, kJeol)) return true;
 i = p - 1;
 }
 return false;
 }
-return contains(t, w, true);
+return containsU(t, dw.u, true);
+}
+struct DecodedMarkerGroup { const char* name; std::vector<DecodedWord> words; };
+template <typename Src>
+std::vector<DecodedMarkerGroup> decodeMarkerGroups(const Src& src,
+                                                   const char* Src::value_type::*nameField) {
+std::vector<DecodedMarkerGroup> out;
+for (auto& g : src) {
+DecodedMarkerGroup dg{g.*nameField, {}};
+for (auto& w : g.words) dg.words.push_back(decodeWord(w));
+out.push_back(std::move(dg));
+}
+return out;
 }
 } // namespace
 
@@ -493,9 +738,11 @@ std::string markerClass(const std::string& t0) {
 std::string t = trimJs(t0);
 U u = toU(t);
 if (u.empty() || u.size() > 24) return "";
-for (auto& cw: kMarkerClass)
-for (auto& w: cw.words)
-if (markerWordHit(u, w)) return cw.cls;
+static const std::vector<DecodedMarkerGroup> table =
+decodeMarkerGroups(kMarkerClass, &MarkerClassWords::cls);
+for (auto& cw : table)
+for (auto& w : cw.words)
+if (markerWordHit(u, w)) return cw.name;
 return "";
 }
 
@@ -503,10 +750,12 @@ std::string markerLang(const std::string& t0) {
 std::string t = trimJs(t0);
 if (t.empty()) return "";
 U u = toU(t);
-for (auto& lw: kMarkerLang)
-for (auto& w: lw.words)
-if (markerWordHit(u, w)) return lw.lang;
-if (contains(u, "vers", true) &&!contains(u, "verse", true)) return "sv"; // L4349
+static const std::vector<DecodedMarkerGroup> table =
+decodeMarkerGroups(kMarkerLang, &MarkerLangWords::lang);
+for (auto& lw : table)
+for (auto& w : lw.words)
+if (markerWordHit(u, w)) return lw.name;
+if (contains(u, "vers", true) && !contains(u, "verse", true)) return "sv"; // L4349
 return "en";
 }
 
@@ -575,12 +824,12 @@ if (i >= s.size() || s[i] < 'A' || s[i] > 'G') return false;
 if (i < s.size() && (s[i] == '#' || s[i] == 'b' || s[i] == 0x266F || s[i] == 0x266D)) ++i;
 static const char* quals[] = {"maj", "min", "dim", "aug", "sus", "add", "m"};
 for (const char* q: quals)
-if (startsWith(subU(s, i, s.size()), q)) { i += std::string(q).size(); break;}
+if (startsWithAt(s, i, q)) { i += std::string(q).size(); break;}
 int digits = 0;
 while (i < s.size() && isDigit(s[i]) && digits < 2) { ++i; ++digits;}
 static const char* alts[] = {"b5", "#5", "b9", "#9", "6/9", "alt"};
 for (const char* a: alts)
-if (startsWith(subU(s, i, s.size()), a)) { i += std::string(a).size(); break;}
+if (startsWithAt(s, i, a)) { i += std::string(a).size(); break;}
 if (i < s.size() && s[i] == '/') {
 ++i;
 if (i >= s.size() || s[i] < 'A' || s[i] > 'G') return false;
@@ -604,51 +853,67 @@ return false;
 }
 
 bool isChordLine(const std::string& line) { // L4170
+// 单次 decode 全程复用（旧版 encode->trim->decode->split 再 decode 共四趟）。
 U u = toU(line);
 for (auto& c: u)
 if (c == '(' || c == ')' || c == 0xFF08 || c == 0xFF09 || c == 0x3010 || c == 0x3011 ||
 c == '[' || c == ']')
 c = ' ';
-std::string s = trimJs(toS(u));
-if (s.empty()) return false;
-if (countIfU(toU(s), isHan3400) > 2) return false;
-auto toks = splitWs(s);
+U t = trimU(u);
+if (t.empty()) return false;
+if (countIfU(t, isHan3400) > 2) return false;
+auto toks = splitWsU(t);
 if (toks.empty()) return false;
 int chord = 0;
-for (auto& t: toks) if (isChordToken(t)) ++chord;
-if (toks.size() == 1) return chord == 1 && toU(s).size() <= 7;
+for (auto& tok: toks) if (isChordToken(tok)) ++chord;
+if (toks.size() == 1) return chord == 1 && t.size() <= 7;
 return chord >= 2 && (double)chord / (double)toks.size() >= 0.7;
 }
 
 // ---------- §1.6 谱头/乱码行（L4183-L4264）----------
-int cjkCount(const std::string& s) { return countIfU(toU(s), isCjk);}
+int cjkCount(const std::string& s) { return countCpIf(s, isCjk); }
 
-bool isGibberishLine(const std::string& line) { // L4189
-std::string s = trimJs(line);
-if (s.empty()) return false;
-U noSpace;
-for (char32_t c: toU(s)) if (!isJsSpace(c)) noSpace.push_back(c);
-int cjk = countIfU(noSpace, isCjk);
-int latin = countIfU(noSpace, isLatin);
-int digit = countIfU(noSpace, isDigit);
-if (!latin &&!digit) return false;
+namespace {
+// 已 trim 的码点版（isSheetInfoLine 复用其 u，免重复 trim/decode）。
+bool gibberishTrimmed(const U& u) {
+if (u.empty()) return false;
+int cjk = 0, latin = 0, digit = 0, noSpace = 0;
+for (char32_t c: u) {
+if (isJsSpace(c)) continue;
+++noSpace;
+if (isCjk(c)) ++cjk;
+else if (isLatin(c)) ++latin;
+else if (isDigit(c)) ++digit;
+}
+if (!latin && !digit) return false;
 if (cjk == 0) {
-if (digit > 0 && latin > 0 && noSpace.size() <= 26) return true;
-U u = toU(s);
-bool allUpper =!u.empty() && u[0] >= 'A' && u[0] <= 'Z';
+if (digit > 0 && latin > 0 && noSpace <= 26) return true;
+bool allUpper = u[0] >= 'A' && u[0] <= 'Z';
 for (size_t i = 1; i < u.size() && allUpper; ++i)
 if (!((u[i] >= 'A' && u[i] <= 'Z') || isDigit(u[i]) || isJsSpace(u[i]))) allUpper = false;
-if (allUpper && latin >= 4 && noSpace.size() <= 22) return true;
+if (allUpper && latin >= 4 && noSpace <= 22) return true;
 }
 if (cjk <= 2 && latin >= 4 && digit >= 1) return true;
 return false;
 }
+} // namespace
+
+bool isGibberishLine(const std::string& line) { // L4189
+return gibberishTrimmed(trimU(toU(line)));
+}
 
 namespace {
-bool endsWithCredit(const U& u) { // (词|曲|编曲|演唱)\s*$
-U t = u;
-while (!t.empty() && isJsSpace(t.back())) t.pop_back();
-return endsWith(t, "词") || endsWith(t, "曲") || endsWith(t, "编曲") || endsWith(t, "演唱");
+bool endsWithCredit(const U& u) {
+static const U kCi = toU("词");
+static const U kQu = toU("曲");
+static const U kBianQu = toU("编曲");
+static const U kYanChang = toU("演唱");
+size_t e = u.size();
+while (e > 0 && isJsSpace(u[e - 1])) --e;
+auto ends = [&](const U& n) {
+return e >= n.size() && eqAt(u, e - n.size(), n.data(), n.size(), false);
+};
+return ends(kCi) || ends(kQu) || ends(kBianQu) || ends(kYanChang);
 }
 bool hasYear(const U& u) { // (19|20)[0-9]{2}
 for (size_t i = 0; i + 3 < u.size(); ++i)
@@ -669,9 +934,8 @@ return false;
 } // namespace
 
 bool isSheetInfoLine(const std::string& line) { // L4204
-std::string s = trimJs(line);
-if (s.empty()) return false;
-U u = toU(s);
+U u = trimU(toU(line));
+if (u.empty()) return false;
 // 速度标记 ^[♩♪=\s]*[=＝]\s*[0-9]{2,3}\s*$
 {
 size_t i = 0;
@@ -716,7 +980,8 @@ if (endsWithCredit(u) && u.size() <= 24) return true;
 static const char* heads[] = {"编曲", "演唱", "作词", "作曲", "制作人", "制作", "出品", "词", "曲"};
 for (const char* h: heads) {
 if (!startsWith(u, h)) continue;
-size_t p = toU(h).size();
+size_t p = 0;
+forEachCp(h, [&](char32_t) { ++p; return true; });
 while (p < u.size() && isJsSpace(u[p])) ++p;
 if (p < u.size() && (u[p] == ':' || u[p] == 0xFF1A)) return true;
 }
@@ -735,8 +1000,8 @@ for (size_t i = 0; i + 1 < u.size(); ++i)
 if (isLatin(u[i]) && isLatin(u[i + 1])) latin2 = true;
 if (latin2 || endsWithCredit(u)) return true;
 }
-if (contains(u, "原调") && cjkCount(s) <= 3) return true;
-if (isGibberishLine(s)) return true;
+if (contains(u, "原调") && countIfU(u, isCjk) <= 3) return true;
+if (gibberishTrimmed(u)) return true;
 // 经文出处：含 数字:数字，剥掉引用与标点后剩余 <=3
 bool hasRef = false;
 for (size_t i = 0; i < u.size() &&!hasRef; ++i) {
@@ -754,7 +1019,7 @@ i = p - 1;
 }
 if (hasRef) {
 // 删除 [^\s,，、;；:：0-9\-–~～]?\s*[0-9]+\s*[:：]\s*[0-9]+(\s*[-–~～]\s*[0-9]+)?
-const U excl = toU(",，、;；:：-–~～");
+static const U excl = toU(",，、;；:：-–~～");
 auto tryMatch = [&](size_t start, bool withHead, size_t* endOut) {
 size_t p = start;
 if (withHead) {
@@ -792,7 +1057,7 @@ if (tryMatch(i, true, &end) || tryMatch(i, false, &end)) { i = end; continue;}
 rest.push_back(u[i]);
 ++i;
 }
-const U drop = toU("（）()，、,;；");
+static const U drop = toU("（）()，、,;；");
 int remain = 0;
 for (char32_t c: rest) if (!isJsSpace(c) &&!inSet(c, drop)) ++remain;
 if (remain <= 3) return true;
@@ -818,7 +1083,8 @@ size_t p = 0;
 while (p < u.size() && isDigit(u[p])) ++p;
 if (p < 2 || p > 3) return false;
 if (p >= u.size() ||!isHan3400(u[p])) return false;
-int n = std::stoi(toS(subU(u, 0, p)));
+int n = 0;
+for (size_t k = 0; k < p; ++k) n = n * 10 + (int)(u[k] - '0');
 if (n < 40 || n > 240) return false;
 for (char32_t c: u)
 if (c == 0x3002 || c == 0xFF0C || c == 0xFF01 || c == 0xFF1F || c == 0xFF1B || c == 0x3001)
@@ -878,47 +1144,61 @@ return out;
 
 // ---------- §1.3 按标点断句（L4040-L4076）----------
 namespace {
-std::vector<std::string> splitAtPunct(const std::string& s, const U& punct) {
-std::vector<std::string> segs;
-U cur;
-for (char32_t c: toU(s)) {
-cur.push_back(c);
-if (inSet(c, punct)) { segs.push_back(toS(cur)); cur.clear();}
+// 按标点切分返回码点区间 [b,e)（含标点本身），免每段 toS/trimJs/decode 往返。
+std::vector<std::pair<size_t, size_t>> splitRangesAtPunct(const U& u, size_t b,
+                                                          size_t e, const U& punct) {
+std::vector<std::pair<size_t, size_t>> segs;
+size_t cur = b;
+for (size_t i = b; i < e; ++i) {
+if (inSet(u[i], punct)) { segs.push_back({cur, i + 1}); cur = i + 1; }
 }
-if (!cur.empty()) segs.push_back(toS(cur));
+if (cur < e) segs.push_back({cur, e});
 return segs;
+}
+std::string trimmedRange(const U& u, size_t b, size_t e) {
+while (b < e && isJsSpace(u[b])) ++b;
+while (e > b && isJsSpace(u[e - 1])) --e;
+return toS(subU(u, b, e));
 }
 } // namespace
 
 std::vector<std::string> splitLongLineByPunct(const std::string& line) {
-if (trimJs(line).empty() || isLabelLine(trimJs(line))) return {line};
+std::string t = trimJs(line);
+if (t.empty() || isLabelLine(t)) return {line};
+static const U strong = toU("。；！？");
+static const U weakPunct = toU("，、,");
+static const U drop = toU("，。；！？、");
+U u = toU(line);
 std::vector<std::string> out;
-for (auto& seg: splitAtPunct(line, toU("。；！？"))) {
+for (auto& seg : splitRangesAtPunct(u, 0, u.size(), strong)) {
 int coreLen = 0;
-const U drop = toU("，。；！？、");
-for (char32_t c: toU(seg)) if (!isJsSpace(c) &&!inSet(c, drop)) ++coreLen;
-auto weak = splitAtPunct(seg, toU("，、,"));
+for (size_t i = seg.first; i < seg.second; ++i)
+if (!isJsSpace(u[i]) && !inSet(u[i], drop)) ++coreLen;
+auto weak = splitRangesAtPunct(u, seg.first, seg.second, weakPunct);
 if (weak.size() >= 2 && coreLen >= 28) {
-for (auto& w: weak) if (!trimJs(w).empty()) out.push_back(trimJs(w));
-} else if (!trimJs(seg).empty()) out.push_back(trimJs(seg));
+for (auto& w : weak) {
+std::string tw = trimmedRange(u, w.first, w.second);
+if (!tw.empty()) out.push_back(std::move(tw));
 }
-return out.empty()? std::vector<std::string>{line}: out;
+} else {
+std::string ts = trimmedRange(u, seg.first, seg.second);
+if (!ts.empty()) out.push_back(std::move(ts));
+}
+}
+return out.empty() ? std::vector<std::string>{line} : out;
 }
 
 std::vector<std::string> splitLineByStrongPunct(const std::string& line) {
-if (trimJs(line).empty() || isLabelLine(trimJs(line))) return {line};
+std::string t = trimJs(line);
+if (t.empty() || isLabelLine(t)) return {line};
+static const U strong = toU("。；！？");
+U u = toU(line);
 std::vector<std::string> out;
-U cur;
-const U strong = toU("。；！？");
-for (char32_t c: toU(line)) {
-cur.push_back(c);
-if (inSet(c, strong)) {
-if (!trimJs(toS(cur)).empty()) out.push_back(trimJs(toS(cur)));
-cur.clear();
+for (auto& seg : splitRangesAtPunct(u, 0, u.size(), strong)) {
+std::string ts = trimmedRange(u, seg.first, seg.second);
+if (!ts.empty()) out.push_back(std::move(ts));
 }
-}
-if (!trimJs(toS(cur)).empty()) out.push_back(trimJs(toS(cur)));
-return out.empty()? std::vector<std::string>{line}: out;
+return out.empty() ? std::vector<std::string>{line} : out;
 }
 
 // ---------- §1.8c markerInLine（L4430-L4460）----------
@@ -948,17 +1228,19 @@ break; // JS 只取第一个括号匹配，分类为空就不再试后面的括�
 static const char* kws[] = {"pre-chorus", "pre chorus", "prechorus", "chorus",
 "refrain", "verse", "bridge", "intro", "outro"};
 int bestPos = -1;
+size_t bestKwLen = 0;
 std::string bestKw;
 for (const char* kw: kws) {
 int p = findSub(u, kw, true);
 if (p < 0) continue;
 if (bestPos < 0 || p < bestPos || (p == bestPos && std::string(kw).size() > bestKw.size())) {
 bestPos = p;
-bestKw = toS(subU(u, p, p + toU(kw).size())); // 保留原文大小写/分隔符
+bestKwLen = std::string(kw).size(); // kw 全 ASCII，字节数=码点数
+bestKw = toS(subU(u, p, p + bestKwLen)); // 保留原文大小写/分隔符
 }
 }
 if (bestPos >= 0 &&!markerClass(bestKw).empty()) {
-size_t kwLen = toU(bestKw).size();
+size_t kwLen = bestKwLen;
 U restU = subU(u, 0, bestPos);
 U tail = subU(u, bestPos + kwLen, u.size());
 restU.insert(restU.end(), ' ');
@@ -995,12 +1277,13 @@ if (!lg.empty()) return lg;
 }
 long han = 0, kana = 0, hangul = 0, latin = 0;
 for (auto& l: lines)
-for (char32_t c: toU(l)) {
+forEachCp(l, [&](char32_t c) {
 if (isHan3400(c)) ++han;
 if (c >= 0x3040 && c <= 0x30FF) ++kana;
 if ((c >= 0xAC00 && c <= 0xD7AF) || (c >= 0x1100 && c <= 0x11FF)) ++hangul;
 if (isLatin(c)) ++latin;
-}
+return true;
+});
 if (han >= kana && han >= hangul && han >= latin) return "zh";
 if (kana >= hangul && kana >= latin) return "ja";
 if (hangul >= latin) return "ko";
@@ -1010,7 +1293,7 @@ return "zh";
 
 // ---------- §1.10 结构推断（L4287、L4471-L4566、L4856-L4926）----------
 int sharedPrefixCount(const std::string& a, const std::string& b) {
-const U drop = toU("，。；：！？、,.!?;:'\"“”‘’（）()");
+static const U drop = toU("，。；：！？、,.!?;:'\"“”‘’（）()");
 auto clean = [&](const std::string& s) {
 U o;
 for (char32_t c: toU(s)) if (!isJsSpace(c) &&!inSet(c, drop)) o.push_back(c);
@@ -1234,17 +1517,19 @@ std::string cleanLyrics(const std::string& text, const CleanOptions& opt,
   // 2) 先按标点断句
   std::vector<std::string> lines;
   for (auto& l : splitLinesNorm(t))
-    for (auto& p : splitLongLineByPunct(l)) lines.push_back(p);
+    for (auto& p : splitLongLineByPunct(l)) lines.push_back(std::move(p));
   std::vector<std::string> out;
-  const U edgeSet = toU("0123456789.·・'’-_—–=|/\\():：*");
+  out.reserve(lines.size());
+  static const U edgeSet = toU("0123456789.·・'’-_—–=|/\\():：*");
   for (auto& raw : lines) {
     // 3) 逐行空白归一
     std::string line = normalizeLineWs(raw);
     // 4) 删简谱数字行
     if (!line.empty() && opt.optNotation && isNotationLine(line)) continue;
     // 5) 删和弦行/谱头行
-    if (!line.empty() && opt.optChords && (isChordLine(line) || isSheetInfoLine(line))) {
-      if (cjkCount(line) >= 4 && !isChordLine(line) && countIfU(toU(line), isLatin) > 0 &&
+    bool chordLine = !line.empty() && opt.optChords && isChordLine(line);
+    if (chordLine || (!line.empty() && opt.optChords && isSheetInfoLine(line))) {
+      if (cjkCount(line) >= 4 && !chordLine && countCpIf(line, isLatin) > 0 &&
           isGibberishLine(line))
         noteGarble(&hits, line, line, "");
       continue;
@@ -1270,20 +1555,22 @@ std::string cleanLyrics(const std::string& text, const CleanOptions& opt,
     for (auto& l : out)
       if (!l.empty() && cjkCount(l) >= 3) l = stripInlineNoise(l, &hits);
     std::vector<std::string> kept;
+    kept.reserve(out.size());
     for (auto& l : out) {
       bool drop = false;
-      if (!l.empty() && !isLabelLine(l) && cjkCount(l) <= 2 && hasLatinDigit(l)) {
+      int cjk = l.empty() ? 0 : cjkCount(l);
+      if (!l.empty() && cjk <= 2 && !isLabelLine(l) && hasLatinDigit(l)) {
         bool hasNoise = false;
         for (auto& tok : splitWs(l))
-          if (isChordToken(tok) || countIfU(toU(tok), isDigit) > 0) hasNoise = true;
+          if (isChordToken(tok) || countCpIf(tok, isDigit) > 0) hasNoise = true;
         if (hasNoise) {
-          if (cjkCount(l) > 0) noteGarble(&hits, l, l, "");
+          if (cjk > 0) noteGarble(&hits, l, l, "");
           drop = true;
         }
       }
-      if (!drop) kept.push_back(l);
+      if (!drop) kept.push_back(std::move(l));
     }
-    out = kept;
+    out = std::move(kept);
     // 谱头清除：锚点之前的谱头/乱码/关键词/短碎行删，段落名行保留
     int anchorIdx = -1;
     for (size_t i = 0; i < out.size(); ++i) {
@@ -1304,7 +1591,7 @@ std::string cleanLyrics(const std::string& text, const CleanOptions& opt,
           continue;
         keptOut.push_back(l);
       }
-      out = keptOut;
+      out = std::move(keptOut);
     }
   }
   std::string res = joinStr(out, "\n");
@@ -1578,7 +1865,7 @@ ParsedSubtitles parseSubtitles(const std::string& text) {  // L4790-L4853
       U u = toU(ln);
       // /\[ti:\s*([^\]]*)\]/i
       for (size_t i = 0; i < u.size(); ++i) {
-        if (!startsWith(subU(u, i, u.size()), "[ti:", true)) continue;
+        if (!startsWithAt(u, i, "[ti:", true)) continue;
         size_t q = i + 4;
         while (q < u.size() && isJsSpace(u[q])) ++q;
         size_t r = q;
@@ -1589,7 +1876,7 @@ ParsedSubtitles parseSubtitles(const std::string& text) {  // L4790-L4853
       }
       // /\[offset:\s*(-?[0-9]+)\]/i
       for (size_t i = 0; i < u.size(); ++i) {
-        if (!startsWith(subU(u, i, u.size()), "[offset:", true)) continue;
+        if (!startsWithAt(u, i, "[offset:", true)) continue;
         size_t q = i + 8;
         while (q < u.size() && isJsSpace(u[q])) ++q;
         bool neg = q < u.size() && u[q] == '-';
@@ -1740,6 +2027,7 @@ OrganizeResult organizeLyrics(const std::string& text, const CleanOptions& opt) 
     if (line.find("-->") != std::string::npos) continue;
     // 行首 LRC 时间标签（可多个）：^(\[[0-9]{1,2}:[0-9]{2}([.:][0-9]{1,3})?\]\s*)+
     for (;;) {
+      if (line.empty() || line[0] != '[') break;
       U u = toU(line);
       size_t p = 0;
       auto digits = [&](size_t min, size_t max) {
@@ -1874,7 +2162,7 @@ OrganizeResult organizeSheetLyrics(const std::string& text, const CleanOptions& 
         while (p < u.size() && isJsSpace(u[p])) ++p;
         if (p < u.size() && u[p] >= 'A' && u[p] <= 'G') ++p;
         while (p < u.size() && isJsSpace(u[p])) ++p;
-        if (startsWith(subU(u, p, u.size()), "原调")) {
+        if (startsWithAt(u, p, "原调")) {
           size_t e = p + 2;
           while (e < u.size() && isJsSpace(u[e])) ++e;
           if (e == u.size()) found = toS(subU(u, 0, tl));
@@ -1902,7 +2190,7 @@ OrganizeResult organizeSheetLyrics(const std::string& text, const CleanOptions& 
     }
     if (isSheetInfoLine(line) || isChordLine(line) || isNotationLine(line)) {
       ++removed;
-      if (cjkCount(line) >= 4 && !isChordLine(line) && countIfU(toU(line), isLatin) > 0 &&
+      if (cjkCount(line) >= 4 && !isChordLine(line) && countCpIf(line, isLatin) > 0 &&
           isGibberishLine(line))
         noteGarble(&hits, line, line, "");
       continue;
@@ -1943,7 +2231,7 @@ OrganizeResult organizeSheetLyrics(const std::string& text, const CleanOptions& 
                   !(tu.size() && (tu.back() == 0x3002 || tu.back() == 0xFF01 || tu.back() == 0xFF1F));
     if (isFrag && prev >= 0 && !merged[prev].prefixHead) {
       U pu = trimU(toU(merged[prev].text));
-      const U endPunct = toU("，。；！？、");
+      static const U endPunct = toU("，。；！？、");
       if (!pu.empty() && inSet(pu.back(), endPunct)) {
         merged.push_back({"line", "", it.text, true});  // 暂存为下一行前缀
         continue;
@@ -1968,7 +2256,7 @@ OrganizeResult organizeSheetLyrics(const std::string& text, const CleanOptions& 
       for (int hi = 0; hi < anchorPos; ++hi) {
         auto& hit = items[hi];
         if (hit.kind == "line" && !hit.text.empty() && cjkCount(hit.text) >= 4 &&
-            countIfU(toU(hit.text), isLatin) > 0 && !isChordLine(hit.text))
+            countCpIf(hit.text, isLatin) > 0 && !isChordLine(hit.text))
           noteGarble(&hits, hit.text, hit.text, "");
       }
       std::vector<Item> headItems;

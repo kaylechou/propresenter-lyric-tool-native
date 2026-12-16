@@ -1,6 +1,89 @@
 # CHANGELOG
 
 ## 0.1.0-dev（2026-12-16，未发版）
+- [clean] 清理逐行管线性能优化（2026-12-16）：依据 perf-stability
+  基准（12000 行 cleanLyrics 约 1.06s、约 90–115µs/行线性高常数）与
+  gprof profile（vector 重分配 29%、lowerU 整行拷贝小写 21%、
+  decodeUtf8 17%、startsWith 7%；无 std::regex，热点是逐行反复
+  decode/拷贝）。只改 core/src/clean.cpp、行为不变：contains/
+  startsWith/findSub 原地逐码点比较（ci 现折 lowerCp）+ needle 栈缓冲
+  解码，免整行拷贝/lowerU；标签词表 113 词与 markerClass/markerLang
+  词表预解码一次 + isLabelLine 首码点快速拒绝；本地 toU reserve 一次
+  分配、toS 精确长度 encode（无效字节口径同 utf8.cpp）；trimJs/
+  normalizeLineWs/fixHanSpaces/stripBracketPinyin 规范 UTF-8 快路径
+  （非规范输入走旧 decode 路径）；isChordLine/isSheetInfoLine/
+  isGibberishLine/isNotationLine 单次 decode 复用、断句改码点区间、
+  静态字符集、joinStr/splitLinesNorm 切片与 reserve、cleanLyrics
+  逐行判定结果缓存。验证（独立构建目录 build-cleanperf，Release，
+  同机同输入 perf_bench 大文本 12000 行）：cleanLyrics
+  1045.8→50.2ms（87.7→5.2µs/行，中位 7 次）、organizeLyrics
+  1364.5→42.3ms、organizeSheetLyrics 1359.9→90.9ms；三入口输出
+  字节数与 FNV 哈希优化前后一致。ctest -L 'clean|connection' 6/6
+  （clean_align 217 checks 0 failures，断言未改）+ -L core-smoke
+  1/1；fuzz clean 批 14 例 0 fails。未验：Win/Mac 真机构建（纯
+  core C++17、无平台代码）；findChorus 大输入 join 键未动（不在
+  本基准路径，重复段推断大文本另议）。
+- [services]/[release-draft] 更新/反馈接线准备 + 0.1.0 发版说明草稿
+  （2026-12-16）：依据 ARCHITECTURE §6/§9 网络口径（直连优先、备用
+  线路兜底、401 不回退、生产端点不写死 core）与本仓已建
+  kaylechou/propresenter-lyric-tool-native。core services 新增纯函数：
+  defaultUpdateRepo/defaultUpdateConfig（默认仓库、备用基址注入）、
+  UpdateConfig.platform + selectReleaseAssetUrl（平台附件优先、无匹配
+  退首个兼容旧行为）、parseUpdateReleaseJson（checkForUpdate 与 app
+  异步共用同一解析口径）、buildGithubIssueUrl/buildFeedbackIssuePayload
+  （[分类] 标题前缀、版本/平台/语言页脚、RFC3986 编码；contact 不进
+  公开 Issue，隐私优先；app 内无 token 不 POST API）。app 新增
+  mainwindow_services.cpp：帮助菜单检查更新走异步 Qt Network（不阻塞
+  UI、防连点、15s 整腿超时，状态栏报新版+版本+发布链接/已最新/失败），
+  版本单一来源 CMake PROJECT_VERSION 经 LYRICTOOL_VERSION 编译定义
+  注入（fallback 0.1.0-dev），备用线路基址经环境变量
+  LYRICTOOL_UPDATE_BACKUP_API / QSettings 键 tqQtUpdateBackupApi 注入
+  （默认空）；意见反馈对话框（分类/标题/描述/可选联系方式，校验不过
+  保留输入）组装 Issue 预填 URL 经浏览器打开。i18n_bind 新增 16 条
+  qt.* 五语文案。测试：test_services 新增默认配置/平台附件/发布解析/
+  Issue URL 编码（中文/换行/&/#）/校验门/联系方式排除断言，
+  test_connection 新增版本/objectName/反馈对话框构造断言（不打开
+  浏览器）；独立构建目录 build-services 全量构建通过，
+  ctest -L 'services|connection' 3/3（services 6042 checks 0 failures，
+  connection/translate 同过）。[release-draft] 新增
+  RELEASE_NOTES_0.1.0.md 草稿（未发布）：0.1.0 测试版版本号提案、
+  功能摘要、产物命名、未签名打开说明（Win SmartScreen/Mac
+  Gatekeeper+xattr）、OCR 待 CI 验证措辞、已知未验证项、反馈走
+  Issues、检查更新说明；RELEASE_CHECKLIST 第 4/7/10 节状态同步
+  （接线已备、版本草稿待用户、反馈渠道已备）。未验：Win/Mac 真机、
+  ProPresenter/PowerPoint/WPS 真机、搜索/翻译真实接口、OCR 真实
+  歌谱、更新真实端点（首个 Release 后才能端到端验）、反馈预填页
+  真机打开形态；未发版、未推送。
+- [ocr-ci] OCR 随包进 CI 产物（2026-12-16）：依据 OCR_PACKAGING.md
+  布局与 resolveTesseract 解析（Win ocr/tesseract.exe+DLL、
+  Mac Resources/ocr/bin/tesseract）、用户钉版（tesseract 5.5.3
+  官方 Win 安装包资产、tessdata_fast commit 8741641…）。
+  改动：workflow 两 job 在 configure 前生成 ocr/（actions/cache
+  按脚本+workflow 哈希缓存，冒烟不跳过）——Win 解压官方安装包
+  （7z 优先、静默安装兜底，大小断言 26,573,224 B）取 exe+DLL；
+  Mac 因 Homebrew bottle arm64-only 改钉版源码逐架构静态构建
+  （leptonica 1.87.0 + libpng 1.6.44/libjpeg-turbo 3.0.4/
+  libtiff 4.7.0/libwebp 1.4.0，SIMD 关）lipo universal，
+  无 dylib/rpath；双平台抓 chi_sim+eng（sha256 打印 CI 日志，
+  待首跑回填文档）与 LICENSE-tesseract/leptonica/tessdata
+  （编解码库许可证 best-effort）。新脚本 tools/ci/ 四件
+  （build_ocr_windows.ps1/build_ocr_macos.sh/fetch_ocr_data.py/
+  make_ocr_smoke_image.py）。app/CMakeLists.txt：Mac ocr 落点
+  MacOS/ocr 改 Contents/Resources/ocr、USE_SOURCE_PERMISSIONS
+  保执行位、install 顺序 ocr→ad-hoc 签 ocr 二进制→macdeployqt
+  封存 bundle。.gitignore 加 ocr/（CI 生成、不入仓）。
+  CI 校验：--version/--list-langs/HELLO 真 OCR 冒烟（源码树与
+  解压包内各一遍）、zip 内 OCR 件逐个非空、Mac 执行位+双架构+
+  签名校验、产物与 ocr 体积打印。文档同步 OCR_PACKAGING.md
+  （CI 生成节/未验证项）、PACKAGING.md、RELEASE_CHECKLIST.md §5。
+  本机验证：YAML 解析、bash -n（脚本+workflow 内嵌）、python
+  编译与包校验逻辑假包模拟（正/负例）、独立构建目录
+  build-ocrci configure 成功且 ocr install 规则生成核查、
+  同一 install 规则最小工程实测执行位保留（假 ocr 已删；
+  本机全量构建未跑）；pwsh 本机无、只做人工语法核对。未验：
+  CI 首跑（Win 解压形态、Mac 交叉静态构建、抓取与冒烟）、
+  Win/Mac 真机与 Intel 切片实跑；已知缺口 Mac gif OCR 不支持
+  （未编 giflib）。未推送。
 - [repo] 建 GitHub 仓库 propresenter-lyric-tool-native（公开）并首次推送
   Qt 工程、跑 Win/Mac CI 首跑（2026-12-16 用户批准）：推送前全仓查
   密钥/隐私（无 token/密码/邮箱；UUID 仅 ProPresenter 转场 render_id；

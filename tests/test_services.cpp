@@ -204,6 +204,123 @@ int main() {
     CHECK(!r2.ok && n == 0);  // 端点未配置不发
   }
 
+  // ---- 默认更新配置 / 平台附件选择 / 发布 JSON 解析 ----------------------
+  {
+    auto d = defaultUpdateConfig(" 0.1.0 ", "windows");
+    CHECK_EQ(d.repo, std::string("kaylechou/propresenter-lyric-tool-native"));
+    CHECK_EQ(defaultUpdateRepo(), d.repo);
+    CHECK_EQ(d.currentVersion, std::string("0.1.0"));
+    CHECK_EQ(d.directApiBase, std::string("https://api.github.com"));
+    CHECK(d.backupApiBase.empty());  // 备用线路默认不配置，app 注入
+    CHECK_EQ(d.platform, std::string("windows"));
+    auto d2 = defaultUpdateConfig("0.1.0", "macos",
+                                  " https://backup.example.invalid ");
+    CHECK_EQ(d2.backupApiBase,
+             std::string("https://backup.example.invalid"));
+  }
+  {
+    std::vector<ReleaseAsset> assets = {
+        {"ProPagesToolNative-0.2.0-macos-universal.zip",
+         "https://example.invalid/mac.zip"},
+        {"ProPagesToolNative-0.2.0-windows-x64.exe",
+         "https://example.invalid/win.exe"},
+        {"checksums.txt", "https://example.invalid/sums.txt"}};
+    // 平台匹配优先于顺序；无提示/无匹配退回首个（兼容旧行为）
+    CHECK_EQ(selectReleaseAssetUrl(assets, "windows"),
+             std::string("https://example.invalid/win.exe"));
+    CHECK_EQ(selectReleaseAssetUrl(assets, "macos"),
+             std::string("https://example.invalid/mac.zip"));
+    CHECK_EQ(selectReleaseAssetUrl(assets, "MacOS"),
+             std::string("https://example.invalid/mac.zip"));
+    CHECK_EQ(selectReleaseAssetUrl(assets, ""),
+             std::string("https://example.invalid/mac.zip"));
+    CHECK_EQ(selectReleaseAssetUrl(assets, "linux"),
+             std::string("https://example.invalid/mac.zip"));
+    CHECK_EQ(selectReleaseAssetUrl(assets, "checksums"),
+             std::string("https://example.invalid/sums.txt"));
+    CHECK(selectReleaseAssetUrl({}, "windows").empty());
+    CHECK(selectReleaseAssetUrl({{"x", ""}}, "windows").empty());
+  }
+  {
+    const std::string multi =
+        R"({"tag_name":"v0.2.0","html_url":"https://example.invalid/r2",)"
+        R"("assets":[{"name":"a-macos.zip",)"
+        R"("browser_download_url":"https://example.invalid/mac.zip"},)"
+        R"({"name":"a-windows.exe",)"
+        R"("browser_download_url":"https://example.invalid/win.exe"}]})";
+    auto r = parseUpdateReleaseJson(multi, "0.1.0", "windows");
+    CHECK(r.ok && r.updateAvailable);
+    CHECK_EQ(r.downloadUrl, std::string("https://example.invalid/win.exe"));
+    CHECK_EQ(r.releaseUrl, std::string("https://example.invalid/r2"));
+    auto bad = parseUpdateReleaseJson("not json", "0.1.0");
+    CHECK(!bad.ok && !bad.error.empty());
+    // checkForUpdate 同口径选平台附件
+    UpdateConfig pc = defaultUpdateConfig("0.1.0", "macos");
+    auto r2 = checkForUpdate(pc, [&](const HttpRequest& req) {
+      CHECK(req.url.find("/repos/kaylechou/"
+                         "propresenter-lyric-tool-native/releases/latest") !=
+            std::string::npos);
+      return HttpResponse{200, multi, ""};
+    });
+    CHECK(r2.ok && r2.downloadUrl == "https://example.invalid/mac.zip");
+  }
+
+  // ---- 反馈 -> GitHub Issue URL（离线组装，不真打开/不提交）--------------
+  {
+    FeedbackForm f;
+    f.category = FeedbackCategory::Bug;
+    f.title = "导出 & 失败 #1";
+    f.body = "第一行\n第二行 a&b#c";
+    f.contact = "secret@example.com";
+    f.appVersion = "0.1.0";
+    f.uiLangCode = "zh-TW";
+    f.platform = "windows";
+    CHECK(validateFeedback(f).empty());  // 校验门先过才组装（app 同口径）
+    std::string url = buildGithubIssueUrl(defaultUpdateRepo(), f);
+    CHECK(url.rfind("https://github.com/kaylechou/"
+                    "propresenter-lyric-tool-native/issues/new?title=",
+                    0) == 0);
+    // 分类前缀 + 中文 UTF-8 百分号编码 + &/# 不裸露（防截断参数）
+    CHECK(url.find("%5Bbug%5D%20") != std::string::npos);
+    CHECK(url.find("%E5%AF%BC%E5%87%BA") != std::string::npos);  // 导出
+    CHECK(url.find("%26") != std::string::npos);   // &
+    CHECK(url.find("%23") != std::string::npos);   // #
+    CHECK(url.find("%0A") != std::string::npos);   // 换行
+    CHECK(url.find('#') == std::string::npos);
+    CHECK(url.find("&body=") != std::string::npos);
+    // 页脚：版本/平台/语言在，联系方式绝不在（公开 Issue 隐私）
+    CHECK(url.find("0.1.0") != std::string::npos);
+    CHECK(url.find("windows") != std::string::npos);
+    CHECK(url.find("zh-TW") != std::string::npos);
+    CHECK(url.find("secret") == std::string::npos);
+    CHECK(url.find("example.com") == std::string::npos);
+    // 完整 URL 形式的 repo 也接受；无效 repo 返回空
+    CHECK_EQ(buildGithubIssueUrl(
+                 "https://github.com/kaylechou/"
+                 "propresenter-lyric-tool-native/",
+                 f),
+             url);
+    CHECK(buildGithubIssueUrl("", f).empty());
+    CHECK(buildGithubIssueUrl("noslash", f).empty());
+    CHECK(buildGithubIssueUrl("a/b/c", f).empty());
+    CHECK(buildGithubIssueUrl("a b/c", f).empty());
+    // API 形状：title 前缀/body 页脚/labels，无 contact 字段
+    auto payload = buildFeedbackIssuePayload(f);
+    CHECK_EQ(payload.find("title")->stringValue,
+             std::string("[bug] 导出 & 失败 #1"));
+    CHECK(payload.find("body")->stringValue.find("App version: 0.1.0") !=
+          std::string::npos);
+    CHECK(payload.find("body")->stringValue.find("secret") ==
+          std::string::npos);
+    CHECK(payload.find("contact") == nullptr);
+    CHECK(payload.find("labels")->arrayValue.size() == 1);
+    CHECK_EQ(payload.find("labels")->arrayValue[0].stringValue,
+             std::string("bug"));
+    // 校验门：空标题/空正文不过，app 不应打开浏览器
+    FeedbackForm empty;
+    CHECK(!validateFeedback(empty).empty());
+  }
+
   // ---- 共享歌库同步：新增 / 冲突保留双方 / 删除不传播 --------------------
   {
     Library local, remote;

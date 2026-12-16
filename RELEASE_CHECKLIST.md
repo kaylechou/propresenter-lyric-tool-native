@@ -64,21 +64,38 @@
 - [ ] Win/Mac 真机构建与界面渲染截图：**待真机**。字体度量、圆角、
   玻璃近似以真机截图为准。依据：NOTES.md i18n 节。
 - [ ] 翻译、搜索真实接口联调：**待真机**。依据：ARCHITECTURE.md §7。
-- [ ] 更新检查、意见反馈真实端点：**待用户决定**配置后**待真机**。
-  现为骨架，未配置不真发请求。
+- [x] 更新检查、意见反馈接线已备（[services] 2026-12-16）：默认仓库
+  kaylechou/propresenter-lyric-tool-native、版本取 CMake
+  PROJECT_VERSION 注入；检查更新异步直连 GitHub Releases、备用线路
+  基址经环境变量 LYRICTOOL_UPDATE_BACKUP_API / QSettings 键
+  tqQtUpdateBackupApi 注入（默认空，生产路由未定案不写死），
+  401/403 不回退；反馈对话框组装 GitHub Issue 预填 URL 经浏览器
+  提交（app 内无 token、联系方式不进公开页）。离线测试已覆盖
+  （services/connection 标签）。**已备**。
+- [ ] 更新检查真实端点端到端：**待真机**。首个 Release 发布后才能
+  验「发现新版」全链路；反馈 Issue 预填页真机打开形态同待确认。
 
 ## 5. OCR 随包分发
 
 - [x] 路径解析与降级代码 + 单测已落地。**已备**。依据：OCR_PACKAGING.md。
   随包优先、系统 PATH 救援、缺包点名降级。
-- [ ] app 层切换到 makeTesseractEngine(appDir)：**待真机**前须做。
-  现默认构造只找 PATH。依据：OCR_PACKAGING.md 头部。
-- [ ] Win ocr/tesseract.exe + DLL + tessdata 入包：**待真机**。
-  语言包最小集 chi_sim + eng。
-- [ ] Mac ocr/bin/tesseract + lib/*.dylib 入包、执行位保留、rpath 修正：
-  **待真机**。架构与主程序一致（arm64+x64 或 universal）。
-- [ ] tesseract 来源、版本、校验和定版，LICENSE 随包：**待用户决定**。
-  Apache-2.0，须随包附许可证。
+- [x] app 层已切换 makeTesseractEngine(applicationDirPath)：
+  **已备**（app/mainwindow_import.cpp 导入与 OCR 状态均走随包解析）。
+- [ ] Win ocr/tesseract.exe + DLL + tessdata 入包：CI 已接线
+  （[ocr-ci] 2026-12-16，官方 tesseract 5.5.3 安装包解压，
+  语言包 chi_sim + eng），**待 CI 首跑** + **待真机**装包实测。
+- [ ] Mac Contents/Resources/ocr/bin/tesseract 入包：CI 已接线
+  （钉版源码逐架构静态构建 universal arm64+x86_64，无 dylib/rpath；
+  执行位保留、ad-hoc 签名后 macdeployqt 封存），
+  **待 CI 首跑** + **待真机**（含 Intel 切片实跑；Mac gif OCR
+  不支持，见 OCR_PACKAGING.md）。
+- [x] tesseract 来源、版本定版，LICENSE 随包：**已备**（CI 接线）。
+  tesseract 5.5.3、leptonica 1.87.0、tessdata_fast 钉 commit
+  8741641…；LICENSE-tesseract/leptonica/tessdata 必备抓取，
+  语言包 sha256 待 CI 首跑日志回填 OCR_PACKAGING.md。
+  ocr/ 由 CI 生成、已 gitignore，不入仓。
+- [ ] CI OCR 冒烟全绿（--version/--list-langs/HELLO 真识别，
+  源码树与解压包内各一遍，体积打印）：**待 CI 首跑**。
 - [ ] 繁体/日韩语言包是否扩包：**待用户决定**。现只带 chi_sim+eng。
 - [ ] 真实歌谱图片、真实 PDF（Word/WPS/Chrome 导出）识别：**待真机**。
 
@@ -94,11 +111,15 @@
 
 - [x] 版本号单一来源：根 CMakeLists.txt 的 project VERSION。**已备**。
   现 0.1.0，README 记 0.1.0-dev。改版本只改那里。
-- [ ] 首发版本号定版：**待用户决定**。0.1.0 或其他。
+- [ ] 首发版本号定版：**待用户决定**。草稿提案 0.1.0 测试版
+  （pre-release），见 RELEASE_NOTES_0.1.0.md（草稿，未发布）；
+  版本号方案（0.1.x 修复 / 0.2.0 功能 / 真机齐备再定 1.0.0）
+  同在该草稿内，待用户确认。
 - [x] CHANGELOG 流程已定：条目开头标 [模块名]，写依据、改动文件、
   跑了哪组测试标签及结果、未验项明说。**已备**。
   依据：ARCHITECTURE.md §6 第 6 步。
 - [ ] 发版条目写入 CHANGELOG.md：**待用户决定**发版时由父级统一记。
+  [services]/[release-draft] 准备条目已记在 0.1.0-dev 下（非发版条目）。
 - [ ] README 版本行与已接模块行同步：发版时改。现记 0.1.0-dev、ctest 18/18。
 
 ## 8. 发版前全量测试
@@ -128,6 +149,14 @@
 - [ ] 发版渠道与同步范围：**待用户决定**。
   Electron 版现行路线（GitHub + file.pluwen.com 第 9 分享 + TG）是否沿用，
   Qt 版未定。本清单不预设。
+- [x] 发版说明草稿已备：RELEASE_NOTES_0.1.0.md（[release-draft]
+  2026-12-16，未发布）。含产物命名、未签名打开说明（Win
+  SmartScreen / Mac Gatekeeper + xattr）、OCR 待 CI 验证措辞、
+  已知未验证项、反馈走 GitHub Issues、检查更新说明。
+  发布与否/渠道仍**待用户决定**。
+- [x] 反馈渠道已备：GitHub Issues（本仓库），app 内对话框预填、
+  浏览器确认提交；不依赖发版渠道决定。**已备**（真机形态待确认，
+  见第 4 节）。
 - [ ] 使用说明随产物附带：USER_GUIDE.md 已备，zh-CN 全文，
   其余四语骨架+核心段落、缺译待补。是否等四语补齐再发：**待用户决定**。
 
@@ -138,7 +167,7 @@
 3. ocr/ 模型是否入仓；生成脚本（s2t/i18n）是否一并入仓。
 4. tesseract 来源/版本定版；繁体/日韩语言包是否扩包。
 5. 首发版本号。
-6. 更新/反馈真实端点配置。
+6. 更新备用线路基址配置（默认空、直连可用）；反馈已走 GitHub Issues。
 7. 是否购证书签名。
 8. 发版渠道与同步范围。
 9. 使用说明四语补齐前是否先发。

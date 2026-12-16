@@ -18,7 +18,6 @@
 #include <QStatusBar>
 #include <QVBoxLayout>
 #include "lyriccore/i18n.hpp"
-#include "lyriccore/services.hpp"
 #include "lyriccore/ui_theme.hpp"
 #include "ui_style.hpp"
 
@@ -103,18 +102,12 @@ for (auto lang : lyriccore::allUiLangs()) {
   langMenu->addAction(code, this, [this, code]{ setUiLangCode(code); });
 }
 auto* helpMenu = menuBar()->addMenu(QStringLiteral("帮助"));
-helpMenu->addAction(QStringLiteral("检查更新"), this, [this]{
-  // 更新检查骨架：未配置线路时优雅提示，不真发请求
-  lyriccore::UpdateConfig cfg;
-  auto r = lyriccore::checkForUpdate(cfg, nullptr);
-  const QString detail = r.error.empty()
-      ? uiTr(QStringLiteral("qt.updateLatest"))
-      : dynTr(QString::fromUtf8(r.error));
-  showStatusKey(QStringLiteral("qt.updateCheck"), {detail});
-});
-helpMenu->addAction(QStringLiteral("意见反馈"), this, [this]{
-  showStatusKey(QStringLiteral("qt.feedbackReady"));
-});
+auto* checkUpdateAction = helpMenu->addAction(
+    QStringLiteral("检查更新"), this, [this] { checkForUpdates(); });
+checkUpdateAction->setObjectName(QStringLiteral("checkUpdateAction"));
+auto* feedbackAction = helpMenu->addAction(
+    QStringLiteral("意见反馈"), this, [this] { openFeedbackDialog(); });
+feedbackAction->setObjectName(QStringLiteral("feedbackAction"));
 setUiThemeId(uiTheme_);
 // 视觉打磨：整窗边距/间距、导航胶囊间距、内容区最小高度（对照 Electron
 // 卡片布局；offscreen 截图核对见 tests theme_shots/lang_shots）。

@@ -1,8 +1,12 @@
 name: build
-# Win+Mac 双 runner：编译 → ctest → 打包（Win NSIS+便携 zip / Mac .app zip）→ 上传产物。
-# 只写文件不推送；建仓推送等用户确认。假设 qt-native/ 即仓库根目录，
-# 若将来并入大仓库，须给各 step 加 working-directory 指向 qt-native/。
-# 打包白名单与未签名说明见 PACKAGING.md。
+# Win+Mac 双 runner：OCR 随包生成 → 编译 → ctest → 打包
+# （Win NSIS+便携 zip / Mac .app zip）→ 包内容+OCR 校验 → 上传产物。
+# 假设 qt-native/ 即仓库根目录，若将来并入大仓库，须给各 step 加
+# working-directory 指向 qt-native/。打包白名单与未签名说明见
+# PACKAGING.md；OCR 来源/钉版/布局见 OCR_PACKAGING.md。
+# ocr/ 由 CI 按钉版生成（gitignore，不入仓），且必须在 CMake
+# configure 之前就位：app/CMakeLists.txt 在 configure 时决定
+# install(DIRECTORY ocr/) 规则，configure 后再生成不会进包。
 "on":
   push:
   pull_request:
@@ -17,6 +21,17 @@ concurrency:
 
 env:
   QT_VERSION: "6.8.3"   # 与本机已验版本一致（NOTES.md），升级先本地验再改这里
+  # OCR 钉版（改版须同步 OCR_PACKAGING.md；缓存 key 含本文件哈希，
+  # 改这里会自动失效旧 ocr 缓存）
+  OCR_TESSERACT_VERSION: "5.5.3"
+  OCR_WIN_INSTALLER: "tesseract-ocr-w64-setup-5.5.3.20260724.exe"
+  OCR_WIN_INSTALLER_SIZE: "26573224"
+  OCR_LEPTONICA_VERSION: "1.87.0"
+  OCR_LIBPNG_VERSION: "1.6.44"
+  OCR_LIBJPEG_TURBO_VERSION: "3.0.4"
+  OCR_LIBTIFF_VERSION: "4.7.0"
+  OCR_LIBWEBP_VERSION: "1.4.0"
+  OCR_TESSDATA_COMMIT: "87416418657359cb625c412a48b6e1d6d41c29bd"
 
 jobs:
   windows:
@@ -25,6 +40,50 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
+
+      # ocr/ 缓存：钉版/脚本不变时跳过下载解压；冒烟校验不跳过。
+      - name: Cache bundled OCR (ocr/)
+        id: ocr-cache
+        uses: actions/cache@v4
+        with:
+          path: ocr
+          key: windows-ocr-v1-${{ hashFiles('tools/ci/build_ocr_windows.ps1', 'tools/ci/fetch_ocr_data.py', '.github/workflows/build.yml') }}
+
+      # 官方 tesseract 安装包解压取 tesseract.exe + 同目录 DLL
+      # （7z 优先，静默安装兜底，见脚本注释）。
+      - name: Build bundled OCR (official installer extract)
+        if: steps.ocr-cache.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: ./tools/ci/build_ocr_windows.ps1
+
+      - name: Fetch tessdata + OCR licenses (pinned)
+        if: steps.ocr-cache.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: |
+          python tools/ci/fetch_ocr_data.py --dest ocr
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Smoke bundled OCR (version / langs / OCR HELLO)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $PSNativeCommandUseErrorActionPreference = $false
+          & .\ocr\tesseract.exe --version
+          if ($LASTEXITCODE -ne 0) { throw "tesseract --version failed" }
+          $langs = & .\ocr\tesseract.exe --list-langs --tessdata-dir ocr\tessdata 2>&1 | Out-String
+          Write-Host $langs
+          foreach ($lang in @("chi_sim", "eng")) {
+            if ($langs -notmatch "(?m)^$lang\s*$") { throw "missing language: $lang" }
+          }
+          python tools/ci/make_ocr_smoke_image.py "$env:RUNNER_TEMP\ocr-smoke.pgm"
+          if ($LASTEXITCODE -ne 0) { throw "make_ocr_smoke_image failed" }
+          $out = & .\ocr\tesseract.exe "$env:RUNNER_TEMP\ocr-smoke.pgm" stdout -l eng --psm 6 --tessdata-dir ocr\tessdata 2>$null | Out-String
+          Write-Host "OCR smoke output: $out"
+          if (($out -replace '\s', '').ToUpper() -notmatch 'HELLO') {
+            throw "OCR smoke did not read HELLO"
+          }
+          $ocrBytes = (Get-ChildItem ocr -Recurse -File | Measure-Object Length -Sum).Sum
+          Write-Host "ocr/ total: $ocrBytes B"
 
       - name: Install Qt
         uses: jurplel/install-qt-action@v4
@@ -49,7 +108,7 @@ jobs:
           QT_QPA_PLATFORM: offscreen
         run: ctest --test-dir build -C Release --output-on-failure
 
-      # CPack NSIS 生成器需要 makensis；windows-latest 镜像自带，
+      # CPack NSIS 生成器需要 makensis；windows 镜像自带，
       # 缺失时才 choco 补装（不无条件装，省时间也少一个失败点）。
       - name: Ensure NSIS
         shell: pwsh
@@ -65,25 +124,78 @@ jobs:
       - name: Package (NSIS installer + portable zip)
         run: cpack --config build/CPackConfig.cmake -C Release -G "NSIS;ZIP" -B dist --verbose
 
-      - name: Verify package contents (whitelist)
+      - name: Verify package contents (whitelist + OCR)
         shell: python
         run: |
-          import glob, zipfile
+          import glob, os, zipfile
           zips = glob.glob("dist/*.zip")
           exes = glob.glob("dist/*.exe")
           assert len(zips) == 1, f"expected 1 zip, got {zips}"
           assert len(exes) == 1, f"expected 1 NSIS exe, got {exes}"
-          names = zipfile.ZipFile(zips[0]).namelist()
+          zf = zipfile.ZipFile(zips[0])
+          infos = zf.infolist()
+          names = [i.filename for i in infos]
           print("\n".join(names))
           required = ["ProPagesToolNative.exe", "Qt6Core.dll", "Qt6Widgets.dll",
-                      "platforms/qwindows.dll", "ocr/"]
+                      "platforms/qwindows.dll"]
           for r in required:
               assert any(r in n for n in names), f"missing in zip: {r}"
+          # OCR 随包件：逐个断言存在且非空（占位 .gitkeep 不算数）
+          ocr_required = ["/ocr/tesseract.exe",
+                          "/ocr/tessdata/chi_sim.traineddata",
+                          "/ocr/tessdata/eng.traineddata",
+                          "/ocr/LICENSE-tesseract.txt",
+                          "/ocr/LICENSE-leptonica.txt",
+                          "/ocr/LICENSE-tessdata.txt"]
+          for suffix in ocr_required:
+              hits = [i for i in infos if i.filename.endswith(suffix)]
+              assert hits, f"missing OCR file in zip: {suffix}"
+              assert hits[0].file_size > 0, f"empty OCR file in zip: {suffix}"
+              print(f"ocr ok {hits[0].filename}: {hits[0].file_size} B")
+          dlls = [i for i in infos
+                  if "/ocr/" in i.filename and i.filename.lower().endswith(".dll")]
+          print(f"ocr DLLs: {len(dlls)}")
+          for d in dlls:
+              print(f"  {d.filename}: {d.file_size} B")
+          if not dlls:
+              print("::warning::no ocr/*.dll in zip (static tesseract build?)")
+          ocr_bytes = sum(i.file_size for i in infos if "/ocr/" in i.filename)
+          assert ocr_bytes > 0, "ocr/ empty in zip"
           forbidden = ["/.qt/", "/.sysroot/", "/.aqt-tools/", "/build/", "/build-qt/",
                        "dist-", "staging", "-backup-", "-prev"]
           bad = [n for n in names if any(f in n for f in forbidden)]
           assert not bad, f"forbidden paths leaked into package: {bad}"
-          print("whitelist OK:", zips[0], "+", exes[0])
+          print(f"package sizes: zip={os.path.getsize(zips[0])} B "
+                f"nsis={os.path.getsize(exes[0])} B ocr-uncompressed={ocr_bytes} B")
+          print("whitelist + OCR OK:", zips[0], "+", exes[0])
+
+      # 从便携 zip 解压出的副本再跑一次 OCR，证明入包 DLL/语言包齐全
+      # （不只是源码树 ocr/ 能跑）。
+      - name: Smoke OCR from packaged zip
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $PSNativeCommandUseErrorActionPreference = $false
+          $zip = (Get-ChildItem dist\*.zip)[0].FullName
+          $dest = Join-Path $env:RUNNER_TEMP "pkg-win"
+          Expand-Archive -Path $zip -DestinationPath $dest -Force
+          $exe = Get-ChildItem $dest -Recurse -Filter "tesseract.exe" -File |
+            Where-Object { $_.FullName -match '\\ocr\\tesseract\.exe$' } |
+            Select-Object -First 1
+          if (-not $exe) { throw "packaged ocr/tesseract.exe not found under $dest" }
+          $ocrDir = $exe.DirectoryName
+          & $exe.FullName --version
+          if ($LASTEXITCODE -ne 0) { throw "packaged tesseract --version failed" }
+          $langs = & $exe.FullName --list-langs --tessdata-dir (Join-Path $ocrDir "tessdata") 2>&1 | Out-String
+          Write-Host $langs
+          foreach ($lang in @("chi_sim", "eng")) {
+            if ($langs -notmatch "(?m)^$lang\s*$") { throw "packaged missing language: $lang" }
+          }
+          $out = & $exe.FullName "$env:RUNNER_TEMP\ocr-smoke.pgm" stdout -l eng --psm 6 --tessdata-dir (Join-Path $ocrDir "tessdata") 2>$null | Out-String
+          Write-Host "packaged OCR smoke output: $out"
+          if (($out -replace '\s', '').ToUpper() -notmatch 'HELLO') {
+            throw "packaged OCR smoke did not read HELLO"
+          }
 
       - name: Upload artifacts
         uses: actions/upload-artifact@v4
@@ -102,6 +214,45 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
+
+      # ocr/ 缓存：钉版/脚本不变时跳过双架构源码构建（最耗时一步）；
+      # 冒烟校验不跳过。
+      - name: Cache bundled OCR (ocr/)
+        id: ocr-cache
+        uses: actions/cache@v4
+        with:
+          path: ocr
+          key: macos-ocr-v1-${{ hashFiles('tools/ci/build_ocr_macos.sh', 'tools/ci/fetch_ocr_data.py', '.github/workflows/build.yml') }}
+
+      # Homebrew bottle 是 arm64-only，喂不了 universal 包里的 Intel
+      # 切片；改为钉版源码逐架构静态构建 + lipo（见脚本注释）。
+      - name: Build bundled OCR (universal, static, from source)
+        if: steps.ocr-cache.outputs.cache-hit != 'true'
+        run: bash tools/ci/build_ocr_macos.sh
+
+      - name: Fetch tessdata + OCR licenses (pinned)
+        if: steps.ocr-cache.outputs.cache-hit != 'true'
+        run: python3 tools/ci/fetch_ocr_data.py --dest ocr
+
+      - name: Smoke bundled OCR (archs / version / langs / OCR HELLO)
+        run: |
+          set -euo pipefail
+          test -x ocr/bin/tesseract
+          archs="$(lipo -archs ocr/bin/tesseract)"
+          echo "ocr/bin/tesseract archs: $archs"
+          case "$archs" in *arm64*) ;; *) echo "missing arm64 slice"; exit 1;; esac
+          case "$archs" in *x86_64*) ;; *) echo "missing x86_64 slice"; exit 1;; esac
+          ocr/bin/tesseract --version
+          ocr/bin/tesseract --list-langs --tessdata-dir ocr/tessdata | tee "$RUNNER_TEMP/ocr-langs.txt"
+          grep -qx chi_sim "$RUNNER_TEMP/ocr-langs.txt"
+          grep -qx eng "$RUNNER_TEMP/ocr-langs.txt"
+          python3 tools/ci/make_ocr_smoke_image.py "$RUNNER_TEMP/ocr-smoke.pgm"
+          out="$(ocr/bin/tesseract "$RUNNER_TEMP/ocr-smoke.pgm" stdout -l eng --psm 6 --tessdata-dir ocr/tessdata 2>/dev/null)"
+          echo "OCR smoke output: $out"
+          normalized="$(printf '%s' "$out" | tr -d '[:space:]' | tr '[:lower:]' '[:upper:]')"
+          case "$normalized" in *HELLO*) ;; *) echo "OCR smoke did not read HELLO"; exit 1;; esac
+          du -sh ocr
+          find ocr -type f -exec ls -lh {} +
 
       - name: Install Qt
         uses: jurplel/install-qt-action@v4
@@ -131,39 +282,96 @@ jobs:
 
       # cpack 暂存安装触发 macdeployqt（frameworks/plugins 进 bundle、
       # 修 rpath、ad-hoc 签名 -codesign=-，见 app/CMakeLists.txt）。
+      # ocr 先装进 Contents/Resources/ocr 并单独 ad-hoc 签名，
+      # macdeployqt 最后签 bundle 封存（顺序见 app/CMakeLists.txt）。
       # ZIP 必须保留 framework 内的软链接（Versions/Current 等），
       # 下一步校验软链接条目数；若 CPack zip 跟随链接复制导致校验失败，
       # 改用 ditto 手工打包（命令见 PACKAGING.md「软链接」一节），不要放宽校验。
       - name: Package (.app zip)
         run: cpack --config build/CPackConfig.cmake -G ZIP -B dist --verbose
 
-      - name: Verify package contents (whitelist + symlinks)
+      - name: Verify package contents (whitelist + symlinks + OCR)
         shell: python
         run: |
-          import glob, stat, zipfile
+          import glob, os, stat, zipfile
           zips = glob.glob("dist/*.zip")
           assert len(zips) == 1, f"expected 1 zip, got {zips}"
           zf = zipfile.ZipFile(zips[0])
-          names = zf.namelist()
+          infos = zf.infolist()
+          names = [i.filename for i in infos]
           print("\n".join(names))
           required = [".app/Contents/MacOS/ProPagesToolNative",
                       ".app/Contents/Resources/app.icns",
                       ".app/Contents/Frameworks/QtCore.framework/",
-                      ".app/Contents/PlugIns/platforms/libqcocoa.dylib",
-                      ".app/Contents/MacOS/ocr/"]
+                      ".app/Contents/PlugIns/platforms/libqcocoa.dylib"]
           for r in required:
               assert any(r in n for n in names), f"missing in zip: {r}"
+          # OCR 随包件在 Contents/Resources/ocr（旧 MacOS/ocr 布局不许残留）
+          assert not any("/Contents/MacOS/ocr/" in n for n in names), \
+              "stale Contents/MacOS/ocr layout in zip"
+          ocr_required = ["/Contents/Resources/ocr/bin/tesseract",
+                          "/Contents/Resources/ocr/tessdata/chi_sim.traineddata",
+                          "/Contents/Resources/ocr/tessdata/eng.traineddata",
+                          "/Contents/Resources/ocr/LICENSE-tesseract.txt",
+                          "/Contents/Resources/ocr/LICENSE-leptonica.txt",
+                          "/Contents/Resources/ocr/LICENSE-tessdata.txt"]
+          for suffix in ocr_required:
+              hits = [i for i in infos if i.filename.endswith(suffix)]
+              assert hits, f"missing OCR file in zip: {suffix}"
+              assert hits[0].file_size > 0, f"empty OCR file in zip: {suffix}"
+              print(f"ocr ok {hits[0].filename}: {hits[0].file_size} B")
+          tess = [i for i in infos
+                  if i.filename.endswith("/Contents/Resources/ocr/bin/tesseract")][0]
+          mode = tess.external_attr >> 16
+          print(f"ocr/bin/tesseract zip mode: {oct(mode)}")
+          assert mode & 0o111, "ocr/bin/tesseract lost exec bit in zip"
+          ocr_bytes = sum(i.file_size for i in infos
+                          if "/Contents/Resources/ocr/" in i.filename)
+          assert ocr_bytes > 0, "ocr/ empty in zip"
           forbidden = ["/.qt/", "/.sysroot/", "/.aqt-tools/", "/build/", "/build-qt/",
                        "dist-", "staging", "-backup-", "-prev"]
           bad = [n for n in names if any(f in n for f in forbidden)]
           assert not bad, f"forbidden paths leaked into package: {bad}"
-          links = [i.filename for i in zf.infolist()
+          links = [i.filename for i in infos
                    if stat.S_ISLNK(i.external_attr >> 16)]
           print(f"symlink entries: {len(links)}")
           for link in links:
               print("  link:", link)
           assert links, "no symlink entries in zip: .app frameworks broken, use ditto (see PACKAGING.md)"
-          print("whitelist + symlinks OK:", zips[0])
+          print(f"package sizes: zip={os.path.getsize(zips[0])} B "
+                f"ocr-uncompressed={ocr_bytes} B")
+          print("whitelist + symlinks + OCR OK:", zips[0])
+
+      # 从打包 zip 解出的 .app 里再跑 OCR + 验签名，证明入包件
+      # （执行位、ad-hoc 签名、bundle 封存、语言包）整体可用；
+      # runner 是 arm64，只实跑 arm64 切片，x86_64 切片靠 lipo 断言
+      # （构建步另有 Rosetta best-effort 实跑）。
+      - name: Smoke OCR from packaged .app
+        run: |
+          set -euo pipefail
+          zip="$(ls dist/*.zip)"
+          dest="$RUNNER_TEMP/pkg-mac"
+          mkdir -p "$dest"
+          ditto -x -k "$zip" "$dest"
+          app="$(echo "$dest"/*/ProPagesToolNative.app)"
+          tess="$app/Contents/Resources/ocr/bin/tesseract"
+          echo "app=$app"
+          test -x "$tess"
+          archs="$(lipo -archs "$tess")"
+          echo "packaged tesseract archs: $archs"
+          case "$archs" in *arm64*) ;; *) echo "missing arm64 slice"; exit 1;; esac
+          case "$archs" in *x86_64*) ;; *) echo "missing x86_64 slice"; exit 1;; esac
+          codesign --verify --verbose "$tess"
+          codesign --verify --verbose "$app"
+          "$tess" --version
+          "$tess" --list-langs --tessdata-dir "$app/Contents/Resources/ocr/tessdata" | tee "$RUNNER_TEMP/ocr-langs-pkg.txt"
+          grep -qx chi_sim "$RUNNER_TEMP/ocr-langs-pkg.txt"
+          grep -qx eng "$RUNNER_TEMP/ocr-langs-pkg.txt"
+          out="$("$tess" "$RUNNER_TEMP/ocr-smoke.pgm" stdout -l eng --psm 6 --tessdata-dir "$app/Contents/Resources/ocr/tessdata" 2>/dev/null)"
+          echo "packaged OCR smoke output: $out"
+          normalized="$(printf '%s' "$out" | tr -d '[:space:]' | tr '[:lower:]' '[:upper:]')"
+          case "$normalized" in *HELLO*) ;; *) echo "packaged OCR smoke did not read HELLO"; exit 1;; esac
+          du -sh "$app/Contents/Resources/ocr" "$app"
 
       - name: Upload artifacts
         uses: actions/upload-artifact@v4

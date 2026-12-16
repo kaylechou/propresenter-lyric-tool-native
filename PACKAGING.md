@@ -25,10 +25,16 @@ NSIS 与便携 zip 共用同一份 install 白名单，内容一致，只差外�
    静态库 `lyriccore`/`mainwindow` 已链进 exe，不单独装；测试程序不装。
 2. **Qt 运行时**：install 阶段调 Qt 官方部署工具拷入（见下节），
    不手工列 DLL/framework 清单。
-3. **ocr/ 预留目录**：工程根出现 `ocr/` 后整目录随包
-   （Win 在 exe 同级 `ocr/`，Mac 在 `Contents/MacOS/ocr/`，运行时相对 exe 找）；
-   现在没有 `ocr/`，装一个 `ocr/.gitkeep` 占位把空目录撑进包
-   （NSIS/ZIP 会丢纯空目录），真实 OCR 落地后占位自动消失。
+3. **ocr/ 随包目录**：CI 在 configure 前按钉版生成工程根 `ocr/`
+   （Win 官方 tesseract 安装包解压 exe+DLL；Mac 源码逐架构静态构建
+   universal `bin/tesseract`；双平台 tessdata chi_sim+eng 与
+   LICENSE 文件，详见 OCR_PACKAGING.md「CI 生成」节），整目录随包：
+   Win 在 exe 同级 `ocr/`，Mac 在 `Contents/Resources/ocr/`
+   （`USE_SOURCE_PERMISSIONS` 保执行位，install 时先 ad-hoc 签
+   ocr 二进制、macdeployqt 最后签 bundle 封存）。
+   `ocr/` 已 gitignore、二进制不入仓；本机无 `ocr/` 时装一个
+   `ocr/.gitkeep` 占位把空目录撑进包（NSIS/ZIP 会丢纯空目录），
+   运行时走 OCR 降级文案。
    `ocr/` 内的 `dist-*`/`staging*`/`*-backup-*`/`*~`/`.DS_Store` 被排除。
 
 **明确进不了包**（不在白名单内，与磁盘上有什么无关）：
@@ -112,16 +118,23 @@ Mac 需 Developer ID 签名 + 公证（notarize），`macdeployqt -codesign=-`
 触发：push / pull_request / 手动。Qt 版本钉 6.8.3（与本机已验一致，
 `env.QT_VERSION` 一处改）。两 job 并行：
 
-- **windows**（windows-latest）：装 Qt（win64_msvc2022_64）→
-  VS2022 x64 配置 → Release 编译 → ctest（offscreen）→
-  确认 makensis（镜像自带，缺失才 choco 补）→
+- **windows**（windows-2022）：生成 ocr/（缓存命中跳过；官方
+  tesseract 5.5.3 安装包解压 exe+DLL + 钉版 tessdata/许可证）→
+  OCR 冒烟（--version/--list-langs/HELLO 真识别）→
+  装 Qt（win64_msvc2022_64）→ VS2022 x64 配置 → Release 编译 →
+  ctest（offscreen）→ 确认 makensis（镜像自带，缺失才 choco 补）→
   `cpack -G "NSIS;ZIP"`（暂存安装触发 windeployqt）→
-  校验 zip 必备文件（exe/Qt6Core/Qt6Widgets/qwindows/ocr）与禁入路径 →
-  上传 exe+zip+sha256 为 artifact（保留 14 天）。
-- **macos**（macos-latest）：装 Qt（clang_64）→
+  校验 zip 必备文件与禁入路径、OCR 件逐个非空并打印体积 →
+  解压便携 zip 复跑 OCR 冒烟 → 上传 exe+zip+sha256（保留 14 天）。
+- **macos**（macos-15）：生成 ocr/（缓存命中跳过；钉版源码逐架构
+  静态构建 universal tesseract + tessdata/许可证）→ OCR 冒烟
+  （双架构断言/--version/--list-langs/HELLO）→ 装 Qt（clang_64）→
   universal2（arm64;x86_64）配置 → 编译 → ctest（offscreen）→
-  `cpack -G ZIP`（触发 macdeployqt）→
-  校验 bundle 必备路径、禁入路径、软链接条目非零 → 上传 zip+sha256。
+  `cpack -G ZIP`（触发 macdeployqt，ocr 在 Resources 先签后封存）→
+  校验 bundle 必备路径、禁入路径、软链接条目非零、OCR 件非空与
+  执行位并打印体积 → 解压 .app 复跑 OCR + 签名校验 →
+  上传 zip+sha256。OCR 钉版在 workflow `env.OCR_*`，见
+  OCR_PACKAGING.md「CI 生成」节。
 
 universal 链接若在 CI 出问题，退路：去掉 `-DCMAKE_OSX_ARCHITECTURES`
 只出 arm64，产物名自动变 `macos-arm64`。
@@ -165,5 +178,10 @@ cpack --config build/CPackConfig.cmake -C Release -B dist   # 生成器由平台
 - 应用图标已接入（2026-12-16，见白名单一节），但 Win exe/NSIS 与 Mac bundle
   的图标实际显示未验：本机 Linux 只能验图标文件内部条目与 CMake configure，
   `.rc` 编译（MSVC rc.exe）、Finder/Dock 显示、NSIS 图标均待 CI/真机。
-- `.gitignore` 现未覆盖 `dist/`（CI 产物目录）与将来 `ocr/` 的取舍，
-  本任务范围外未改，建仓推送前须补（`dist/` 应忽略，`ocr/` 模型是否入仓待定）。
+- **OCR 随包 CI 生成待首跑**（[ocr-ci] 2026-12-16 接线）：Win 官方
+  安装包解压、Mac 双架构静态构建 universal tesseract、tessdata/
+  许可证抓取、包内 OCR 冒烟与签名校验均未在 CI 实跑；本机只验了
+  YAML/脚本语法、包校验逻辑模拟、CMake configure 与同规则
+  最小工程 install 执行位保留。
+  `ocr/` 已 gitignore（CI 生成、不入仓），`dist/` 亦已忽略。
+  细节与已知缺口（Mac gif OCR）见 OCR_PACKAGING.md 未验证项。

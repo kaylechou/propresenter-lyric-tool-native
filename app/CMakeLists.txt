@@ -6,10 +6,14 @@ qt_add_library(mainwindow STATIC
   mainwindow_import.cpp mainwindow_proof.cpp mainwindow_split.cpp
   mainwindow_font.cpp mainwindow_para.cpp mainwindow_style.cpp
   mainwindow_translate.cpp mainwindow_preview.cpp mainwindow_library.cpp
-  mainwindow_i18n.cpp mainwindow_settings.cpp
+  mainwindow_i18n.cpp mainwindow_settings.cpp mainwindow_services.cpp
   i18n_bind.cpp i18n_bind.hpp translate_client.cpp translate_client.hpp
   ui_style.cpp ui_style.hpp)
 target_link_libraries(mainwindow PUBLIC lyriccore Qt6::Widgets Qt6::Network)
+# 版本号单一来源：根 CMake project VERSION -> 编译定义注入 app 层
+# （更新检查/反馈页脚共用；代码内有 fallback，见 mainwindow_services.cpp）。
+target_compile_definitions(mainwindow PUBLIC
+  LYRICTOOL_VERSION="${PROJECT_VERSION}")
 target_include_directories(mainwindow PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 qt_add_executable(ProPagesToolNative main.cpp)
 target_link_libraries(ProPagesToolNative PRIVATE mainwindow)
@@ -52,18 +56,24 @@ install(TARGETS ProPagesToolNative
   RUNTIME DESTINATION .
   LIBRARY DESTINATION .)
 
-# ocr/ 预留：将来 OCR 模型/二进制放工程根 ocr/，整目录随包；
-# 现在不存在就装一个占位文件把空目录撑进包（NSIS/ZIP 会丢纯空目录）。
-# Mac 放 bundle 内 Contents/MacOS/ocr（与可执行文件同级，运行时相对 exe 找）；
-# Win/Linux 放包根 ocr/（与 exe 同级）。
+# ocr/ 随包：CI 在 configure 之前生成工程根 ocr/（Win 官方安装包解压
+# exe+DLL、Mac 源码静态构建 universal，见 tools/ci/ 与 OCR_PACKAGING.md），
+# 整目录随包；ocr/ 已 gitignore，二进制不入仓。本机无 ocr/ 时装一个
+# 占位文件把空目录撑进包（NSIS/ZIP 会丢纯空目录），运行时走降级文案。
+# Mac 放 bundle 内 Contents/Resources/ocr（resolveTesseract 以
+# applicationDirPath=Contents/MacOS 传入时词法拼 ../Resources/ocr，
+# 见 core/src/import.cpp bundleCandidates）；Win/Linux 放包根 ocr/
+# （与 exe 同级）。USE_SOURCE_PERMISSIONS 保 Mac bin/tesseract 执行位
+# （install(DIRECTORY) 默认权限会把它抹掉，POSIX 可执行判定即失败）。
 if(APPLE)
-  set(_lyrictool_ocr_dest "ProPagesToolNative.app/Contents/MacOS/ocr")
+  set(_lyrictool_ocr_dest "ProPagesToolNative.app/Contents/Resources/ocr")
 else()
   set(_lyrictool_ocr_dest "ocr")
 endif()
 if(EXISTS "${CMAKE_SOURCE_DIR}/ocr")
   install(DIRECTORY "${CMAKE_SOURCE_DIR}/ocr/"
     DESTINATION "${_lyrictool_ocr_dest}"
+    USE_SOURCE_PERMISSIONS
     PATTERN "*~" EXCLUDE
     PATTERN ".DS_Store" EXCLUDE
     PATTERN "dist-*" EXCLUDE
@@ -74,6 +84,36 @@ else()
     "OCR 预留目录占位，真实 OCR 文件落入工程 ocr/ 后此文件不再生成。\n")
   install(FILES "${CMAKE_BINARY_DIR}/ocr-placeholder/.gitkeep"
     DESTINATION "${_lyrictool_ocr_dest}")
+endif()
+
+# Mac ocr 二进制 ad-hoc 签名。顺序要紧：install 规则按声明顺序执行，
+# 本 CODE 在 ocr 目录安装之后、下方 macdeployqt CODE 之前——先把
+# Resources/ocr/bin/tesseract（及将来若有的 lib/*.dylib）签好，
+# macdeployqt -codesign=- 最后签整个 bundle 时封存的才是最终内容；
+# 反过来在 bundle 签名后再改 ocr 文件会破封。macdeployqt 本身不签
+# Resources 里的嵌套可执行文件，arm64 代码无签名会被系统直接杀掉。
+# CI 构建脚本已预签一次，这里在暂存副本上重签保证入包件必签。
+if(APPLE)
+  install(CODE [[
+    set(_lyrictool_ocr_root
+      "${CMAKE_INSTALL_PREFIX}/ProPagesToolNative.app/Contents/Resources/ocr")
+    set(_lyrictool_ocr_bins "")
+    if(EXISTS "${_lyrictool_ocr_root}/bin/tesseract")
+      list(APPEND _lyrictool_ocr_bins "${_lyrictool_ocr_root}/bin/tesseract")
+    endif()
+    file(GLOB _lyrictool_ocr_dylibs "${_lyrictool_ocr_root}/lib/*.dylib")
+    list(APPEND _lyrictool_ocr_bins ${_lyrictool_ocr_dylibs})
+    foreach(_lyrictool_ocr_bin IN LISTS _lyrictool_ocr_bins)
+      message(STATUS "codesign (ad-hoc) ocr: ${_lyrictool_ocr_bin}")
+      execute_process(
+        COMMAND codesign --force --sign - "${_lyrictool_ocr_bin}"
+        RESULT_VARIABLE _lyrictool_sign_rc)
+      if(NOT _lyrictool_sign_rc EQUAL 0)
+        message(FATAL_ERROR
+          "codesign ocr 失败 ${_lyrictool_ocr_bin}，退出码 ${_lyrictool_sign_rc}")
+      endif()
+    endforeach()
+  ]])
 endif()
 
 # Qt 运行时：不手工列 DLL/framework（漏插件是经典坑），

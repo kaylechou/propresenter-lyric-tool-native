@@ -1,16 +1,18 @@
 # OCR 打包方案（tesseract 随包分发）
 
-状态：路径解析与降级已落地为代码 + 单测（2026-12-16）；**真机
-tesseract 二进制未随包实测**（本子任务不下载大体积二进制进工程），
-Win/Mac 打包时按本文目录放入官方构建后须在真机各验一次（见未验证项）。
+状态：路径解析与降级已落地为代码 + 单测，app 层已切换随包优先
+（`app/mainwindow_import.cpp` 以 `applicationDirPath` 调
+`makeTesseractEngine`）；**CI 随包生成已接线（2026-12-16，
+[ocr-ci]），待 CI 首跑 + Win/Mac 真机实测**（见未验证项）。
+`ocr/` 由 CI 按钉版生成、已 gitignore，**二进制与语言包不入仓**。
 
 代码：`core/include/lyriccore/import.hpp` 的 `resolveTesseract` /
 `OcrResolution` / `makeTesseractEngine`，实现 `core/src/import.cpp`
 OCR 段；单测 `tests/test_import.cpp`「OCR 随包解析顺序」段（临时目录
-构造假引擎文件，不真跑 OCR）。app 层接法一行：
-`auto ocr = lyriccore::makeTesseractEngine(程序所在目录);` 再把
-`&ocr` 传给 `importFile`（app/mainwindow.cpp 现仍用默认构造只找
-PATH，切换到随包解析属 app 层改动，未在本子任务范围）。
+构造假引擎文件，不真跑 OCR）。CI 生成脚本在 `tools/ci/`
+（`build_ocr_windows.ps1` / `build_ocr_macos.sh` /
+`fetch_ocr_data.py` / `make_ocr_smoke_image.py`），钉版集中在
+`.github/workflows/build.yml` 的 `env.OCR_*`。
 
 ## 目录结构
 
@@ -26,27 +28,95 @@ Windows（安装根目录 = exe 所在目录）：
     tessdata/
       chi_sim.traineddata
       eng.traineddata
+    LICENSE-tesseract.txt / LICENSE-leptonica.txt / LICENSE-tessdata.txt
+    LICENSE-lib*.txt   （图片编解码库许可证，best-effort 抓取）
 ```
 
-macOS（.app 包内）：
+macOS（.app 包内，打包目的地 `Contents/Resources/ocr`）：
 
 ```
 ProPagesToolNative.app/Contents/
   MacOS/ProPagesToolNative
   Resources/ocr/
-    bin/tesseract      （须可执行位；签名/公证时一并签，见差异节）
-    lib/*.dylib        （leptonica 等；tesseract 的 rpath 须指向
-                        @executable_path/../lib，构建/打包时用
-                        install_name_tool 修正，代码不改 DYLD 环境）
+    bin/tesseract      （universal arm64+x86_64，静态链接，须可执行位；
+                        ad-hoc 签名，见 CI 生成节与差异节）
     tessdata/
       chi_sim.traineddata
       eng.traineddata
+    LICENSE-*.txt      （同 Windows）
 ```
+
+Mac 静态链接 leptonica + 图片编解码库，故**没有 `ocr/lib/*.dylib`、
+不需要 rpath 修正**（解析器 `libraryDir` 指向 `ocr/lib` 只是记录，
+不做存在性判定）。若将来改动态链接，dylib 放 `ocr/lib/`、rpath
+须为 `@executable_path/../lib`，且打包签名步已覆盖 `lib/*.dylib`。
 
 Linux/开发机同 macOS 布局（`ocr/bin` + `ocr/lib` + `ocr/tessdata`），
 方便本机联调。`appDir` 语义 = 含 `ocr/` 的目录：Win 传 exe 目录，
 Mac 传 `Contents/Resources`；传 `Contents/MacOS` 也认（代码词法去
 末段再拼 `Resources/ocr`，不依赖 `../` 遍历）。
+
+## CI 生成（钉版，[ocr-ci] 2026-12-16 接线，待首跑）
+
+钉版集中在 workflow `env.OCR_*`，改版同步改本文；`ocr/` 缓存 key
+含 workflow 与脚本哈希，改钉版自动失效旧缓存。生成在 CMake
+configure **之前**（configure 时决定 `install(DIRECTORY ocr/)`
+规则，之后生成进不了包）。两 job 生成后都跑冒烟：
+`--version`、`--list-langs --tessdata-dir`（断言 chi_sim+eng）、
+对生成的 PGM 图（`tools/ci/make_ocr_smoke_image.py`，无 PIL 依赖）
+真 OCR 断言读出 HELLO；打包后再从解压出的包内副本复跑一遍，
+并打印产物与 `ocr/` 体积。
+
+| 件 | 钉版 | 来源 |
+|---|---|---|
+| tesseract | 5.5.3 | Win 官方 release 资产 / Mac 源码 tag |
+| Win 安装包 | `tesseract-ocr-w64-setup-5.5.3.20260724.exe`，26,573,224 B（大小断言） | github.com/tesseract-ocr/tesseract releases |
+| leptonica（Mac 静态） | 1.87.0 | DanBloomberg/leptonica tag |
+| libpng / libjpeg-turbo / libtiff / libwebp（Mac 静态） | 1.6.44 / 3.0.4 / 4.7.0 / 1.4.0 | 各上游官方发布 |
+| tessdata_fast chi_sim+eng | commit `87416418657359cb625c412a48b6e1d6d41c29bd` | tesseract-ocr/tessdata_fast |
+
+- **Windows**（`tools/ci/build_ocr_windows.ps1`）：下载官方安装包
+  （断言字节数、打印 sha256），7z 解压（镜像自带，缺失 choco 补；
+  解不出 `tesseract.exe` 时 NSIS 静默安装到暂存目录兜底），只拷
+  `tesseract.exe` + 同目录全部 `*.dll` 进 `ocr/`，训练工具等不入包。
+  安装包自带 tessdata 不用，语言包统一走下条钉版抓取。
+- **macOS**（`tools/ci/build_ocr_macos.sh`）：Homebrew bottle 是
+  arm64-only，喂不了 universal 包的 Intel 切片，故源码构建。
+  逐架构（arm64 原生、x86_64 交叉）静态编译
+  libpng/libjpeg-turbo/libtiff/libwebp（SIMD 关，编解码正确性优先）
+  → leptonica（png/jpeg/tiff/webp 开，gif/jp2k 关）→ tesseract
+  （训练工具/OpenMP/curl 关），`lipo` 合 universal，strip 后
+  ad-hoc 签名；断言双架构、动态依赖只有 macOS 系统库（`otool -L`，
+  Homebrew 路径靠 `CMAKE_IGNORE_PREFIX_PATH` + pkg-config 路径
+  隔离挡在门外，zlib 用 SDK 的 universal 版）。最低系统 12.0
+  （与 Qt 6.8 一致）。x86_64 切片在构建步以 Rosetta best-effort
+  实跑 `--version`（无 Rosetta 只警告），架构存在性靠 `lipo` 断言。
+  **已知缺口：Mac 随包 tesseract 不支持 gif 图片 OCR**
+  （leptonica 未编 giflib；导入格式含 gif，Win 官方包带 giflib
+  不受影响）。补法是加 giflib 静态构建或 app 层先转码，未做。
+- **语言包与许可证**（`tools/ci/fetch_ocr_data.py`，双平台共用）：
+  chi_sim/eng 按上表 commit 从 tessdata_fast 抓取，逐文件打印
+  大小与 **sha256 到 CI 日志**（首跑后把哈希回填本文语言包节）；
+  `LICENSE-tesseract.txt`（Apache-2.0，tesseract 5.5.3 tag）、
+  `LICENSE-leptonica.txt`（BSD-2-Clause 式，leptonica 1.87.0 tag
+  的 `leptonica-license.txt`）、`LICENSE-tessdata.txt`
+  （Apache-2.0，tessdata_fast 钉版 commit）为必备，抓不到或内容
+  不符即失败；图片编解码库许可证 best-effort 抓取，失败只警告。
+  注：Win 包内 leptonica/编解码库的实际版本以 `--version` 输出
+  为准（官方安装包自带），许可证文本按 Mac 钉版抓取。
+- **打包落点与签名顺序**（`app/CMakeLists.txt`）：Mac
+  `ocr/` → `Contents/Resources/ocr`（旧 `Contents/MacOS/ocr`
+  已改，CI 校验断言旧布局不残留），`USE_SOURCE_PERMISSIONS`
+  保 `bin/tesseract` 执行位；install 顺序为 ocr 目录 →
+  对 `bin/tesseract`（及将来 `lib/*.dylib`）ad-hoc 签名 →
+  `macdeployqt -codesign=-` 签整个 bundle 封存。macdeployqt
+  不签 Resources 里的嵌套可执行文件，且 bundle 签名后再改
+  ocr 文件会破封，故此顺序不可换。Win `ocr/` 在包根（exe 同级）。
+- **包校验**（workflow Verify 步）：zip 内逐个断言
+  exe/双语言包/三份必备许可证存在且非空；Mac 另断言
+  `bin/tesseract` zip 内执行位、双架构（打包后冒烟步 `lipo`）、
+  签名可验（`codesign --verify` 本体与 bundle）；打印
+  zip/NSIS/ocr 未压缩体积供体积记录。
 
 ## 运行时路径解析顺序
 
@@ -83,8 +153,11 @@ Qt 版最小集（`requiredOcrLanguages()`）：
 | `chi_sim.traineddata` | 简体中文（歌谱主体） | 约 2.4 MB |
 | `eng.traineddata` | 英文/拼音/和弦残字 | 约 4.0 MB |
 
-\* 体积为 Electron 版 `app/tessdata/` 实测（tessdata_fast 口径）；
-随包时用与 tesseract 版本匹配的官方 tessdata，勿混版本。
+\* 体积为 Electron 版 `app/tessdata/` 实测（tessdata_fast 口径）。
+随包语言包钉 tessdata_fast commit
+`87416418657359cb625c412a48b6e1d6d41c29bd`（CI 生成节），
+sha256 由 CI 首跑日志记录后回填此处：
+chi_sim `待首跑回填`，eng `待首跑回填`。
 Electron 版另带 chi_tra/jpn/kor 等 29 个语言包（共约 79 MB）与
 PaddleOCR 增强模型；Qt 版先只带 chi_sim+eng，繁体/日韩谱面暂走
 系统引擎或后续扩包——扩包只需往 `tessdata/` 加文件并改
@@ -109,18 +182,20 @@ Qt 版逐字对齐打头，括号内附诊断细节：
 
 ## Win / Mac 差异
 
-- 可执行名与布局：Win `ocr/tesseract.exe` + DLL 同目录；Mac
-  `ocr/bin/tesseract` + `ocr/lib/*.dylib`（rpath
-  `@executable_path/../lib`）。
+- 可执行名与布局：Win 包根 `ocr/tesseract.exe` + DLL 同目录；
+  Mac `Contents/Resources/ocr/bin/tesseract` 静态 universal，
+  无 dylib、无 rpath。图片格式：双平台 png/jpg/tiff/webp/bmp
+  均可，gif 仅 Win（Mac 未编 giflib，见 CI 生成节缺口）。
 - PATH 分隔符 `;` vs `:`；Win 候选名 `tesseract.exe` 优先。
-- 可执行判定：Win 看文件存在，POSIX 看执行位——Mac 打包须保留
-  `bin/tesseract` 执行位，zip/tar 往返易丢，入包后校验。
+- 可执行判定：Win 看文件存在，POSIX 看执行位——Mac 打包以
+  `USE_SOURCE_PERMISSIONS` 保执行位，CI 校验 zip 内 mode。
 - Mac 未签名/隔离标记：随包二进制与主程序同命运，右键打开、
-  `xattr -cr`（见 NOTES.md）；若日后签名公证，`ocr/bin/tesseract`
-  与 `ocr/lib/*.dylib` 须逐个签名（hardened runtime 下未签 dylib
-  会被拒载）。Win SmartScreen 同主程序。
-- 架构：Win x64 一份；Mac 须 arm64 与 x64 各一份或 universal
-  binary（与主程序架构矩阵一致），`ocr/` 目录结构不变。
+  `xattr -cr`（见 NOTES.md）；现为 ad-hoc 签名（构建时签 +
+  install 时在 bundle 内重签、macdeployqt 最后封存）。若日后
+  Developer ID 签名公证，`ocr/bin/tesseract` 须以正式身份重签
+  （hardened runtime 下未签嵌套代码会被拒）。Win SmartScreen
+  同主程序。
+- 架构：Win x64 一份；Mac universal（arm64+x86_64）与主程序一致。
 - 路径含中文/空格：调用已做引号转义（Win 双引号、POSIX 单引号）；
   Win 路径含双引号直接报错降级。core 全 UTF-8，Win 宽字符转换
   在 app 层（NOTES.md 编码节）——`appDir` 传入前由 app 层转 UTF-8。
@@ -136,14 +211,19 @@ Qt 版逐字对齐打头，括号内附诊断细节：
 
 ## 未验证项（明说）
 
-- **真机 tesseract 未随包实测**：Win `tesseract.exe`+DLL、Mac
-  `bin/tesseract`+dylib 均未放入工程、未在 Win/Mac 真机跑过；
-  本机仅以假引擎文件验解析顺序/降级，以既有 /tmp 解压的 Linux
-  tesseract 5.3.4 验过 CLI 调用形态（import.hpp 头注释）。
-- 随包二进制来源/版本/许可证文件（Apache-2.0，须随包附 LICENSE）
-  未定版，打包时选官方构建并记录版本与校验和。
-- Mac rpath 修正、签名/公证、universal binary 未做。
-- app 层尚未切换到 `makeTesseractEngine(appDir)`（现默认构造只找
-  PATH）；切换后随包优先才在 UI 路径生效。
-- 真实歌谱 PDF（Word/WPS/Chrome 导出、矢量谱）未入样本，见
-  fixtures README 未覆盖节。
+- **CI 随包生成待首跑**（[ocr-ci] 2026-12-16 接线，本机只验了
+  YAML/脚本语法、包校验逻辑模拟、CMake configure 与同规则
+  最小工程 install 执行位）：
+  Win 安装包 7z 解压形态与 DLL 清单、Mac 双架构静态构建
+  （交叉 x86_64 的各编解码库 CMake 行为、静态链接符号完整性）、
+  tessdata/许可证抓取、HELLO 冒烟、macdeployqt 封存后签名校验，
+  均待 CI 首跑日志确认；首跑后回填语言包 sha256 与产物/ocr 体积。
+- **真机未实测**：Win/Mac 真机装包后 app 内图片导入走随包引擎、
+  Intel Mac 上 x86_64 切片实跑（CI 只在 arm64 runner 实跑 arm64
+  切片 + Rosetta best-effort）、Gatekeeper/SmartScreen 实际形态。
+- Mac gif 图片 OCR 不支持（未编 giflib），Win 支持；是否补
+  giflib 静态构建或 app 层转码待定。
+- 图片编解码库许可证为 best-effort 抓取，首跑须看日志确认
+  是否齐全；Win 包内 giflib/openjpeg 等 DLL 的许可证未单独附。
+- 真实歌谱图片/PDF（Word/WPS/Chrome 导出、矢量谱）识别效果
+  未入样本，见 fixtures README 未覆盖节。

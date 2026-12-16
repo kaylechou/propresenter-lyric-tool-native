@@ -6,6 +6,7 @@
 #include <QComboBox>
 #include <QListWidget>
 #include <QMenuBar>
+#include <QDialog>
 #include <QAction>
 #include <QFontMetrics>
 #include <QLabel>
@@ -493,6 +494,34 @@ CHECK(win.findChild<QListWidget*>("themeList") != nullptr);
   win.setUiThemeId(QStringLiteral("theme-vibrant"));
   auto* navImport = win.findChild<QPushButton*>("nav0");
   if (navImport) navImport->click();
+}
+{
+  // [services] 帮助菜单接线：版本单一来源、动作 objectName、反馈对话框
+  // 只构造不断言打开浏览器（离线，不真提交）。
+  CHECK(win.appVersion() == QStringLiteral("0.1.0"));
+  CHECK(!win.updateCheckInFlight());
+  const QList<QAction*> top = win.menuBar()->actions();
+  CHECK(top.size() > 5 && top[5]->menu() != nullptr);
+  if (top.size() > 5 && top[5]->menu()) {
+    const QList<QAction*> acts = top[5]->menu()->actions();
+    CHECK(acts.size() >= 2);
+    if (acts.size() >= 2) {
+      CHECK(acts[0]->objectName() == QStringLiteral("checkUpdateAction"));
+      CHECK(acts[1]->objectName() == QStringLiteral("feedbackAction"));
+    }
+  }
+  QDialog* fb = win.createFeedbackDialog();
+  CHECK(fb != nullptr);
+  if (fb) {
+    CHECK(fb->objectName() == QStringLiteral("feedbackDialog"));
+    auto* cat = fb->findChild<QComboBox*>(QStringLiteral("feedbackCategory"));
+    CHECK(cat != nullptr && cat->count() == 4);
+    CHECK(fb->findChild<QLineEdit*>(QStringLiteral("feedbackTitle")) != nullptr);
+    CHECK(fb->findChild<QPlainTextEdit*>(QStringLiteral("feedbackBody")) != nullptr);
+    CHECK(fb->findChild<QLineEdit*>(QStringLiteral("feedbackContact")) != nullptr);
+    CHECK(fb->findChild<QPushButton*>(QStringLiteral("feedbackOpenBtn")) != nullptr);
+    delete fb;
+  }
 }
 if (failures == 0) std::printf("CONNECTION TESTS PASSED pages=%d preview_chars=%lld\n",
 win.pageCount(), (long long)preview.size());

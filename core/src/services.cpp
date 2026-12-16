@@ -14,6 +14,26 @@ std::string stripTrailingSlash(std::string s) {
   while (!s.empty() && s.back() == '/') s.pop_back();
   return s;
 }
+std::string toLowerAscii(std::string s) {
+  for (char& ch : s)
+    ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+  return s;
+}
+// RFC 3986 百分号编码：unreserved 原样，其余 UTF-8 字节 %XX（空格 %20）。
+std::string urlEncode(const std::string& s) {
+  static const char* kHex = "0123456789ABCDEF";
+  std::string out;
+  for (unsigned char ch : s) {
+    if (std::isalnum(ch) || ch == '-' || ch == '_' || ch == '.' || ch == '~') {
+      out += static_cast<char>(ch);
+    } else {
+      out += '%';
+      out += kHex[ch >> 4];
+      out += kHex[ch & 0xF];
+    }
+  }
+  return out;
+}
 bool sameSongContent(const LibSong& a, const LibSong& b) {
   std::vector<std::string> ca = a.categories, cb = b.categories;
   std::sort(ca.begin(), ca.end());
@@ -69,6 +89,79 @@ bool isNewerVersion(const std::string& candidate, const std::string& current) {
 }
 
 // ---- 更新检查 -------------------------------------------------------------
+std::string defaultUpdateRepo() {
+  return "kaylechou/propresenter-lyric-tool-native";
+}
+UpdateConfig defaultUpdateConfig(const std::string& currentVersion,
+                                 const std::string& platform,
+                                 const std::string& backupApiBase) {
+  UpdateConfig cfg;
+  cfg.repo = defaultUpdateRepo();
+  cfg.currentVersion = trim(currentVersion);
+  cfg.platform = trim(platform);
+  cfg.backupApiBase = trim(backupApiBase);
+  return cfg;
+}
+std::string selectReleaseAssetUrl(const std::vector<ReleaseAsset>& assets,
+                                  const std::string& platform) {
+  std::string first;
+  for (const auto& a : assets)
+    if (!a.downloadUrl.empty()) { first = a.downloadUrl; break; }
+  std::string hint = toLowerAscii(trim(platform));
+  if (hint.empty()) return first;
+  std::vector<std::string> tokens;
+  if (hint == "windows" || hint == "win")
+    tokens = {"windows", "win64", "win32", "-win", "_win", ".exe"};
+  else if (hint == "macos" || hint == "mac" || hint == "osx" ||
+           hint == "darwin")
+    tokens = {"macos", "mac", "osx", "darwin", ".dmg"};
+  else if (hint == "linux")
+    tokens = {"linux"};
+  else
+    tokens = {hint};  // 任意提示作子串匹配（如 "arm64"）
+  for (const auto& a : assets) {
+    if (a.downloadUrl.empty()) continue;
+    std::string hay = toLowerAscii(a.name + " " + a.downloadUrl);
+    for (const auto& t : tokens)
+      if (hay.find(t) != std::string::npos) return a.downloadUrl;
+  }
+  return first;  // 无平台匹配时不落空，退回首个附件
+}
+UpdateResult parseUpdateReleaseJson(const std::string& body,
+                                    const std::string& currentVersion,
+                                    const std::string& platform) {
+  UpdateResult result;
+  std::string err;
+  auto json = parseJson(body, &err);
+  const JsonValue* tag = json ? json->find("tag_name") : nullptr;
+  if (!json || !tag || !tag->isString() || tag->stringValue.empty()) {
+    result.error = "发布信息无法解析";
+    return result;
+  }
+  result.ok = true;
+  std::string latest = trim(tag->stringValue);
+  if (!latest.empty() && (latest[0] == 'v' || latest[0] == 'V'))
+    latest.erase(latest.begin());
+  result.latestVersion = latest;
+  result.updateAvailable = isNewerVersion(latest, currentVersion);
+  if (const JsonValue* url = json->find("html_url"); url && url->isString())
+    result.releaseUrl = url->stringValue;
+  if (const JsonValue* assets = json->find("assets");
+      assets && assets->isArray()) {
+    std::vector<ReleaseAsset> list;
+    for (const auto& asset : assets->arrayValue) {
+      ReleaseAsset a;
+      if (const JsonValue* n = asset.find("name"); n && n->isString())
+        a.name = n->stringValue;
+      if (const JsonValue* dl = asset.find("browser_download_url");
+          dl && dl->isString())
+        a.downloadUrl = dl->stringValue;
+      list.push_back(a);
+    }
+    result.downloadUrl = selectReleaseAssetUrl(list, platform);
+  }
+  return result;
+}
 UpdateResult checkForUpdate(const UpdateConfig& config,
                             const HttpTransport& transport) {
   UpdateResult result;
@@ -95,35 +188,11 @@ UpdateResult checkForUpdate(const UpdateConfig& config,
     HttpResponse resp = transport(req);
     bool retryable = resp.status == 0 || resp.status >= 500;
     if (resp.status == 200) {
-      std::string err;
-      auto json = parseJson(resp.body, &err);
-      const JsonValue* tag = json ? json->find("tag_name") : nullptr;
-      if (!json || !tag || !tag->isString() || tag->stringValue.empty()) {
-        result.error = "发布信息无法解析";
-        return result;
-      }
-      result.ok = true;
-      result.usedRoute = routes[i].name;
-      std::string latest = trim(tag->stringValue);
-      if (!latest.empty() && (latest[0] == 'v' || latest[0] == 'V'))
-        latest.erase(latest.begin());
-      result.latestVersion = latest;
-      result.updateAvailable =
-          isNewerVersion(latest, config.currentVersion);
-      if (const JsonValue* url = json->find("html_url");
-          url && url->isString())
-        result.releaseUrl = url->stringValue;
-      if (const JsonValue* assets = json->find("assets");
-          assets && assets->isArray()) {
-        for (const auto& asset : assets->arrayValue) {
-          const JsonValue* dl = asset.find("browser_download_url");
-          if (dl && dl->isString() && !dl->stringValue.empty()) {
-            result.downloadUrl = dl->stringValue;
-            break;
-          }
-        }
-      }
-      return result;
+      UpdateResult parsed = parseUpdateReleaseJson(
+          resp.body, config.currentVersion, config.platform);
+      parsed.usedRoute = parsed.ok ? routes[i].name : "";
+      parsed.attemptedUrls = result.attemptedUrls;
+      return parsed;
     }
     // 401 等明确拒绝不回退；仅网络失败/5xx 走备用线路。
     if (!retryable || i + 1 == routes.size()) {
@@ -187,6 +256,51 @@ JsonValue buildFeedbackPayload(const FeedbackForm& form) {
       {"uiLang", JsonValue(uiLangCode(parseUiLang(form.uiLangCode)))},
       {"platform", JsonValue(trim(form.platform))},
   });
+}
+namespace {
+// Issue 标题/正文组装（URL 与 API 形状共用，保证两处口径一致）。
+// contact 在此被有意丢弃：公开 Issue 不带联系方式（见头文件）。
+std::string feedbackIssueTitle(const FeedbackForm& form) {
+  return "[" + feedbackCategoryCode(form.category) + "] " + trim(form.title);
+}
+std::string feedbackIssueBody(const FeedbackForm& form) {
+  std::string body = trim(form.body);
+  std::string footer;
+  if (!trim(form.appVersion).empty())
+    footer += "\n- App version: " + trim(form.appVersion);
+  if (!trim(form.platform).empty())
+    footer += "\n- Platform: " + trim(form.platform);
+  footer += "\n- UI language: " +
+            uiLangCode(parseUiLang(form.uiLangCode));
+  if (!body.empty()) body += "\n";
+  return body + "\n---" + footer + "\n";
+}
+}  // namespace
+JsonValue buildFeedbackIssuePayload(const FeedbackForm& form) {
+  JsonValue labels = JsonValue::makeArray();
+  labels.arrayValue.push_back(
+      JsonValue(feedbackCategoryCode(form.category)));
+  return JsonValue::makeObject({
+      {"title", JsonValue(feedbackIssueTitle(form))},
+      {"body", JsonValue(feedbackIssueBody(form))},
+      {"labels", labels},
+  });
+}
+std::string buildGithubIssueUrl(const std::string& repo,
+                                const FeedbackForm& form) {
+  std::string r = trim(repo);
+  const std::string kPrefix = "https://github.com/";
+  if (r.rfind(kPrefix, 0) == 0) r = r.substr(kPrefix.size());
+  r = stripTrailingSlash(r);
+  std::size_t slash = r.find('/');
+  if (slash == std::string::npos || slash == 0 ||
+      slash + 1 >= r.size() ||
+      r.find('/', slash + 1) != std::string::npos ||
+      r.find_first_of(" \t\r\n?#") != std::string::npos)
+    return "";
+  return kPrefix + r + "/issues/new?title=" +
+         urlEncode(feedbackIssueTitle(form)) +
+         "&body=" + urlEncode(feedbackIssueBody(form));
 }
 FeedbackResult submitFeedback(const FeedbackForm& form,
                               const std::string& endpoint,

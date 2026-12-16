@@ -7,6 +7,7 @@
 #include "lyriccore/decoration.hpp"
 #include "lyriccore/search.hpp"
 #include "lyriccore/char_format.hpp"
+#include "lyriccore/services.hpp"
 #include <functional>
 #include <QStringList>
 class QPlainTextEdit;
@@ -20,6 +21,8 @@ class QDoubleSpinBox;
 class QTreeWidget;
 class QTreeWidgetItem;
 class TranslateClient;
+class QDialog;
+class QNetworkAccessManager;
 // 前后端连接层：界面只经本类调 core（清理/分页/拼音/导出），core 结果回填预览，
 // 错误经 statusMessage 信号 + 状态栏提示。集成测试直接驱动本类控件验证全链路。
 // 补丁 C（2026-12-16）：实现按 9 模块分文件（app/mainwindow_<模块>.cpp +
@@ -90,6 +93,13 @@ class MainWindow : public QMainWindow {
                              const QString& fallbackUrl,
                              const QString& apiKey, const QString& model);
   QString ocrStatusText() const;  // OCR 随包解析状态/降级文案
+  // 帮助菜单：检查更新（异步直连优先/备用线路兜底）+ 意见反馈
+  // （对话框收集后打开 GitHub Issue 预填页，app 内无 token 不直发）。
+  QString appVersion() const;  // 单一来源：CMake PROJECT_VERSION 注入
+  void checkForUpdates();      // 异步，不阻塞 UI；结果进状态栏
+  bool updateCheckInFlight() const { return updateInFlight_; }
+  QDialog* createFeedbackDialog();  // 调用方持有；测试只构造不打开浏览器
+  void openFeedbackDialog();
   QString previewText() const;
   // 歌库全量：分类树/搜索/编辑/文件夹导出（版权确认包装）
   void refreshLibraryUi();
@@ -227,6 +237,11 @@ class MainWindow : public QMainWindow {
   QLineEdit* librarySearch_ = nullptr;
   QComboBox* libraryCatFilter_ = nullptr;
   std::vector<std::string> visibleSongIds_;
+  // ---- 帮助（更新/反馈，mainwindow_services.cpp）----
+  QNetworkAccessManager* updateNam_ = nullptr;
+  bool updateInFlight_ = false;
+  QString updateBackupApiBase() const;  // env 优先，其次 QSettings，空=无
+  void startUpdateLeg(const lyriccore::UpdateConfig& cfg, bool useBackup);
   // ---- 设置持久化 ----
   QString settingsDir_;
 };

@@ -7,6 +7,8 @@ build/
 build-*/
 dist/
 hidden_files/
+# OCR 随包二进制/语言包：CI 按钉版生成（tools/ci/，见 OCR_PACKAGING.md），不入仓
+ocr/
 aqtinstall.log
 
 # 本地样例/导出/渲染中间物

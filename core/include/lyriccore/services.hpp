@@ -40,13 +40,24 @@ struct UpdateConfig {
   std::string currentVersion;  // 如 "1.8.1"
   std::string directApiBase = "https://api.github.com";  // GitHub API 直连
   std::string backupApiBase;   // 备用线路 API 基址；空 = 无备用
+  // 平台提示（"windows"/"macos"/"linux"，也可为任意子串）：选附件时
+  // 优先名称/地址匹配该平台的附件；空 = 首个附件（兼容旧行为）。
+  std::string platform;
 };
+// 本工具默认更新/反馈仓库（Qt 原生版独立仓，2026-12-16 建仓）。
+// 这是产品默认值而非生产密钥/线路端点：备用线路基址仍由 app 注入。
+std::string defaultUpdateRepo();
+// 默认更新配置：repo=defaultUpdateRepo()、直连 GitHub API、
+// backupApiBase/platform 由调用方注入（空 = 无备用/不挑附件）。
+UpdateConfig defaultUpdateConfig(const std::string& currentVersion,
+                                 const std::string& platform = "",
+                                 const std::string& backupApiBase = "");
 struct UpdateResult {
   bool ok = false;               // 是否拿到可解析的发布信息
   bool updateAvailable = false;  // 最新版 > 当前版
   std::string latestVersion;     // 去掉 v 前缀的 tag
   std::string releaseUrl;        // html_url
-  std::string downloadUrl;       // 首个附件 browser_download_url（无则空）
+  std::string downloadUrl;       // 选中附件 browser_download_url（无则空）
   std::string usedRoute;         // "direct" / "backup" / ""（未成功）
   std::string error;
   std::vector<std::string> attemptedUrls;  // 实际尝试顺序（测试/日志用）
@@ -55,6 +66,23 @@ struct UpdateResult {
 // 走备用线路；401 等明确拒绝不回退。repo/transport 缺失直接报错不发请求。
 UpdateResult checkForUpdate(const UpdateConfig& config,
                             const HttpTransport& transport);
+
+// 发布附件（名称 + 下载地址）；平台附件选择与发布 JSON 解析抽为纯函数，
+// app 层异步网络拿到响应体后复用同一口径，不必阻塞 UI 走同步 transport。
+struct ReleaseAsset {
+  std::string name;
+  std::string downloadUrl;
+};
+// 选附件：platform 非空时先找名称/地址匹配平台的（windows/win/.exe、
+// macos/mac/osx/darwin/.dmg、linux，或提示本身作子串，大小写不敏感），
+// 无匹配或 platform 为空时取首个非空地址；全空返回空串。
+std::string selectReleaseAssetUrl(const std::vector<ReleaseAsset>& assets,
+                                  const std::string& platform);
+// 解析 releases/latest 响应体（tag_name/html_url/assets）；
+// usedRoute/attemptedUrls 由调用方填。解析失败 ok=false + error。
+UpdateResult parseUpdateReleaseJson(const std::string& body,
+                                    const std::string& currentVersion,
+                                    const std::string& platform = "");
 
 struct DownloadRoute {
   std::string name;  // "github" / "backup"
@@ -82,7 +110,24 @@ struct FeedbackForm {
 // contact_invalid），空 = 通过。长度按字节计（上限宽松，只防误填整篇日志）。
 std::vector<std::string> validateFeedback(const FeedbackForm& form);
 // 组装请求体 JSON（字段 trim、语言回退）；不校验，调用方先 validate。
+// 这是私有反馈端点的形状，含 contact；公开 GitHub Issue 形状见下，
+// 两者不要混用（公开渠道绝不带联系方式）。
 JsonValue buildFeedbackPayload(const FeedbackForm& form);
+
+// ---- 反馈 -> GitHub Issues（公开渠道，无 token 也能用）---------------------
+// app 内不放任何 token，故不能 POST Issues API；改为组装预填 URL，
+// 由系统浏览器打开，用户在 GitHub 页面确认后自行提交。
+// 标题带分类前缀 "[bug] ..."；正文末尾附版本/平台/界面语言页脚；
+// contact 默认不进 URL/正文（公开 Issue 会暴露邮箱，隐私优先），
+// 需要联系方式时由用户在 GitHub 页面自行决定是否填写。
+// repo 可为 "owner/repo" 或完整 https://github.com/owner/repo；
+// repo 无效（空/含空白/段数不对）返回空串。纯组装、不校验表单、
+// 不发请求；调用方先 validateFeedback。
+std::string buildGithubIssueUrl(const std::string& repo,
+                                const FeedbackForm& form);
+// Issues API 形状 {title, body, labels:[分类]}（将来有服务端代发时用）；
+// 同样不含 contact。纯组装、不发请求。
+JsonValue buildFeedbackIssuePayload(const FeedbackForm& form);
 
 struct FeedbackResult {
   bool ok = false;

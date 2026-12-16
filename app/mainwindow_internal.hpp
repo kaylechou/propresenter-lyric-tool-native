@@ -14,6 +14,7 @@
 //   mainwindow_library.cpp    歌库页（分类/搜索/编辑/文件夹导出）
 //   mainwindow_i18n.cpp       五语文案绑定/状态文案来源/切语言
 //   mainwindow_settings.cpp   设置持久化（QSettings+本地 JSON）
+//   mainwindow_services.cpp   帮助菜单更新检查（异步）/意见反馈对话框
 // 共享状态集中在 mainwindow.hpp（按模块分组注释）；模块文件之间只经
 // MainWindow 公开/私有方法接口互调（如 refreshPreview/repaginate/
 // refreshLibraryUi/showStatusKey），不直接碰别模块的控件成员——
