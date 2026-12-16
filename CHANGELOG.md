@@ -6,7 +6,9 @@
   密钥/隐私（无 token/密码/邮箱；UUID 仅 ProPresenter 转场 render_id；
   本地路径脱敏；.qt/.sysroot/build*/dist/hidden_files/渲染中间物不入仓，
   .gitignore 补全）；README 改为只写当前版本功能+下载入口+主题截图
-  （docs/screenshots/）。CI 结果与 artifact 见 RELEASE_CHECKLIST.md。
+  （docs/screenshots/）。CI 首跑修绿（run 49745087254）：Win/Mac
+  构建+ctest 18/18+cpack 全 success，artifact Win 43.2MB（NSIS+便携）、
+  Mac universal 28.5MB（.app zip）；修复链见 RELEASE_CHECKLIST.md。
 - [clean/library-ops] 发版前基线+性能/fuzz（2026-12-16）：独立构建目录
   全量 ctest 18/18；千首级歌库（1200 首）载入 14.2ms、搜索约 6ms/次，
   大文本 12000 行清理约 1.1s、分页 6.7ms，梯度线性；fuzz 7 批 115 例

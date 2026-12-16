@@ -7,29 +7,28 @@
 
 ## 1. 建仓
 
-- [ ] 仓库名：**待用户决定**。依据：PACKAGING.md「建仓/发版等用户确认」。
-- [ ] 仓库形态：**待用户决定**。独立仓（qt-native/ 即仓库根）或并入大仓库。
-  依据：.github/workflows/build.yml 头注释。并入大仓库须给各 step 加 working-directory。
-- [ ] 推送前补 .gitignore：**待建仓后**。现已覆盖 .qt/.sysroot/build/dist 等；
-  ocr/ 模型是否入仓**待用户决定**。依据：PACKAGING.md 未验证项。
-- [ ] 本机产物不入仓：.qt/、.aqt-tools/、.sysroot/、.apt-debs/、build*/、
-  aqtinstall.log。依据：NOTES.md 工具链节。
+- [x] 仓库已建并推送（2026-12-16 用户批准）：公开仓
+  https://github.com/kaylechou/propresenter-lyric-tool-native ，
+  独立仓（qt-native/ 即仓库根）。推送前全仓查密钥/隐私通过
+  （无 token/密码/邮箱，本地路径脱敏）；远端文件清单与关键文件
+  逐字节核对一致。ocr/ 模型是否入仓仍**待用户决定**。
+- [x] .gitignore 已补全并生效：.qt/.sysroot/build*/dist/hidden_files/
+  渲染中间物不入仓（远端清单核对无混入）。
 - [x] 生成脚本入仓完整性：C7 已落地，s2t 生成器 tools/gen_wm_st_pairs.py、
   i18n 生成器迁 tools/gen/，全链重跑数据字节不变。依据：ARCHITECTURE.md §8-C7。
 
 ## 2. CI 首跑
 
-- [x] workflow 已写：.github/workflows/build.yml。**已备**。
-  Win（windows-latest，MSVC 2022 x64）+ Mac（macos-latest，universal2）两 job。
-  触发：push / pull_request / 手动。Qt 钉 6.8.3。
-- [x] workflow YAML 本机解析通过。**已备**。依据：PACKAGING.md 本机已验证。
-- [ ] CI 首次运行：**待建仓后**。install-qt-action 的 arch 名
-  （win64_msvc2022_64 / clang_64）与 Qt 6.8.3 组合未实跑。
-- [ ] windows-latest 是否自带 makensis：**待建仓后**。CI 有缺失补装兜底。
-- [ ] Mac universal2 链接：**待建仓后**。出问题退路为只出 arm64，
-  产物名自动变 macos-arm64。依据：PACKAGING.md CI 节。
-- [ ] CI 产物内容校验步通过：必备文件齐、禁入路径零混入、Mac zip 软链接非零。
-  **待建仓后**。校验逻辑已写，**已备**。
+- [x] workflow：.github/workflows/build.yml。Win（windows-2022，
+  MSVC 2022 x64）+ Mac（macos-15，universal2）两 job；触发 push /
+  pull_request / 手动；Qt 钉 6.8.3。（windows-latest 已切 VS2026、
+  macos-latest 新 SDK 移除 AGL、macos-14 镜像退役，均 CI 实证后钉版。）
+- [x] CI 首跑已完成并修绿（2026-12-16，run 49745087254）：
+  Win/Mac 构建+ctest 18/18+cpack+包内容校验+artifact 上传全 success。
+  artifact：ProPagesToolNative-windows-x64（43,174,589 B，NSIS+便携 zip）、
+  ProPagesToolNative-macos-universal（28,460,938 B，.app zip），保留 14 天。
+  首跑修复链：libiconv 链接、MSVC gmtime_s/localtime_s、全目标 /utf-8、
+  OCR 路径分隔符与中文路径宽字符、字体空库兜底、导航胶囊度量。
 
 ## 3. 打包
 
