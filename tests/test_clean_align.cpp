@@ -37,7 +37,7 @@ static int failures = 0;
 static int checks = 0;
 #define CHECK(cond) do { ++checks; if (!(cond)) { std::printf("FAIL %s:%d %s\n", __FILE__, __LINE__, #cond); ++failures;}} while (0)
 #define CHECK_EQ(a, b) do { ++checks; auto va = (a); auto vb = (b); if (!(va == vb)) { std::printf("FAIL %s:%d [%s]!= [%s]\n", __FILE__, __LINE__, std::string(va).c_str(), std::string(vb).c_str()); ++failures;}} while (0)
-#define CHECK_CONTAINS(hay, needle) do { ++checks; if (std::string(hay).find(needle) == std::string::npos) { std::printf("FAIL %s:%d [%s] missing [%s]\n", __FILE__, __LINE__, std::string(hay).c_str(), needle); ++failures;}} while (0)
+#define CHECK_CONTAINS(hay, needle) do { ++checks; if (std::string(hay).find(needle) == std::string::npos) { std::printf("FAIL %s:%d [%s] missing [%s]\n", __FILE__, __LINE__, std::string(hay).c_str(), std::string(needle).c_str()); ++failures;}} while (0)
 static bool nearSec(double a, double b) { return std::fabs(a - b) < 1e-9; }
 
 int main() {

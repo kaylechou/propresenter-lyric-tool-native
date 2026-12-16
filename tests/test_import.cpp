@@ -29,7 +29,7 @@ static int checks = 0;
     ++checks;                                                           \
     if (std::string(hay).find(needle) == std::string::npos) {           \
       std::printf("FAIL %s:%d [%s] missing [%s]\n", __FILE__, __LINE__, \
-                  std::string(hay).c_str(), needle);                    \
+                  std::string(hay).c_str(), std::string(needle).c_str());                    \
       ++failures;                                                       \
     }                                                                   \
   } while (0)
@@ -38,7 +38,7 @@ static int checks = 0;
     ++checks;                                                           \
     if (std::string(hay).find(needle) != std::string::npos) {           \
       std::printf("FAIL %s:%d [%s] should not contain [%s]\n",          \
-                  __FILE__, __LINE__, std::string(hay).c_str(), needle); \
+                  __FILE__, __LINE__, std::string(hay).c_str(), std::string(needle).c_str()); \
       ++failures;                                                       \
     }                                                                   \
   } while (0)
