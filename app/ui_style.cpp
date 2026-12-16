@@ -104,7 +104,7 @@ QString styleSheetForTheme(const lyriccore::UiTheme& t) {
       "border-radius:14px}"
       // 模块胶囊 .modtab
       "QPushButton[class=\"modtab\"]{background:%6;color:%2;"
-      "border:1px solid %7;border-radius:18px;padding:7px 6px}"
+      "border:1px solid %7;border-radius:18px;padding:7px 4px}"
       "QPushButton[class=\"modtab\"]:hover{background:%8}"
       "QPushButton[class=\"modtab\"]:checked{background:%9;color:%10;"
       "border-color:transparent;font-weight:bold}"

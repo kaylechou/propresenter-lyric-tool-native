@@ -133,7 +133,7 @@ for (auto* b : findChildren<QPushButton*>()) b->setMinimumHeight(34);
 input_->setMinimumHeight(240);
 preview_->setMinimumHeight(180);
 if (previewDetail_) previewDetail_->setMinimumHeight(130);
-resize(1200, 800);
+resize(1320, 800);  // 9 胶囊在 Windows 字体度量下不溢出（CI 实证）
 retranslateUi();
 }
 
