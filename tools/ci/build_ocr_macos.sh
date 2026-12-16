@@ -181,7 +181,8 @@ print("patched", path)
 PYEOF
   build_one "$arch" tesseract "$WORK/src/tesseract-$TESSERACT_VERSION" "${cross[@]}" \
     -DBUILD_TRAINING_TOOLS=OFF -DBUILD_TESTS=OFF \
-    -DOPENMP_BUILD=OFF -DDISABLE_CURL=ON -DGRAPHICS_DISABLED=ON
+    -DOPENMP_BUILD=OFF -DDISABLE_CURL=ON -DGRAPHICS_DISABLED=ON \
+    -DLEPT_TIFF_RESULT=0
 
   test -x "$prefix/bin/tesseract"
   echo "-- $arch tesseract built: $(lipo -archs "$prefix/bin/tesseract")"
