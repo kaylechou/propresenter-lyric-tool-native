@@ -33,6 +33,35 @@ int main() {
   std::string txt = exportTxt(pages);
   CHECK(txt.find("主歌一\n当我睜開我雙眼") != std::string::npos);
   CHECK(txt.find("副歌：") == std::string::npos);
+  // 段落全表回归（2026-12-16 真机：《祢使一切都更新》结构，每页全标副歌）
+  {
+    Song s2 = parsePlainText(
+      "前奏\n\n【主歌一】\n当我睁开我双眼\n祢的复活盼望在我里面\n\n"
+      "[主歌二]\n使我躺卧青草地\n\n(副歌预热)\n祢的恩惠慈爱\n\n"
+      "副歌：\n祢使一切都更新\n\n桥段一\n每当我哭泣时候\n\n"
+      "桥段二\n我会张开双手\n\n桥段三\n我无法停止赞美\n\n"
+      "结尾\n哈利路亚 哈利路亚\n\n尾句\n阿们\n\n间奏\n");
+    std::vector<std::string> names;
+    for (auto& sec : s2.sections) if (!sec.lines.empty()) names.push_back(sec.name);
+    CHECK(names == std::vector<std::string>({"主歌一","主歌二","副歌预热","副歌",
+        "桥段一","桥段二","桥段三","结尾","尾句"}));
+    auto pg = paginate(s2);
+    for (auto& page : pg)
+      for (auto& ln : page.lines)
+        CHECK(ln != "桥段三" && ln != "结尾" && ln != "尾句");  // 段落名不上屏
+    std::string t2 = exportTxt(pg);
+    CHECK(t2.find("桥段三\n我无法停止赞美") != std::string::npos);
+    CHECK(t2.find("结尾\n哈利路亚") != std::string::npos);
+    // 英文/序号变体
+    CHECK(isSectionLabel("Verse 2"));
+    CHECK(isSectionLabel("[Pre-Chorus]"));
+    CHECK(isSectionLabel("Bridge 3:"));
+    CHECK(isSectionLabel("【副歌二】"));
+    CHECK(isSectionLabel("前副歌"));
+    CHECK(isSectionLabel("Outro"));
+    CHECK(!isSectionLabel("祢使一切都更新"));
+    CHECK(!isSectionLabel("哈利路亚 哈利路亚 哈利路亚"));
+  }
   // 逐字拼音：祢 nǐ、一/不变调、乐歌 yuè gē
   CHECK_EQ(pinyinLine("祢使一切都更新"), std::string("nǐ shǐ yí qiè dōu gēng xīn"));
   CHECK_EQ(pinyinLine("一宿"), std::string("yí sù"));

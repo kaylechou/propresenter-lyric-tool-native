@@ -383,13 +383,13 @@ const char* kPinyinSyllables[] = {"a", "ai", "an", "ang", "ao", "ba", "bai", "ba
 // markerClass word lists: Electron L4306-L4312 verbatim, order preserved.
 struct MarkerClassWords{const char* cls; std::vector<std::string> words;};
 const std::vector<MarkerClassWords> kMarkerClass = {
-  {"prechorus", {"pre[-\\s]?chorus", "pré-refrain", "pre-estribillo", "pré-refrão", "プリコーラス", "Bメロ", "프리코러스", "导歌"}},
+  {"prechorus", {"pre[-\\s]?chorus", "pré-refrain", "pre-estribillo", "pré-refrão", "プリコーラス", "Bメロ", "프리코러스", "导歌", "预副歌", "前副歌", "副歌预热"}},
   {"chorus", {"chorus", "refrain", "副歌", "サビ", "コーラス", "リフレイン", "후렴", "코러스", "estribillo", "refrão", "ritornello", "припев", "приспів", "refrein", "refren", "refräng", "refreng", "kertosäe", "refrén", "ρεφρέν", "nakarat", "reff", "korus", "điệp khúc", "ฮุก", "اللازمة", "मुखड़ा", "פזמון", "hook"}},
   {"verse", {"verse", "主歌", "バース", "ヴァース", "Aメロ", "벌스", "[0-9]+절", "couplet", "strophe", "estrofa", "estrofe", "verso", "strofa", "куплет", "zwrotka", "vers", "säkeistö", "sloka", "strofă", "verze", "στροφή", "kıta", "bait", "المقطع", "अंतरा", "בית"}},
   {"bridge", {"bridge", "桥段", "^桥$", "ブリッジ", "Cメロ", "브릿지", "pont", "ponte", "puente", "бридж", "brug", "brygga", "γέφυρα", "köprü", "บริดจ์", "גשר"}},
   {"intro", {"intro", "前奏", "イントロ", "인트로", "전주", "giriş", "dạo đầu", "อินโทร"}},
   {"interlude", {"interlude", "间奏", "間奏", "간주", "Zwischenspiel", "interludio", "interlúdio", "проигрыш", "tussenspel", "mellomspill", "gian tấu"}},
-  {"outro", {"outro", "tag", "尾声", "结尾", "アウトロ", "아웃트로", "coda", "çıkış", "kết thúc", "เอาท์โทร", "خاتمة", "аутро"}},
+  {"outro", {"outro", "tag", "ending", "尾声", "结尾", "尾句", "尾奏", "アウトロ", "아웃트로", "coda", "çıkış", "kết thúc", "เอาท์โทร", "خاتمة", "аутро"}},
 };
 // markerLang word lists: Electron L4318-L4349 verbatim, order preserved (special vers rule handled in code).
 struct MarkerLangWords{const char* lang; std::vector<std::string> words;};
