@@ -384,6 +384,12 @@ CHECK(win.findChild<QListWidget*>("themeList") != nullptr);
                 QStringLiteral("&")) ==
             QString::fromUtf8(lyriccore::uiText(navKeys[i], lang)));
       CHECK(nav->geometry().right() <= win.width());
+      if (QFontMetrics(nav->font()).horizontalAdvance(nav->text()) >
+          nav->width() - 12)
+        std::printf("NAVDIAG lang=%s i=%d text=%s adv=%d width=%d winw=%d pt=%d\n",
+                    qPrintable(code), i, qPrintable(nav->text()),
+                    QFontMetrics(nav->font()).horizontalAdvance(nav->text()),
+                    nav->width(), win.width(), nav->font().pointSize());
       CHECK(QFontMetrics(nav->font()).horizontalAdvance(nav->text()) <=
             nav->width() - 12);
     }
