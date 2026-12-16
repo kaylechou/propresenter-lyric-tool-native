@@ -1,0 +1,118 @@
+add_executable(lyriccore_tests test_main.cpp)
+target_link_libraries(lyriccore_tests PRIVATE lyriccore)
+add_test(NAME lyriccore_tests COMMAND lyriccore_tests)
+# .pro 回验：生成样例文件供 Python schema 解析（tools/verify_pro.py）
+add_executable(pro_sample pro_sample.cpp)
+target_link_libraries(pro_sample PRIVATE lyriccore)
+# 前后端连接集成测试（需 Qt6 Test，offscreen 无头跑）
+if(TARGET mainwindow)
+  find_package(Qt6 COMPONENTS Test QUIET)
+  if(Qt6Test_FOUND)
+    add_executable(connection_tests test_connection.cpp)
+    target_link_libraries(connection_tests PRIVATE mainwindow Qt6::Test)
+    add_test(NAME connection_tests COMMAND connection_tests)
+    set_tests_properties(connection_tests PROPERTIES
+      ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+  endif()
+endif()
+add_executable(clean_align_tests test_clean_align.cpp)
+target_link_libraries(clean_align_tests PRIVATE lyriccore)
+add_test(NAME clean_align_tests COMMAND clean_align_tests)
+
+add_executable(library_tests test_library.cpp)
+target_link_libraries(library_tests PRIVATE lyriccore)
+add_test(NAME library_tests COMMAND library_tests)
+add_executable(pptx_tests test_pptx.cpp)
+target_link_libraries(pptx_tests PRIVATE lyriccore)
+add_test(NAME pptx_tests COMMAND pptx_tests ${CMAKE_CURRENT_BINARY_DIR}/sample.pptx)
+add_executable(pinyin_trad_tests test_pinyin_trad.cpp)
+target_link_libraries(pinyin_trad_tests PRIVATE lyriccore)
+add_test(NAME pinyin_trad_tests COMMAND pinyin_trad_tests)
+add_executable(decoration_tests test_decoration.cpp)
+target_link_libraries(decoration_tests PRIVATE lyriccore)
+add_test(NAME decoration_tests COMMAND decoration_tests)
+if(TARGET mainwindow)
+  find_package(Qt6 COMPONENTS Test QUIET)
+  if(Qt6Test_FOUND)
+    add_executable(translate_tests test_translate.cpp)
+    target_link_libraries(translate_tests PRIVATE mainwindow Qt6::Test)
+    add_test(NAME translate_tests COMMAND translate_tests)
+    set_tests_properties(translate_tests PROPERTIES
+      ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+  endif()
+endif()
+add_executable(style_tests test_style.cpp)
+target_link_libraries(style_tests PRIVATE lyriccore)
+add_test(NAME style_tests COMMAND style_tests ${CMAKE_CURRENT_BINARY_DIR}/sample.proTheme)
+add_executable(search_tests test_search.cpp)
+target_link_libraries(search_tests PRIVATE lyriccore)
+add_test(NAME search_tests COMMAND search_tests ${CMAKE_CURRENT_SOURCE_DIR}/fixtures/search)
+add_executable(services_tests test_services.cpp)
+target_link_libraries(services_tests PRIVATE lyriccore)
+add_test(NAME services_tests COMMAND services_tests)
+
+add_executable(import_tests test_import.cpp)
+target_link_libraries(import_tests PRIVATE lyriccore)
+target_compile_definitions(import_tests PRIVATE LYRIC_FIXTURES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures")
+add_test(NAME import_tests COMMAND import_tests)
+add_executable(ui_align_tests test_ui_align.cpp)
+target_link_libraries(ui_align_tests PRIVATE lyriccore)
+add_test(NAME ui_align_tests COMMAND ui_align_tests)
+add_executable(title_style_tests test_title_style.cpp)
+target_link_libraries(title_style_tests PRIVATE lyriccore)
+add_test(NAME title_style_tests COMMAND title_style_tests ${CMAKE_CURRENT_BINARY_DIR}/title_style_sample.pro)
+add_executable(i18n_dynamic_tests test_i18n_dynamic.cpp)
+target_link_libraries(i18n_dynamic_tests PRIVATE lyriccore)
+add_test(NAME i18n_dynamic_tests COMMAND i18n_dynamic_tests)
+add_executable(library_ops_tests test_library_ops.cpp)
+target_link_libraries(library_ops_tests PRIVATE lyriccore)
+add_test(NAME library_ops_tests COMMAND library_ops_tests)
+add_executable(settings_tests test_settings.cpp)
+target_link_libraries(settings_tests PRIVATE lyriccore)
+add_test(NAME settings_tests COMMAND settings_tests)
+add_executable(char_format_export_tests test_char_format_export.cpp)
+target_link_libraries(char_format_export_tests PRIVATE lyriccore)
+add_test(NAME char_format_export_tests COMMAND char_format_export_tests
+  ${CMAKE_CURRENT_BINARY_DIR}/charfmt.pro
+  ${CMAKE_CURRENT_BINARY_DIR}/charfmt.pptx
+  ${CMAKE_CURRENT_BINARY_DIR}/charfmt_grad.pro)
+
+# ---- 模块标签（ARCHITECTURE.md §6/§7）：补丁只跑相关模块 ----
+# 用法：ctest --test-dir build-qt -L <模块>（如 -L clean、-L export-pro）
+#       ctest --test-dir build-qt -L core（全部 core 套件，不含 app 层）
+# 标签口径：首标签=主模块，其余=连带覆盖的模块；connection 另带
+# "connection" 标签，补丁流程固定加跑：-L '<模块>|connection'
+set_tests_properties(lyriccore_tests PROPERTIES LABELS
+  "core-smoke;core;model;paginate;export-txt;export-pro;rtf;pinyin;clean;log")
+set_tests_properties(clean_align_tests PROPERTIES LABELS "clean;core")
+set_tests_properties(library_tests PROPERTIES LABELS "library;core")
+set_tests_properties(library_ops_tests PROPERTIES LABELS
+  "library-ops;core;library;char-format")
+set_tests_properties(pptx_tests PROPERTIES LABELS
+  "export-pptx;core;paginate;pinyin;decoration")
+set_tests_properties(pinyin_trad_tests PROPERTIES LABELS "pinyin;core;utf8")
+set_tests_properties(decoration_tests PROPERTIES LABELS
+  "decoration;core;export-pro;export-pptx;theme")
+set_tests_properties(style_tests PROPERTIES LABELS
+  "theme;core;export-pro;export-pptx;export-protheme;zip")
+set_tests_properties(title_style_tests PROPERTIES LABELS
+  "theme;core;export-pro;title-style")
+set_tests_properties(search_tests PROPERTIES LABELS "search;core;clean")
+set_tests_properties(services_tests PROPERTIES LABELS
+  "services;core;library;i18n;ui-theme")
+set_tests_properties(import_tests PROPERTIES LABELS "import;core;clean")
+set_tests_properties(ui_align_tests PROPERTIES LABELS "ui-theme;core;i18n")
+set_tests_properties(i18n_dynamic_tests PROPERTIES LABELS
+  "i18n;core;i18n-dynamic;ui-theme")
+set_tests_properties(settings_tests PROPERTIES LABELS
+  "settings;core;library;theme")
+set_tests_properties(char_format_export_tests PROPERTIES LABELS
+  "char-format;core;export-pro;export-pptx;rtf")
+if(TARGET connection_tests)
+  set_tests_properties(connection_tests PROPERTIES LABELS
+    "connection;app;i18n;ui-theme")
+endif()
+if(TARGET translate_tests)
+  set_tests_properties(translate_tests PROPERTIES LABELS
+    "translate;app;connection")
+endif()

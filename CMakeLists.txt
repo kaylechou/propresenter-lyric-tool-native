@@ -1,0 +1,84 @@
+cmake_minimum_required(VERSION 3.21)
+project(ProPagesToolNative VERSION 0.1.0 LANGUAGES CXX)
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_AUTOMOC ON)
+option(LYRICTOOL_BUILD_APP "Build Qt Widgets app (needs Qt6)" ON)
+enable_testing()
+add_subdirectory(core)
+if(LYRICTOOL_BUILD_APP)
+  find_package(Qt6 COMPONENTS Widgets Network QUIET)
+  if(Qt6_FOUND)
+    add_subdirectory(app)
+  else()
+    message(WARNING "Qt6 not found: building core+tests only. App layer待 CI/装 Qt 后验证。")
+  endif()
+endif()
+add_subdirectory(tests)  # tests 在 app 之后，连接测试才能链接 mainwindow
+
+# ---- CPack 打包（详见 PACKAGING.md）----
+# 产物：Win = NSIS 安装包 + 便携 zip；Mac = .app bundle 的 zip。
+# 包内容完全由 app/CMakeLists.txt 的 install() 白名单决定
+# （app 本体 + Qt 运行时 + ocr/ 预留），CPack 不额外扫源码树。
+# 无 app 目标（没装 Qt）时不生成 CPack 配置，避免打出空包。
+if(TARGET ProPagesToolNative)
+  set(CPACK_PACKAGE_NAME "ProPagesToolNative")
+  set(CPACK_PACKAGE_VENDOR "JK SPACE")
+  set(CPACK_PACKAGE_DESCRIPTION_SUMMARY "ProPresenter 歌词分页工具（Qt 原生版）")
+  set(CPACK_PACKAGE_VERSION "${PROJECT_VERSION}")
+  set(CPACK_PACKAGE_INSTALL_DIRECTORY "ProPagesToolNative")
+  set(CPACK_MONOLITHIC_INSTALL ON)
+  set(CPACK_PACKAGE_CHECKSUM SHA256)
+  # 产物文件名带平台/架构，避免 Win/Mac、arm64/x64 包互相覆盖混淆
+  if(WIN32)
+    set(CPACK_SYSTEM_NAME "windows-x64")
+    set(CPACK_GENERATOR "NSIS;ZIP")
+  elseif(APPLE)
+    # CI 传 -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64" 时为 universal 包
+    if(CMAKE_OSX_ARCHITECTURES MATCHES "arm64" AND CMAKE_OSX_ARCHITECTURES MATCHES "x86_64")
+      set(CPACK_SYSTEM_NAME "macos-universal")
+    else()
+      set(CPACK_SYSTEM_NAME "macos-${CMAKE_SYSTEM_PROCESSOR}")
+    endif()
+    set(CPACK_GENERATOR "ZIP")
+  else()
+    set(CPACK_SYSTEM_NAME "linux-${CMAKE_SYSTEM_PROCESSOR}")
+    set(CPACK_GENERATOR "ZIP")
+  endif()
+  set(CPACK_PACKAGE_FILE_NAME
+    "${CPACK_PACKAGE_NAME}-${CPACK_PACKAGE_VERSION}-${CPACK_SYSTEM_NAME}")
+  # zip 内带顶层目录（便携版/.app 解压出一个干净目录，不散落文件）
+  set(CPACK_INCLUDE_TOPLEVEL_DIRECTORY ON)
+  set(CPACK_ARCHIVE_FILE_NAME "${CPACK_PACKAGE_FILE_NAME}")
+
+  # NSIS（仅 Win 生成器用到）：exe 在包根目录，故 EXECUTABLES_DIRECTORY="."
+  set(CPACK_NSIS_PACKAGE_NAME "ProPagesToolNative")
+  set(CPACK_NSIS_DISPLAY_NAME "ProPagesToolNative ${PROJECT_VERSION}")
+  set(CPACK_NSIS_EXECUTABLES_DIRECTORY ".")
+  set(CPACK_NSIS_INSTALLED_ICON_NAME "ProPagesToolNative.exe")
+  # NSIS 安装/卸载程序图标（与 exe 内嵌图标同源，见 app/icons/）
+  set(CPACK_NSIS_MUI_ICON "${CMAKE_CURRENT_SOURCE_DIR}/app/icons/app.ico")
+  set(CPACK_NSIS_MUI_UNIICON "${CMAKE_CURRENT_SOURCE_DIR}/app/icons/app.ico")
+  set(CPACK_NSIS_ENABLE_UNINSTALL_BEFORE_INSTALL ON)
+  set(CPACK_NSIS_MODIFY_PATH OFF)
+  # 桌面 + 开始菜单快捷方式（只改快捷方式，不动 exe 名/productName，
+  # 避免重蹈 Electron 改名丢 userData 的坑；卸载时同步删）
+  set(CPACK_NSIS_CREATE_ICONS_EXTRA
+    "CreateShortCut \\\"$DESKTOP\\\\ProPagesToolNative.lnk\\\" \\\"$INSTDIR\\\\ProPagesToolNative.exe\\\""
+    "CreateShortCut \\\"$SMPROGRAMS\\\\ProPagesToolNative.lnk\\\" \\\"$INSTDIR\\\\ProPagesToolNative.exe\\\"")
+  set(CPACK_NSIS_DELETE_ICONS_EXTRA
+    "Delete \\\"$DESKTOP\\\\ProPagesToolNative.lnk\\\""
+    "Delete \\\"$SMPROGRAMS\\\\ProPagesToolNative.lnk\\\"")
+  # 未签名：NSIS 安装包与 exe 均无代码签名，SmartScreen 首次拦截属预期，
+  # 说明文案见 PACKAGING.md。将来有证书时在此加 CPACK_NSIS_SIGN_COMMAND。
+
+  # 源码包防线（当前不用 cpack --config CPackSourceConfig，但先堵死）：
+  # 本机 Qt/sysroot/构建/备份目录永不进任何包——Electron 19GB asar 教训的第二道闸。
+  set(CPACK_SOURCE_GENERATOR "ZIP")
+  set(CPACK_SOURCE_IGNORE_FILES
+    "/\\.git/" "/\\.qt/" "/\\.sysroot/" "/\\.aqt-tools/" "/\\.apt-debs/"
+    "/build/" "/build-qt/" "/dist/" "/dist-.*/" "/staging.*/"
+    "/.*-backup-.*/" "/.*-prev.*/" "aqtinstall\\.log" "sample\\.pro$")
+
+  include(CPack)
+endif()

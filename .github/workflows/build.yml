@@ -1,0 +1,176 @@
+name: build
+# Win+Mac 双 runner：编译 → ctest → 打包（Win NSIS+便携 zip / Mac .app zip）→ 上传产物。
+# 只写文件不推送；建仓推送等用户确认。假设 qt-native/ 即仓库根目录，
+# 若将来并入大仓库，须给各 step 加 working-directory 指向 qt-native/。
+# 打包白名单与未签名说明见 PACKAGING.md。
+"on":
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  QT_VERSION: "6.8.3"   # 与本机已验版本一致（NOTES.md），升级先本地验再改这里
+
+jobs:
+  windows:
+    name: Windows x64 (MSVC, NSIS + portable zip)
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Qt
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: ${{ env.QT_VERSION }}
+          host: windows
+          target: desktop
+          arch: win64_msvc2022_64
+          cache: true
+
+      - name: Configure
+        run: >
+          cmake -S . -B build -G "Visual Studio 17 2022" -A x64
+          -DCMAKE_BUILD_TYPE=Release
+          -DLYRICTOOL_DEPLOY_QT=ON
+
+      - name: Build
+        run: cmake --build build --config Release --parallel
+
+      - name: Test
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: ctest --test-dir build -C Release --output-on-failure
+
+      # CPack NSIS 生成器需要 makensis；windows-latest 镜像自带，
+      # 缺失时才 choco 补装（不无条件装，省时间也少一个失败点）。
+      - name: Ensure NSIS
+        shell: pwsh
+        run: |
+          if (-not (Get-Command makensis -ErrorAction SilentlyContinue)) {
+            choco install nsis -y --no-progress
+          }
+          makensis /VERSION
+
+      # cpack 暂存安装会触发 install(CODE) 里的 windeployqt
+      # （Qt DLL + platforms 插件 + VC 运行库拷进包，见 app/CMakeLists.txt）。
+      # NSIS 与 ZIP 共用同一份 install 白名单，内容一致，只差外壳。
+      - name: Package (NSIS installer + portable zip)
+        run: cpack --config build/CPackConfig.cmake -C Release -G "NSIS;ZIP" -B dist --verbose
+
+      - name: Verify package contents (whitelist)
+        shell: python
+        run: |
+          import glob, zipfile
+          zips = glob.glob("dist/*.zip")
+          exes = glob.glob("dist/*.exe")
+          assert len(zips) == 1, f"expected 1 zip, got {zips}"
+          assert len(exes) == 1, f"expected 1 NSIS exe, got {exes}"
+          names = zipfile.ZipFile(zips[0]).namelist()
+          print("\n".join(names))
+          required = ["ProPagesToolNative.exe", "Qt6Core.dll", "Qt6Widgets.dll",
+                      "platforms/qwindows.dll", "ocr/"]
+          for r in required:
+              assert any(r in n for n in names), f"missing in zip: {r}"
+          forbidden = ["/.qt/", "/.sysroot/", "/.aqt-tools/", "/build/", "/build-qt/",
+                       "dist-", "staging", "-backup-", "-prev"]
+          bad = [n for n in names if any(f in n for f in forbidden)]
+          assert not bad, f"forbidden paths leaked into package: {bad}"
+          print("whitelist OK:", zips[0], "+", exes[0])
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: ProPagesToolNative-windows-x64
+          path: |
+            dist/*.exe
+            dist/*.zip
+            dist/*.sha256
+          if-no-files-found: error
+          retention-days: 14
+
+  macos:
+    name: macOS universal (.app zip, unsigned)
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Qt
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: ${{ env.QT_VERSION }}
+          host: mac
+          target: desktop
+          arch: clang_64
+          cache: true
+
+      # universal2：arm64 + x86_64 一包通吃（Qt 官方 mac 包本身是 universal）。
+      # 若 universal 链接在 CI 出问题，退路是去掉该 flag 只出 arm64，
+      # 产物名会自动变 macos-arm64（见根 CMakeLists CPACK_SYSTEM_NAME）。
+      - name: Configure
+        run: >
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+          -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64"
+          -DLYRICTOOL_DEPLOY_QT=ON
+
+      - name: Build
+        run: cmake --build build --parallel
+
+      - name: Test
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: ctest --test-dir build --output-on-failure
+
+      # cpack 暂存安装触发 macdeployqt（frameworks/plugins 进 bundle、
+      # 修 rpath、ad-hoc 签名 -codesign=-，见 app/CMakeLists.txt）。
+      # ZIP 必须保留 framework 内的软链接（Versions/Current 等），
+      # 下一步校验软链接条目数；若 CPack zip 跟随链接复制导致校验失败，
+      # 改用 ditto 手工打包（命令见 PACKAGING.md「软链接」一节），不要放宽校验。
+      - name: Package (.app zip)
+        run: cpack --config build/CPackConfig.cmake -G ZIP -B dist --verbose
+
+      - name: Verify package contents (whitelist + symlinks)
+        shell: python
+        run: |
+          import glob, stat, zipfile
+          zips = glob.glob("dist/*.zip")
+          assert len(zips) == 1, f"expected 1 zip, got {zips}"
+          zf = zipfile.ZipFile(zips[0])
+          names = zf.namelist()
+          print("\n".join(names))
+          required = [".app/Contents/MacOS/ProPagesToolNative",
+                      ".app/Contents/Resources/app.icns",
+                      ".app/Contents/Frameworks/QtCore.framework/",
+                      ".app/Contents/PlugIns/platforms/libqcocoa.dylib",
+                      ".app/Contents/MacOS/ocr/"]
+          for r in required:
+              assert any(r in n for n in names), f"missing in zip: {r}"
+          forbidden = ["/.qt/", "/.sysroot/", "/.aqt-tools/", "/build/", "/build-qt/",
+                       "dist-", "staging", "-backup-", "-prev"]
+          bad = [n for n in names if any(f in n for f in forbidden)]
+          assert not bad, f"forbidden paths leaked into package: {bad}"
+          links = [i.filename for i in zf.infolist()
+                   if stat.S_ISLNK(i.external_attr >> 16)]
+          print(f"symlink entries: {len(links)}")
+          for link in links:
+              print("  link:", link)
+          assert links, "no symlink entries in zip: .app frameworks broken, use ditto (see PACKAGING.md)"
+          print("whitelist + symlinks OK:", zips[0])
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: ProPagesToolNative-macos-universal
+          path: |
+            dist/*.zip
+            dist/*.sha256
+          if-no-files-found: error
+          retention-days: 14

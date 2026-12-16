@@ -1,0 +1,49 @@
+#pragma once
+#include "lyriccore/model.hpp"
+namespace lyriccore {
+struct PaginateOptions {
+  int maxCharsPerPage = 24;   // 默认 24 字（整行装页不拆行）
+  int maxLinesPerPage = 2;    // 真实样件每页通常 2 行
+  bool titlePage = true;      // 歌名页开关
+};
+// 整行装页：逐行累加字数，超上限或超行数则新起一页；单行本身超上限时
+// 独占一页（不拆行，由导出层缩字号处理）。空白页不产生。
+// Line.translation 透传到 Page.translations（与 lines 平行）；歌名页透传
+// Song.titleTranslation / artistTranslation 与
+// Song.titleCharFormats / artistCharFormats（补丁 B，歌名页逐字格式）。
+std::vector<Page> paginate(const Song& song, const PaginateOptions& opt = {});
+// 整块高度（多语铁律）：原文+拼音+译文整块计算，间距随字号走。
+struct BlockMetrics {
+  double zhSize, pinSize, enSize;      // 字号（画布坐标）
+  double blockHeight;                  // 单行整块高（含层间紧贴间距）
+  double totalHeight;                  // 全部行 + 行间距
+  bool fitsCanvas;
+  double gapAfterPinyin = 0;           // 拼音框→中文框间隙（导出层与此共用，防公式漂移）
+  double gapAfterLyrics = 0;           // 中文框→英文框间隙
+  double lineGap = 0;                  // 行间隙
+  // 逐字倍率防护（补丁 B）：本页最大逐字 sizeScale（<1 按 1 计）与
+  // 中文框高（= zhSize*1.16*maxCharScale）。导出/预览一律用
+  // zhBoxHeight 推进纵向，放大字不再压拼音/英文/下一行。
+  double maxCharScale = 1.0;
+  double zhBoxHeight = 0;
+};
+// 本页/本行最大逐字 sizeScale（无格式/非正按 1；返回值 >=1，
+// 缩小字不缩小框高，保持既有几何不回归）。
+double maxCharSizeScale(
+    const std::vector<std::optional<CharFormat>>& charFormats);
+double maxCharSizeScale(const Page& page);
+// 给定画布高与行数，自动缩小字号直至整块入画布（下限 minZhSize）。
+// 比例/框高/间隙对齐 2026-12-15 对照版（720 高基准，s=canvasH/720）：
+// 中文框高 1.16 倍、拼音 1.32 倍、英文 1.38 倍；拼音→中文 +2s、
+// 中文→英文 +4s、行间隙 26s（间隙固定按 s，不随 shrink 缩）。
+// basePinSize/baseEnSize >0 时用显式基准（歌名页 pin 36s/en 48s），
+// shrink 时与 zh 等比缩；=0 时按歌词页比例 pin=zh*34/84、en=zh*42/84。
+// maxCharScale>1（补丁 B）：中文框高按最大倍率重算（zh*1.16*倍率），
+// 整块超画布可用高时自动缩整页字号（拼音/英文等比），层间不重叠、
+// 不出画布；另预留装饰上下间距+安全边距，装饰能包住整块。
+// maxCharScale<=1 时与补丁 B 前逐值一致（样件几何不回归）。
+BlockMetrics fitBlock(double canvasH, int lineCount, double baseZhSize,
+                      bool withPinyin, bool withEnglish, double minZhSize = 26.0,
+                      double basePinSize = 0.0, double baseEnSize = 0.0,
+                      double maxCharScale = 1.0);
+}

@@ -1,0 +1,1779 @@
+#include "lyriccore/import.hpp"
+
+#include <algorithm>
+#include <cctype>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <fstream>
+#include <map>
+#include <utility>
+
+#include "lyriccore/utf8.hpp"
+
+#if defined(_WIN32)
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#include <io.h>
+#else
+#include <sys/wait.h>
+#include <unistd.h>
+#if defined(__unix__) || defined(__APPLE__)
+#include <iconv.h>
+#include <cerrno>
+#endif
+#endif
+
+namespace lyriccore {
+namespace {
+
+std::string toLower(std::string s) {
+  for (char& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+  return s;
+}
+std::string extensionOf(const std::string& path) {
+  size_t slash = path.find_last_of("/\\");
+  size_t dot = path.find_last_of('.');
+  if (dot == std::string::npos || (slash != std::string::npos && dot < slash))
+    return "";
+  return toLower(path.substr(dot + 1));
+}
+bool readFileBytes(const std::string& path, std::vector<uint8_t>* out) {
+  std::ifstream in(path, std::ios::binary);
+  if (!in) return false;
+  in.seekg(0, std::ios::end);
+  std::streamoff size = in.tellg();
+  if (size < 0) return false;
+  in.seekg(0, std::ios::beg);
+  out->resize(static_cast<size_t>(size));
+  if (size > 0) in.read(reinterpret_cast<char*>(out->data()), size);
+  return static_cast<bool>(in) || size == 0;
+}
+std::vector<std::string> splitLines(const std::string& text) {
+  std::vector<std::string> lines;
+  std::string cur;
+  for (size_t i = 0; i < text.size(); ++i) {
+    char c = text[i];
+    if (c == '\r') {
+      if (i + 1 < text.size() && text[i + 1] == '\n') ++i;
+      lines.push_back(cur);
+      cur.clear();
+    } else if (c == '\n') {
+      lines.push_back(cur);
+      cur.clear();
+    } else {
+      cur += c;
+    }
+  }
+  lines.push_back(cur);
+  return lines;
+}
+std::string joinLines(const std::vector<std::string>& lines) {
+  std::string out;
+  for (size_t i = 0; i < lines.size(); ++i) {
+    if (i) out += '\n';
+    out += lines[i];
+  }
+  return out;
+}
+bool startsWithBytes(const std::vector<uint8_t>& b, const char* prefix) {
+  size_t n = std::strlen(prefix);
+  if (b.size() < n) return false;
+  return std::memcmp(b.data(), prefix, n) == 0;
+}
+
+// 整理收尾：谱面过滤或普通整理；结果为空视为导入失败（不返回空歌词假装成功）。
+FileImportResult finishImport(const std::string& rawText, ImportSource source,
+                          const ImportOptions& opt, bool defaultSheet,
+                          const std::string& presetTitle = "") {
+  FileImportResult r;
+  r.source = source;
+  bool sheet = opt.sheetFilterSet ? opt.sheetFilter : defaultSheet;
+  OrganizeResult org = sheet ? organizeSheetLyrics(rawText, opt.clean)
+                             : organizeLyrics(rawText, opt.clean);
+  bool sheetFallback = false;
+  if (sheet && trim(org.text).empty() && !trim(rawText).empty()) {
+    // 谱面过滤把全文删空（如纯英文歌谱）时回落普通整理，保住歌词不丢；
+    // 简谱/和弦行仍由 cleanLyrics 的开关处理。
+    std::vector<std::string> kept;
+    for (auto& line : splitLines(rawText)) {
+      std::string t = trim(line);
+      // 只删简谱/和弦行；isSheetInfoLine 会误伤全大写英文歌词行，不在此删
+      if (!t.empty() && ((opt.clean.optNotation && isNotationLine(t)) ||
+                         (opt.clean.optChords && isChordLine(t))))
+        continue;
+      kept.push_back(line);
+    }
+    OrganizeResult alt = organizeLyrics(joinLines(kept), opt.clean);
+    if (!trim(alt.text).empty()) { org = alt; sheetFallback = true; }
+  }
+  r.text = org.text;
+  r.title = !presetTitle.empty() ? presetTitle : org.title;
+  if (trim(r.text).empty()) {
+    r.ok = false;
+    r.text.clear();
+    r.error = "未识别到歌词内容（文件可能只有谱面/标记，或内容为空），请检查文件后重试。";
+    return r;
+  }
+  r.ok = true;
+  if (!org.msg.empty()) r.notice = org.msg;
+  if (sheetFallback) {
+    std::string note = "谱面过滤后无剩余歌词，已按普通文本整理，请校对。";
+    r.notice = r.notice.empty() ? note : r.notice + " " + note;
+  }
+  return r;
+}
+
+}  // namespace
+
+const char* importSourceName(ImportSource s) {
+  switch (s) {
+    case ImportSource::PlainText: return "txt";
+    case ImportSource::Markdown: return "md";
+    case ImportSource::Srt: return "srt";
+    case ImportSource::Vtt: return "vtt";
+    case ImportSource::Lrc: return "lrc";
+    case ImportSource::Ass: return "ass";
+    case ImportSource::ImageOcr: return "image-ocr";
+    case ImportSource::Pdf: return "pdf";
+    default: return "unknown";
+  }
+}
+
+// ---------------- 编码 ----------------
+bool isValidUtf8(const std::string& s) {
+  size_t i = 0;
+  while (i < s.size()) {
+    unsigned char c = static_cast<unsigned char>(s[i]);
+    if (c < 0x80) { ++i; continue; }
+    size_t len = 0;
+    char32_t cp = 0, minCp = 0;
+    if ((c & 0xE0) == 0xC0) { len = 2; cp = c & 0x1F; minCp = 0x80; }
+    else if ((c & 0xF0) == 0xE0) { len = 3; cp = c & 0x0F; minCp = 0x800; }
+    else if ((c & 0xF8) == 0xF0) { len = 4; cp = c & 0x07; minCp = 0x10000; }
+    else return false;
+    if (i + len > s.size()) return false;
+    for (size_t k = 1; k < len; ++k) {
+      unsigned char cc = static_cast<unsigned char>(s[i + k]);
+      if ((cc & 0xC0) != 0x80) return false;
+      cp = (cp << 6) | (cc & 0x3F);
+    }
+    if (cp < minCp || cp > 0x10FFFF || (cp >= 0xD800 && cp <= 0xDFFF))
+      return false;
+    i += len;
+  }
+  return true;
+}
+
+namespace {
+std::string decodeUtf16(const uint8_t* data, size_t size, bool bigEndian) {
+  std::string out;
+  auto unit = [&](size_t i) -> uint16_t {
+    return bigEndian ? static_cast<uint16_t>((data[i] << 8) | data[i + 1])
+                     : static_cast<uint16_t>(data[i] | (data[i + 1] << 8));
+  };
+  for (size_t i = 0; i + 1 < size; i += 2) {
+    uint16_t u = unit(i);
+    char32_t cp = u;
+    if (u >= 0xD800 && u <= 0xDBFF && i + 3 < size) {
+      uint16_t lo = unit(i + 2);
+      if (lo >= 0xDC00 && lo <= 0xDFFF) {
+        cp = 0x10000 + ((static_cast<char32_t>(u - 0xD800) << 10) +
+                        (lo - 0xDC00));
+        i += 2;
+      }
+    }
+    if (cp == 0xFEFF) continue;  // BOM
+    out += encodeUtf8(cp);
+  }
+  return out;
+}
+// 高字节是否大多构成合法 GBK 双字节对（避免把 Latin-1 等误转成 GBK 乱码）。
+bool looksLikeGbk(const std::vector<uint8_t>& b) {
+  size_t high = 0, paired = 0;
+  for (size_t i = 0; i < b.size();) {
+    uint8_t c = b[i];
+    if (c < 0x80) { ++i; continue; }
+    ++high;
+    if (c >= 0x81 && c <= 0xFE && i + 1 < b.size() && b[i + 1] >= 0x40 &&
+        b[i + 1] <= 0xFE && b[i + 1] != 0x7F) {
+      paired += 2;
+      ++high;  // 尾字节也计入 high
+      i += 2;
+    } else {
+      ++i;
+    }
+  }
+  return high >= 2 && paired * 5 >= high * 4;  // >=80% 高字节成对
+}
+bool convertGbk(const std::vector<uint8_t>& bytes, std::string* out) {
+#if defined(_WIN32)
+  if (bytes.empty()) { out->clear(); return true; }
+  int wlen = MultiByteToWideChar(936, MB_ERR_INVALID_CHARS,
+                                 reinterpret_cast<const char*>(bytes.data()),
+                                 static_cast<int>(bytes.size()), nullptr, 0);
+  if (wlen <= 0) return false;
+  std::wstring wide(static_cast<size_t>(wlen), L'\0');
+  if (MultiByteToWideChar(936, MB_ERR_INVALID_CHARS,
+                          reinterpret_cast<const char*>(bytes.data()),
+                          static_cast<int>(bytes.size()), &wide[0], wlen) <= 0)
+    return false;
+  int ulen = WideCharToMultiByte(CP_UTF8, 0, wide.data(), wlen, nullptr, 0,
+                                 nullptr, nullptr);
+  if (ulen <= 0) return false;
+  out->assign(static_cast<size_t>(ulen), '\0');
+  return WideCharToMultiByte(CP_UTF8, 0, wide.data(), wlen, &(*out)[0], ulen,
+                             nullptr, nullptr) > 0;
+#elif defined(__unix__) || defined(__APPLE__)
+  iconv_t cd = iconv_open("UTF-8", "GB18030");
+  if (cd == reinterpret_cast<iconv_t>(-1)) return false;
+  std::string in(bytes.begin(), bytes.end());
+  std::string result;
+  result.resize(in.size() * 3 + 16);
+  char* inPtr = in.empty() ? nullptr : &in[0];
+  size_t inLeft = in.size();
+  char* outPtr = &result[0];
+  size_t outLeft = result.size();
+  size_t rc = iconv(cd, &inPtr, &inLeft, &outPtr, &outLeft);
+  iconv_close(cd);
+  if (rc == static_cast<size_t>(-1) || inLeft != 0) return false;
+  result.resize(result.size() - outLeft);
+  *out = result;
+  return true;
+#else
+  (void)bytes; (void)out;
+  return false;  // 无系统转换器：上层明确报错，不假装
+#endif
+}
+}  // namespace
+
+DecodeResult decodeTextBytes(const std::vector<uint8_t>& bytes) {
+  DecodeResult r;
+  if (bytes.size() >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB &&
+      bytes[2] == 0xBF) {
+    r.utf8.assign(reinterpret_cast<const char*>(bytes.data() + 3),
+                  bytes.size() - 3);
+    r.encoding = "UTF-8";
+  } else if (bytes.size() >= 2 && bytes[0] == 0xFF && bytes[1] == 0xFE) {
+    r.utf8 = decodeUtf16(bytes.data() + 2, bytes.size() - 2, false);
+    r.encoding = "UTF-16LE";
+  } else if (bytes.size() >= 2 && bytes[0] == 0xFE && bytes[1] == 0xFF) {
+    r.utf8 = decodeUtf16(bytes.data() + 2, bytes.size() - 2, true);
+    r.encoding = "UTF-16BE";
+  } else {
+    r.utf8.assign(reinterpret_cast<const char*>(bytes.data()), bytes.size());
+    r.encoding = "UTF-8";
+  }
+  if (r.encoding == "UTF-8" && !isValidUtf8(r.utf8)) {
+    std::string converted;
+    if (looksLikeGbk(bytes) && convertGbk(bytes, &converted) &&
+        isValidUtf8(converted)) {
+      r.utf8 = converted;
+      r.encoding = "GBK/GB18030";
+      r.ok = true;
+      return r;
+    }
+    r.ok = false;
+    r.utf8.clear();
+    r.error = "文件不是有效的 UTF-8/UTF-16 文本，疑似 GBK 等旧编码且转码失败；"
+              "请先用记事本另存为 UTF-8 再导入（未把乱码当歌词）。";
+    return r;
+  }
+  r.ok = true;
+  return r;
+}
+
+// ---------------- 文本/字幕 ----------------
+ImportSource detectImportSource(const std::string& filename,
+                                const std::string& textUtf8) {
+  std::string ext = extensionOf(filename);
+  // 内容特征优先：字幕文件常被改名 .txt。
+  std::string head = textUtf8.substr(0, 4096);
+  if (head.rfind("WEBVTT", 0) == 0 ||
+      head.find("\nWEBVTT") != std::string::npos)
+    return ImportSource::Vtt;
+  if (textUtf8.find("[Events]") != std::string::npos &&
+      textUtf8.find("Dialogue:") != std::string::npos)
+    return ImportSource::Ass;
+  if (looksLikeSubtitles(textUtf8)) {
+    if (textUtf8.find("-->") != std::string::npos)
+      return ext == "vtt" ? ImportSource::Vtt : ImportSource::Srt;
+    return ImportSource::Lrc;  // 剩 LRC 时间标签一种情形
+  }
+  if (ext == "srt") return ImportSource::Srt;
+  if (ext == "vtt") return ImportSource::Vtt;
+  if (ext == "lrc") return ImportSource::Lrc;
+  if (ext == "ass" || ext == "ssa") return ImportSource::Ass;
+  if (ext == "md" || ext == "markdown") return ImportSource::Markdown;
+  if (ext == "pdf") return ImportSource::Pdf;
+  return ImportSource::PlainText;
+}
+
+namespace {
+std::string stripInlineMarkdown(std::string line) {
+  // 图片 ![alt](url) -> alt；链接 [text](url) -> text
+  for (int pass = 0; pass < 2; ++pass) {
+    std::string out;
+    for (size_t i = 0; i < line.size();) {
+      size_t open = std::string::npos;
+      if (line[i] == '!' && i + 1 < line.size() && line[i + 1] == '[')
+        open = i + 1;
+      else if (line[i] == '[')
+        open = i;
+      if (open != std::string::npos) {
+        size_t close = line.find(']', open);
+        if (close != std::string::npos && close + 1 < line.size() &&
+            line[close + 1] == '(') {
+          size_t paren = line.find(')', close + 2);
+          if (paren != std::string::npos) {
+            out += line.substr(open + 1, close - open - 1);
+            i = paren + 1;
+            continue;
+          }
+        }
+      }
+      out += line[i++];
+    }
+    line = out;
+  }
+  // 强调/代码/删除线标记与 HTML 标签
+  std::string out;
+  for (size_t i = 0; i < line.size();) {
+    char c = line[i];
+    if (c == '*' || c == '`' || c == '~') { ++i; continue; }
+    if (c == '_' && i + 1 < line.size() && line[i + 1] == '_') { i += 2; continue; }
+    if (c == '<') {
+      size_t close = line.find('>', i);
+      if (close != std::string::npos && close - i <= 32) { i = close + 1; continue; }
+    }
+    out += c;
+    ++i;
+  }
+  return out;
+}
+}  // namespace
+
+std::string stripMarkdown(const std::string& text) {
+  std::vector<std::string> out;
+  bool inFence = false;
+  for (std::string line : splitLines(text)) {
+    std::string t = trim(line);
+    if (t.rfind("```", 0) == 0 || t.rfind("~~~", 0) == 0) {
+      inFence = !inFence;
+      continue;  // 围栏行丢弃，围栏内歌词保留
+    }
+    if (!inFence) {
+      if (t == "---" || t == "***" || t == "___") continue;  // 分隔线
+      size_t p = 0;
+      while (p < t.size() && t[p] == '#') ++p;               // 标题
+      if (p > 0 && p < t.size() && t[p] == ' ') t = trim(t.substr(p + 1));
+      while (!t.empty() && t[0] == '>') t = trim(t.substr(1));  // 引用
+      // 列表标记 -/*/+ 或 1. / 1)
+      if (t.size() > 2 && (t[0] == '-' || t[0] == '*' || t[0] == '+') &&
+          t[1] == ' ')
+        t = trim(t.substr(2));
+      else {
+        size_t q = 0;
+        while (q < t.size() && std::isdigit(static_cast<unsigned char>(t[q])))
+          ++q;
+        if (q > 0 && q + 1 < t.size() && (t[q] == '.' || t[q] == ')') &&
+            t[q + 1] == ' ')
+          t = trim(t.substr(q + 2));
+      }
+      t = stripInlineMarkdown(t);
+    }
+    out.push_back(t);
+  }
+  return joinLines(out);
+}
+
+FileImportResult importTextBytes(const std::vector<uint8_t>& bytes,
+                             const std::string& filename,
+                             const ImportOptions& opt) {
+  FileImportResult r;
+  if (startsWithBytes(bytes, "%PDF-")) {
+    r.source = ImportSource::Pdf;
+    r.error = "这是 PDF 文件，请走 PDF 导入（importPdfBytes/importFile）。";
+    return r;
+  }
+  DecodeResult dec = decodeTextBytes(bytes);
+  if (!dec.ok) {
+    r.error = dec.error;
+    return r;
+  }
+  ImportSource source = detectImportSource(filename, dec.utf8);
+  std::string raw = source == ImportSource::Markdown
+                        ? stripMarkdown(dec.utf8)
+                        : dec.utf8;
+  std::string title;
+  if (source == ImportSource::Lrc) title = parseSubtitles(dec.utf8).title;
+  r = finishImport(raw, source, opt, /*defaultSheet=*/false, title);
+  r.encoding = dec.encoding;
+  return r;
+}
+
+FileImportResult importTextFile(const std::string& path, const ImportOptions& opt) {
+  std::vector<uint8_t> bytes;
+  if (!readFileBytes(path, &bytes)) {
+    FileImportResult r;
+    r.error = "无法读取文件：" + path;
+    return r;
+  }
+  return importTextBytes(bytes, path, opt);
+}
+
+// ---------------- OCR ----------------
+// 降级文案与 Electron 版对齐（files/desktop-lyric-tool/app/index.html 实读）：
+// 引擎/组件起不来 -> 「识别组件加载失败，请重试，或在第 2 步粘贴歌词。」
+// 识别出空文本   -> 「没识别出文字。换更清晰的谱面，或在第 2 步粘贴歌词。」
+// 括号内附诊断细节（缺哪个文件/退出码），不改 Electron 原句。
+const char* ocrComponentLoadFailedNotice() {
+  return "识别组件加载失败，请重试，或在第 2 步粘贴歌词。";
+}
+const char* ocrNoTextNotice() {
+  return "没识别出文字。换更清晰的谱面，或在第 2 步粘贴歌词。";
+}
+const char* ocrUnavailableNotice() {
+  return "识别组件加载失败，请重试，或在第 2 步粘贴歌词。"
+         "（未找到可用的 OCR 识别引擎 tesseract 及中文语言包 chi_sim；"
+         "也可改用文本/字幕文件导入，或手动粘贴歌词。）";
+}
+std::string ocrLanguagePackMissingNotice(
+    const std::vector<std::string>& missingLanguages) {
+  std::string files;
+  for (size_t i = 0; i < missingLanguages.size(); ++i) {
+    if (i) files += "、";
+    files += missingLanguages[i] + ".traineddata";
+  }
+  return std::string(ocrComponentLoadFailedNotice()) + "（缺少识别语言包：" +
+         files + "，请重新安装完整版，或手动粘贴歌词。）";
+}
+std::vector<std::string> requiredOcrLanguages() { return {"chi_sim", "eng"}; }
+namespace {
+std::vector<std::string> splitLanguages(const std::string& languages) {
+  std::vector<std::string> out;
+  size_t start = 0;
+  while (start <= languages.size()) {
+    size_t end = languages.find('+', start);
+    std::string one = languages.substr(
+        start, end == std::string::npos ? std::string::npos : end - start);
+    if (!one.empty()) out.push_back(one);
+    if (end == std::string::npos) break;
+    start = end + 1;
+  }
+  return out;
+}
+bool fileNonEmpty(const std::string& path) {
+  std::ifstream in(path, std::ios::binary | std::ios::ate);
+  return in && in.tellg() > 0;
+}
+std::string joinPath(const std::string& dir, const std::string& leaf) {
+  if (dir.empty()) return leaf;
+  char last = dir.back();
+  if (last == '/' || last == '\\') return dir + leaf;
+  return dir + "/" + leaf;  // Windows API 同样接受 '/'
+}
+}  // namespace
+std::vector<std::string> missingOcrLanguages(const std::string& tessdataDir,
+                                             const std::string& languages) {
+  std::vector<std::string> missing;
+  if (tessdataDir.empty()) return missing;  // 未预检（系统引擎自带语言包）
+  for (const std::string& lang : splitLanguages(languages)) {
+    if (!fileNonEmpty(joinPath(tessdataDir, lang + ".traineddata")))
+      missing.push_back(lang);
+  }
+  return missing;
+}
+OcrPlatform currentOcrPlatform() {
+#if defined(_WIN32)
+  return OcrPlatform::Windows;
+#elif defined(__APPLE__)
+  return OcrPlatform::MacOS;
+#else
+  return OcrPlatform::Posix;
+#endif
+}
+
+UnavailableOcrEngine::UnavailableOcrEngine(std::string reason)
+    : reason_(std::move(reason)) {}
+std::string UnavailableOcrEngine::unavailableReason() const {
+  return reason_.empty() ? ocrUnavailableNotice() : reason_;
+}
+OcrResult UnavailableOcrEngine::recognize(const std::string&) {
+  OcrResult r;
+  r.error = unavailableReason();
+  return r;
+}
+
+namespace {
+bool fileExecutable(const std::string& path) {
+#if defined(_WIN32)
+  return _access(path.c_str(), 0) == 0;
+#else
+  return access(path.c_str(), X_OK) == 0;
+#endif
+}
+bool fileExists(const std::string& path) {
+  std::ifstream in(path, std::ios::binary);
+  return static_cast<bool>(in);
+}
+std::string quoteArg(const std::string& arg, bool* ok) {
+#if defined(_WIN32)
+  if (arg.find('"') != std::string::npos) { *ok = false; return ""; }
+  return "\"" + arg + "\"";
+#else
+  (void)ok;
+  std::string out = "'";
+  for (char c : arg) {
+    if (c == '\'') out += "'\\''";
+    else out += c;
+  }
+  out += "'";
+  return out;
+#endif
+}
+}  // namespace
+
+namespace {
+// 随包候选（按序）：返回 {exe, tessdataDir, libraryDir}，exe 不存在也照列，
+// 由调用方判 executable。Mac 额外试 ../Resources（appDir=Contents/MacOS 时）。
+struct BundleCandidate {
+  std::string exePath, tessdataDir, libraryDir;
+};
+std::vector<BundleCandidate> bundleCandidates(const std::string& appDir,
+                                              OcrPlatform platform) {
+  std::vector<BundleCandidate> out;
+  if (appDir.empty()) return out;
+  std::vector<std::string> roots = {joinPath(appDir, "ocr")};
+  if (platform == OcrPlatform::MacOS) {
+    // appDir=Contents/MacOS 时试 Contents/Resources/ocr；词法去末段，
+    // 不写 ../（MacOS 目录不存在/为符号链接时 ../ 遍历会失效）。
+    std::string trimmed = appDir;
+    while (trimmed.size() > 1 && trimmed.back() == '/') trimmed.pop_back();
+    size_t slash = trimmed.find_last_of('/');
+    if (slash != std::string::npos && slash > 0)
+      roots.push_back(joinPath(trimmed.substr(0, slash), "Resources/ocr"));
+  }
+  for (const std::string& ocr : roots) {
+    if (platform == OcrPlatform::Windows) {
+      out.push_back({joinPath(ocr, "tesseract.exe"),
+                     joinPath(ocr, "tessdata"), ocr});
+    } else {
+      out.push_back({joinPath(ocr, "bin/tesseract"),
+                     joinPath(ocr, "tessdata"), joinPath(ocr, "lib")});
+    }
+  }
+  return out;
+}
+std::string findInPathEnv(const std::string& pathEnv, OcrPlatform platform) {
+  const char sep = platform == OcrPlatform::Windows ? ';' : ':';
+  std::vector<std::string> names =
+      platform == OcrPlatform::Windows
+          ? std::vector<std::string>{"tesseract.exe", "tesseract"}
+          : std::vector<std::string>{"tesseract"};
+  size_t start = 0;
+  while (start <= pathEnv.size()) {
+    size_t end = pathEnv.find(sep, start);
+    std::string dir = pathEnv.substr(
+        start, end == std::string::npos ? std::string::npos : end - start);
+    if (!dir.empty()) {
+      for (const std::string& name : names) {
+        std::string cand = joinPath(dir, name);
+        if (fileExecutable(cand)) return cand;
+      }
+    }
+    if (end == std::string::npos) break;
+    start = end + 1;
+  }
+  return "";
+}
+}  // namespace
+
+OcrResolution resolveTesseract(const std::string& appDir,
+                               const std::string& pathEnv,
+                               OcrPlatform platform,
+                               const std::string& languages) {
+  OcrResolution r;
+  // 1) 随包：exe 在且语言包齐全才算 usable；缺包先记下，继续试 PATH 救援。
+  OcrResolution bundledIncomplete;
+  bool haveBundledIncomplete = false;
+  for (const BundleCandidate& cand : bundleCandidates(appDir, platform)) {
+    if (!fileExecutable(cand.exePath)) continue;
+    std::vector<std::string> missing =
+        missingOcrLanguages(cand.tessdataDir, languages);
+    if (missing.empty()) {
+      r.found = r.usable = true;
+      r.source = OcrEngineSource::Bundled;
+      r.exePath = cand.exePath;
+      r.tessdataDir = cand.tessdataDir;
+      r.libraryDir = cand.libraryDir;
+      return r;
+    }
+    if (!haveBundledIncomplete) {
+      bundledIncomplete.found = true;
+      bundledIncomplete.source = OcrEngineSource::Bundled;
+      bundledIncomplete.exePath = cand.exePath;
+      bundledIncomplete.tessdataDir = cand.tessdataDir;
+      bundledIncomplete.libraryDir = cand.libraryDir;
+      bundledIncomplete.missingLanguages = missing;
+      bundledIncomplete.notice = ocrLanguagePackMissingNotice(missing);
+      haveBundledIncomplete = true;
+    }
+  }
+  // 2) 系统 PATH：语言包由系统引擎自带，不预检、不传 --tessdata-dir。
+  std::string sysExe = findInPathEnv(pathEnv, platform);
+  if (!sysExe.empty()) {
+    r.found = r.usable = true;
+    r.source = OcrEngineSource::SystemPath;
+    r.exePath = sysExe;
+    return r;
+  }
+  // 3) 降级：随包缺包时点名缺失文件；否则通用不可用文案。
+  if (haveBundledIncomplete) return bundledIncomplete;
+  r.notice = ocrUnavailableNotice();
+  return r;
+}
+OcrResolution resolveTesseract(const std::string& appDir,
+                               const std::string& languages) {
+  const char* pathEnv = std::getenv("PATH");
+  return resolveTesseract(appDir, pathEnv ? pathEnv : "",
+                          currentOcrPlatform(), languages);
+}
+
+TesseractCliOcrEngine::TesseractCliOcrEngine(std::string exePath,
+                                             std::string languages,
+                                             std::string tessdataDir)
+    : exePath_(std::move(exePath)),
+      languages_(std::move(languages)),
+      tessdataDir_(std::move(tessdataDir)) {}
+TesseractCliOcrEngine::TesseractCliOcrEngine(OcrResolution resolution,
+                                             std::string languages)
+    : exePath_(resolution.exePath),
+      languages_(std::move(languages)),
+      tessdataDir_(resolution.tessdataDir),
+      resolution_(std::move(resolution)),
+      hasResolution_(true) {}
+TesseractCliOcrEngine makeTesseractEngine(const std::string& appDir,
+                                          const std::string& languages) {
+  return TesseractCliOcrEngine(resolveTesseract(appDir, languages), languages);
+}
+
+std::string TesseractCliOcrEngine::resolvedExePath() const {
+  if (hasResolution_)
+    return resolution_.found && fileExecutable(resolution_.exePath)
+               ? resolution_.exePath
+               : "";
+  if (!exePath_.empty())
+    return fileExecutable(exePath_) ? exePath_ : "";
+  const char* pathEnv = std::getenv("PATH");
+  return findInPathEnv(pathEnv ? pathEnv : "", currentOcrPlatform());
+}
+bool TesseractCliOcrEngine::available() const {
+  if (resolvedExePath().empty()) return false;
+  if (hasResolution_) return resolution_.usable;
+  // 显式 tessdataDir 时预检语言包，缺包不假装可用。
+  return missingOcrLanguages(tessdataDir_, languages_).empty();
+}
+std::string TesseractCliOcrEngine::unavailableReason() const {
+  if (available()) return "";
+  if (hasResolution_ && !resolution_.notice.empty()) return resolution_.notice;
+  std::vector<std::string> missing =
+      missingOcrLanguages(tessdataDir_, languages_);
+  if (!resolvedExePath().empty() && !missing.empty())
+    return ocrLanguagePackMissingNotice(missing);
+  return std::string(ocrUnavailableNotice()) +
+         (exePath_.empty() ? "（PATH 中未找到 tesseract）"
+                           : "（指定路径不可执行：" + exePath_ + "）");
+}
+OcrResult TesseractCliOcrEngine::recognize(const std::string& imagePath) {
+  OcrResult r;
+  std::string exe = resolvedExePath();
+  if (exe.empty() || !available()) { r.error = unavailableReason(); return r; }
+  if (!fileExists(imagePath)) {
+    r.error = "无法读取图片文件：" + imagePath;
+    return r;
+  }
+  for (char c : languages_) {
+    if (!std::isalnum(static_cast<unsigned char>(c)) && c != '_' && c != '+') {
+      r.error = "OCR 语言参数不合法：" + languages_;
+      return r;
+    }
+  }
+  bool ok = true;
+  std::string cmd = quoteArg(exe, &ok) + " " + quoteArg(imagePath, &ok) +
+                    " stdout -l " + languages_ + " --psm 6";
+  if (!tessdataDir_.empty())
+    cmd += " --tessdata-dir " + quoteArg(tessdataDir_, &ok);
+#if defined(_WIN32)
+  cmd += " 2>nul";
+#else
+  cmd += " 2>/dev/null";
+#endif
+  if (!ok) { r.error = "路径含不支持的字符，无法调用 OCR。"; return r; }
+#if defined(_WIN32)
+  FILE* pipe = _popen(cmd.c_str(), "r");
+#else
+  FILE* pipe = popen(cmd.c_str(), "r");
+#endif
+  if (!pipe) { r.error = "启动 OCR 引擎失败。"; return r; }
+  std::string out;
+  char buf[4096];
+  size_t n;
+  while ((n = std::fread(buf, 1, sizeof(buf), pipe)) > 0) out.append(buf, n);
+#if defined(_WIN32)
+  int status = _pclose(pipe);
+  int exitCode = status;
+#else
+  int status = pclose(pipe);
+  int exitCode = WIFEXITED(status) ? WEXITSTATUS(status) : -1;
+#endif
+  if (exitCode != 0) {
+    // 系统 PATH 引擎语言包未预检，缺包多半在这里暴露；文案仍 Electron 打头。
+    r.error = std::string(ocrComponentLoadFailedNotice()) +
+              "（OCR 引擎执行失败，退出码 " + std::to_string(exitCode) +
+              "，请确认图片格式与语言包 " + languages_ + " 已安装。）";
+    return r;
+  }
+  if (trim(out).empty()) {
+    r.error = ocrNoTextNotice();
+    return r;
+  }
+  r.ok = true;
+  r.text = out;
+  return r;
+}
+
+FileImportResult importImageFile(const std::string& path, OcrEngine* engine,
+                             const ImportOptions& opt) {
+  FileImportResult r;
+  r.source = ImportSource::ImageOcr;
+  if (!engine || !engine->available()) {
+    r.error = engine ? engine->unavailableReason() : ocrUnavailableNotice();
+    return r;
+  }
+  OcrResult ocr = engine->recognize(path);
+  if (!ocr.ok) { r.error = ocr.error; return r; }
+  r = finishImport(ocr.text, ImportSource::ImageOcr, opt,
+                   /*defaultSheet=*/true);
+  if (r.ok) {
+    // Electron 原文：「识别成功，已过滤谱头、按段落分组。请在第 2 步校对。」
+    bool sheet = opt.sheetFilterSet ? opt.sheetFilter : true;
+    std::string note = sheet
+                           ? "识别成功，已过滤谱头、按段落分组。请在第 2 步校对。"
+                           : "识别成功，请在第 2 步校对。";
+    r.notice = r.notice.empty() ? note : r.notice + " " + note;
+  }
+  return r;
+}
+
+// ---------------- PDF 内置最小提取 ----------------
+const char* pdfUnavailableNotice() {
+  return "PDF 文本提取不可用或该 PDF 没有文本层（可能是扫描图片版）。"
+         "请改用图片识别（OCR）导入，或提供文本型 PDF / 歌词文本文件。";
+}
+
+namespace {
+// ---- DEFLATE (RFC 1951) 解压，core 不依赖 zlib ----
+struct BitReader {
+  const uint8_t* data;
+  size_t size;
+  size_t pos = 0;
+  uint32_t bitBuf = 0;
+  int bitCnt = 0;
+  bool getBits(int n, uint32_t* out) {
+    while (bitCnt < n) {
+      if (pos >= size) return false;
+      bitBuf |= static_cast<uint32_t>(data[pos++]) << bitCnt;
+      bitCnt += 8;
+    }
+    *out = bitBuf & ((n == 32) ? 0xFFFFFFFFu : ((1u << n) - 1));
+    bitBuf >>= n;
+    bitCnt -= n;
+    return true;
+  }
+  void alignByte() {
+    int drop = bitCnt % 8;
+    bitBuf >>= drop;
+    bitCnt -= drop;
+  }
+};
+struct Huffman {
+  uint16_t counts[16] = {};
+  std::vector<uint16_t> symbols;
+  bool build(const std::vector<uint8_t>& lengths) {
+    std::memset(counts, 0, sizeof(counts));
+    for (uint8_t l : lengths) {
+      if (l > 15) return false;
+      counts[l]++;
+    }
+    if (counts[0] == lengths.size()) return false;
+    // 完整性校验（允许单符号特例）
+    int left = 1;
+    for (int len = 1; len <= 15; ++len) {
+      left <<= 1;
+      left -= counts[len];
+      if (left < 0) return false;
+    }
+    uint16_t offs[16] = {};
+    for (int len = 1; len < 15; ++len) offs[len + 1] = offs[len] + counts[len];
+    symbols.assign(lengths.size() - counts[0], 0);
+    for (size_t i = 0; i < lengths.size(); ++i)
+      if (lengths[i]) symbols[offs[lengths[i]]++] = static_cast<uint16_t>(i);
+    return true;
+  }
+  bool decode(BitReader& br, int* sym) const {
+    int code = 0, first = 0, index = 0;
+    for (int len = 1; len <= 15; ++len) {
+      uint32_t bit;
+      if (!br.getBits(1, &bit)) return false;
+      code |= static_cast<int>(bit);
+      int count = counts[len];
+      if (code - first < count) {
+        *sym = symbols[static_cast<size_t>(index + (code - first))];
+        return true;
+      }
+      index += count;
+      first = (first + count) << 1;
+      code <<= 1;
+    }
+    return false;
+  }
+};
+bool inflateData(const uint8_t* data, size_t size, std::string* out) {
+  static const uint16_t kLenBase[] = {3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15,
+                                      17, 19, 23, 27, 31, 35, 43, 51, 59, 67,
+                                      83, 99, 115, 131, 163, 195, 227, 258};
+  static const uint8_t kLenExtra[] = {0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2,
+                                      2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 0};
+  static const uint16_t kDistBase[] = {1, 2, 3, 4, 5, 7, 9, 13, 17, 25, 33, 49,
+                                       65, 97, 129, 193, 257, 385, 513, 769,
+                                       1025, 1537, 2049, 3073, 4097, 6145,
+                                       8193, 12289, 16385, 24577};
+  static const uint8_t kDistExtra[] = {0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5,
+                                       5, 6, 6, 7, 7, 8, 8, 9, 9, 10, 10, 11,
+                                       11, 12, 12, 13, 13};
+  const size_t kMaxOut = 64u * 1024 * 1024;
+  BitReader br{data, size};
+  out->clear();
+  for (;;) {
+    uint32_t bfinal, btype;
+    if (!br.getBits(1, &bfinal) || !br.getBits(2, &btype)) return false;
+    if (btype == 0) {
+      br.alignByte();
+      // 已读入 bitBuf 的整字节需先吐回：align 后 bitCnt 为 8 的倍数
+      std::string pending;
+      while (br.bitCnt >= 8) {
+        pending += static_cast<char>(br.bitBuf & 0xFF);
+        br.bitBuf >>= 8;
+        br.bitCnt -= 8;
+      }
+      size_t start = br.pos - pending.size();
+      if (start + 4 > size) return false;
+      uint32_t len = data[start] | (data[start + 1] << 8);
+      uint32_t nlen = data[start + 2] | (data[start + 3] << 8);
+      if (len != (nlen ^ 0xFFFF) || start + 4 + len > size) return false;
+      out->append(reinterpret_cast<const char*>(data + start + 4), len);
+      br.pos = start + 4 + len;
+      br.bitBuf = 0;
+      br.bitCnt = 0;
+    } else if (btype == 1 || btype == 2) {
+      Huffman litHuff, distHuff;
+      if (btype == 1) {
+        std::vector<uint8_t> litLen(288), distLen(32, 5);
+        for (int i = 0; i < 144; ++i) litLen[i] = 8;
+        for (int i = 144; i < 256; ++i) litLen[i] = 9;
+        for (int i = 256; i < 280; ++i) litLen[i] = 7;
+        for (int i = 280; i < 288; ++i) litLen[i] = 8;
+        if (!litHuff.build(litLen) || !distHuff.build(distLen)) return false;
+      } else {
+        uint32_t hlit, hdist, hclen;
+        if (!br.getBits(5, &hlit) || !br.getBits(5, &hdist) ||
+            !br.getBits(4, &hclen))
+          return false;
+        hlit += 257; hdist += 1; hclen += 4;
+        if (hlit > 288 || hdist > 32) return false;
+        static const uint8_t kOrder[] = {16, 17, 18, 0, 8, 7, 9, 6,
+                                         10, 5, 11, 4, 12, 3, 13, 2,
+                                         14, 1, 15};
+        std::vector<uint8_t> codeLen(19, 0);
+        for (uint32_t i = 0; i < hclen; ++i) {
+          uint32_t v;
+          if (!br.getBits(3, &v)) return false;
+          codeLen[kOrder[i]] = static_cast<uint8_t>(v);
+        }
+        Huffman codeHuff;
+        if (!codeHuff.build(codeLen)) return false;
+        std::vector<uint8_t> lengths;
+        lengths.reserve(hlit + hdist);
+        while (lengths.size() < hlit + hdist) {
+          int sym;
+          if (!codeHuff.decode(br, &sym)) return false;
+          if (sym < 16) {
+            lengths.push_back(static_cast<uint8_t>(sym));
+          } else if (sym == 16) {
+            if (lengths.empty()) return false;
+            uint32_t rep;
+            if (!br.getBits(2, &rep)) return false;
+            rep += 3;
+            uint8_t prev = lengths.back();
+            while (rep--) lengths.push_back(prev);
+          } else if (sym == 17 || sym == 18) {
+            uint32_t rep;
+            if (!br.getBits(sym == 17 ? 3 : 7, &rep)) return false;
+            rep += (sym == 17 ? 3 : 11);
+            while (rep--) lengths.push_back(0);
+          } else {
+            return false;
+          }
+        }
+        if (lengths.size() != hlit + hdist) return false;
+        std::vector<uint8_t> litLen(lengths.begin(), lengths.begin() + hlit);
+        std::vector<uint8_t> distLen(lengths.begin() + hlit, lengths.end());
+        if (litLen[256] == 0) return false;
+        if (!litHuff.build(litLen)) return false;
+        // 距离码全零/单码时 build 可能失败：仅当实际用到才报错，先容忍
+        if (!distHuff.build(distLen)) {
+          std::vector<uint8_t> one(32, 0);
+          one[0] = 1;
+          if (!distHuff.build(one)) return false;
+        }
+      }
+      for (;;) {
+        int sym;
+        if (!litHuff.decode(br, &sym)) return false;
+        if (sym < 256) {
+          out->push_back(static_cast<char>(sym));
+        } else if (sym == 256) {
+          break;
+        } else {
+          int idx = sym - 257;
+          if (idx < 0 || idx >= 29) return false;
+          uint32_t extra = 0;
+          if (kLenExtra[idx] && !br.getBits(kLenExtra[idx], &extra))
+            return false;
+          uint32_t len = kLenBase[idx] + extra;
+          int dsym;
+          if (!distHuff.decode(br, &dsym) || dsym >= 30) return false;
+          uint32_t dextra = 0;
+          if (kDistExtra[dsym] && !br.getBits(kDistExtra[dsym], &dextra))
+            return false;
+          uint32_t dist = kDistBase[dsym] + dextra;
+          if (dist > out->size()) return false;
+          size_t from = out->size() - dist;
+          for (uint32_t i = 0; i < len; ++i) out->push_back((*out)[from + i]);
+        }
+        if (out->size() > kMaxOut) return false;
+      }
+    } else {
+      return false;
+    }
+    if (bfinal) break;
+  }
+  return true;
+}
+bool flateDecode(const std::string& raw, std::string* out) {
+  const uint8_t* d = reinterpret_cast<const uint8_t*>(raw.data());
+  // zlib 封装（FlateDecode 标准形态）：跳 2 字节头，忽略 Adler32 尾
+  if (raw.size() > 2 && (d[0] & 0x0F) == 8 &&
+      inflateData(d + 2, raw.size() - 2, out))
+    return true;
+  return inflateData(d, raw.size(), out);  // 裸 DEFLATE 兜底
+}
+
+// ---- ToUnicode CMap ----
+int hexVal(char c) {
+  if (c >= '0' && c <= '9') return c - '0';
+  if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+  if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+  return -1;
+}
+std::string hexToBytes(const std::string& hex) {
+  std::string digits;
+  for (char c : hex)
+    if (hexVal(c) >= 0) digits += c;
+  if (digits.size() % 2) digits += '0';
+  std::string out;
+  for (size_t i = 0; i + 1 < digits.size(); i += 2)
+    out += static_cast<char>(hexVal(digits[i]) * 16 + hexVal(digits[i + 1]));
+  return out;
+}
+std::string utf16beToUtf8(const std::string& bytes) {
+  std::string out;
+  for (size_t i = 0; i + 1 < bytes.size(); i += 2) {
+    uint16_t u = static_cast<uint16_t>(
+        (static_cast<uint8_t>(bytes[i]) << 8) |
+        static_cast<uint8_t>(bytes[i + 1]));
+    char32_t cp = u;
+    if (u >= 0xD800 && u <= 0xDBFF && i + 3 < bytes.size()) {
+      uint16_t lo = static_cast<uint16_t>(
+          (static_cast<uint8_t>(bytes[i + 2]) << 8) |
+          static_cast<uint8_t>(bytes[i + 3]));
+      if (lo >= 0xDC00 && lo <= 0xDFFF) {
+        cp = 0x10000 + ((static_cast<char32_t>(u - 0xD800) << 10) +
+                        (lo - 0xDC00));
+        i += 2;
+      }
+    }
+    if (cp) out += encodeUtf8(cp);
+  }
+  return out;
+}
+// 收集 CMap 中全部 <...> 十六进制串（按出现顺序），供 bfchar/bfrange 解析。
+std::vector<std::string> cmapHexTokens(const std::string& s, size_t begin,
+                                       size_t end) {
+  std::vector<std::string> toks;
+  for (size_t i = begin; i < end;) {
+    if (s[i] == '<' && i + 1 < end && s[i + 1] != '<') {
+      size_t close = s.find('>', i);
+      if (close == std::string::npos || close > end) break;
+      toks.push_back(s.substr(i + 1, close - i - 1));
+      i = close + 1;
+    } else if (s[i] == '[' || s[i] == ']') {
+      toks.push_back(std::string(1, s[i]));
+      ++i;
+    } else {
+      ++i;
+    }
+  }
+  return toks;
+}
+uint32_t hexToCode(const std::string& hex) {
+  uint32_t v = 0;
+  for (char c : hex) {
+    int h = hexVal(c);
+    if (h >= 0) v = (v << 4) | static_cast<uint32_t>(h);
+  }
+  return v;
+}
+void parseToUnicode(const std::string& cmap,
+                    std::map<uint32_t, std::string>* map) {
+  size_t pos = 0;
+  while (true) {
+    size_t bf = cmap.find("beginbfchar", pos);
+    size_t br = cmap.find("beginbfrange", pos);
+    if (bf == std::string::npos && br == std::string::npos) break;
+    bool isChar = br == std::string::npos ||
+                  (bf != std::string::npos && bf < br);
+    size_t begin = isChar ? bf : br;
+    size_t end = cmap.find(isChar ? "endbfchar" : "endbfrange", begin);
+    if (end == std::string::npos) break;
+    auto toks = cmapHexTokens(cmap, begin, end);
+    if (isChar) {
+      for (size_t i = 0; i + 1 < toks.size(); i += 2) {
+        if (toks[i] == "[" || toks[i] == "]") continue;
+        (*map)[hexToCode(toks[i])] = utf16beToUtf8(hexToBytes(toks[i + 1]));
+      }
+    } else {
+      for (size_t i = 0; i < toks.size();) {
+        if (i + 2 >= toks.size()) break;
+        uint32_t lo = hexToCode(toks[i]);
+        uint32_t hi = hexToCode(toks[i + 1]);
+        if (toks[i + 2] == "[") {
+          size_t j = i + 3;
+          uint32_t code = lo;
+          while (j < toks.size() && toks[j] != "]" && code <= hi) {
+            (*map)[code++] = utf16beToUtf8(hexToBytes(toks[j++]));
+          }
+          i = j + 1;
+        } else {
+          std::string dst = hexToBytes(toks[i + 2]);
+          for (uint32_t code = lo; code <= hi && code - lo < 65536; ++code) {
+            (*map)[code] = utf16beToUtf8(dst);
+            // 末字节递增（bfrange 标准语义）
+            for (size_t k = dst.size(); k-- > 0;) {
+              if (++dst[k] != 0) break;
+            }
+          }
+          i += 3;
+        }
+      }
+    }
+    pos = end + 8;
+  }
+}
+
+// ---- 内容流文本 ----
+struct PdfStringState {
+  const std::map<uint32_t, std::string>* cmap;
+  // 当前字体是否已按资源字典确切解析：确切时信任其 ToUnicode；
+  // 未确切（合并 CMap 兜底）时先走 ASCII 启发，避免英文行被中文
+  // CMap 误解（空格 0x20 恰是某 CID 码时整行变乱码，样本实证）。
+  bool fontKnown = false;
+  const std::map<std::string, const std::map<uint32_t, std::string>*>* fonts =
+      nullptr;
+  const std::map<uint32_t, std::string>* fallbackCmap = nullptr;
+  bool unmapped = false;
+};
+std::string decodePdfString(const std::string& bytes, PdfStringState* st) {
+  if (bytes.size() >= 2 && static_cast<uint8_t>(bytes[0]) == 0xFE &&
+      static_cast<uint8_t>(bytes[1]) == 0xFF)
+    return utf16beToUtf8(bytes.substr(2));
+  if (!st->fontKnown && bytes.size() >= 2) {
+    size_t printable = 0;
+    bool alnum = false;
+    for (unsigned char c : bytes) {
+      if (c >= 0x20 && c <= 0x7E) ++printable;
+      if (std::isalnum(c)) alnum = true;
+    }
+    if (alnum && printable * 5 >= bytes.size() * 4) {
+      std::string out;
+      for (unsigned char c : bytes) {
+        if (c < 0x80) out += static_cast<char>(c);
+        else out += encodeUtf8(c);
+      }
+      return out;
+    }
+  }
+  const auto& cmap = *st->cmap;
+  if (!cmap.empty() && bytes.size() >= 2 && bytes.size() % 2 == 0) {
+    size_t mapped = 0;
+    for (size_t i = 0; i + 1 < bytes.size(); i += 2) {
+      uint32_t code = (static_cast<uint8_t>(bytes[i]) << 8) |
+                      static_cast<uint8_t>(bytes[i + 1]);
+      if (cmap.count(code)) ++mapped;
+    }
+    if (mapped * 2 >= bytes.size() / 2) {  // 过半命中按双字节 CID 解
+      std::string out;
+      for (size_t i = 0; i + 1 < bytes.size(); i += 2) {
+        uint32_t code = (static_cast<uint8_t>(bytes[i]) << 8) |
+                        static_cast<uint8_t>(bytes[i + 1]);
+        auto it = cmap.find(code);
+        if (it != cmap.end()) out += it->second;
+        else st->unmapped = true;
+      }
+      return out;
+    }
+  }
+  if (!cmap.empty()) {
+    size_t mapped = 0;
+    for (unsigned char c : bytes)
+      if (cmap.count(c)) ++mapped;
+    if (mapped > 0 && mapped * 2 >= bytes.size()) {
+      std::string out;
+      for (unsigned char c : bytes) {
+        auto it = cmap.find(c);
+        if (it != cmap.end()) out += it->second;
+        else if (c < 0x80) out += static_cast<char>(c);
+        else st->unmapped = true;
+      }
+      return out;
+    }
+  }
+  std::string out;
+  for (unsigned char c : bytes) {
+    if (c < 0x80) out += static_cast<char>(c);
+    else {
+      out += encodeUtf8(c);  // Latin-1 近似
+      st->unmapped = true;
+    }
+  }
+  return out;
+}
+
+struct ContentToken {
+  enum Kind { Str, Num, Arr, Other } kind = Other;
+  std::string str;
+  double num = 0;
+  std::vector<ContentToken> arr;
+};
+std::string parseContentStream(const std::string& s, PdfStringState* st) {
+  std::string out;
+  std::vector<ContentToken> stack;
+  auto newline = [&]() {
+    if (!out.empty() && out.back() != '\n') out += '\n';
+  };
+  size_t i = 0;
+  while (i < s.size()) {
+    char c = s[i];
+    if (c == '%') {
+      while (i < s.size() && s[i] != '\n') ++i;
+      continue;
+    }
+    if (std::isspace(static_cast<unsigned char>(c))) { ++i; continue; }
+    if (c == '(') {  // 字面串
+      ++i;
+      std::string str;
+      int depth = 1;
+      while (i < s.size() && depth > 0) {
+        char ch = s[i++];
+        if (ch == '\\' && i < s.size()) {
+          char e = s[i++];
+          switch (e) {
+            case 'n': str += '\n'; break;
+            case 'r': str += '\r'; break;
+            case 't': str += '\t'; break;
+            case 'b': str += '\b'; break;
+            case 'f': str += '\f'; break;
+            case '(': str += '('; break;
+            case ')': str += ')'; break;
+            case '\\': str += '\\'; break;
+            case '\n': break;
+            case '\r':
+              if (i < s.size() && s[i] == '\n') ++i;
+              break;
+            default:
+              if (e >= '0' && e <= '7') {
+                int v = e - '0';
+                for (int k = 0; k < 2 && i < s.size() && s[i] >= '0' &&
+                                s[i] <= '7'; ++k)
+                  v = v * 8 + (s[i++] - '0');
+                str += static_cast<char>(v & 0xFF);
+              } else {
+                str += e;
+              }
+          }
+        } else if (ch == '(') {
+          ++depth;
+          str += ch;
+        } else if (ch == ')') {
+          if (--depth > 0) str += ch;
+        } else {
+          str += ch;
+        }
+      }
+      ContentToken t; t.kind = ContentToken::Str; t.str = str;
+      stack.push_back(std::move(t));
+      continue;
+    }
+    if (c == '<' && i + 1 < s.size() && s[i + 1] != '<') {  // 十六进制串
+      size_t close = s.find('>', i);
+      if (close == std::string::npos) break;
+      ContentToken t; t.kind = ContentToken::Str;
+      t.str = hexToBytes(s.substr(i + 1, close - i - 1));
+      stack.push_back(std::move(t));
+      i = close + 1;
+      continue;
+    }
+    if (c == '[') {  // 数组（TJ 用）：内部只收串与数字
+      ++i;
+      ContentToken arr; arr.kind = ContentToken::Arr;
+      int depth = 1;
+      while (i < s.size() && depth > 0) {
+        char ch = s[i];
+        if (std::isspace(static_cast<unsigned char>(ch))) { ++i; continue; }
+        if (ch == '[') { ++depth; ++i; continue; }
+        if (ch == ']') { --depth; ++i; continue; }
+        if (ch == '(' || ch == '<') {
+          // 复用主循环逻辑太绕：递归切一段子串解析
+          size_t start = i;
+          if (ch == '(') {
+            int d = 0;
+            while (i < s.size()) {
+              if (s[i] == '\\') { i += 2; continue; }
+              if (s[i] == '(') ++d;
+              else if (s[i] == ')' && --d == 0) { ++i; break; }
+              ++i;
+            }
+          } else {
+            size_t close = s.find('>', i);
+            i = close == std::string::npos ? s.size() : close + 1;
+          }
+          std::string sub = s.substr(start, i - start) + " Tj";
+          // 子串单独解析会带换行逻辑副作用，改为直接取串内容：
+          ContentToken t; t.kind = ContentToken::Str;
+          if (ch == '<') {
+            t.str = hexToBytes(s.substr(start + 1, i - start - 2));
+          } else {
+            // 字面串去括号并处理转义（与主解析同口径的简化版）
+            std::string inner = s.substr(start + 1, i - start - 2);
+            for (size_t k = 0; k < inner.size(); ++k) {
+              if (inner[k] == '\\' && k + 1 < inner.size()) {
+                char e = inner[++k];
+                if (e == 'n') t.str += '\n';
+                else if (e == 'r') t.str += '\r';
+                else if (e == 't') t.str += '\t';
+                else if (e >= '0' && e <= '7') {
+                  int v = e - '0';
+                  for (int m = 0; m < 2 && k + 1 < inner.size() &&
+                                  inner[k + 1] >= '0' && inner[k + 1] <= '7';
+                       ++m)
+                    v = v * 8 + (inner[++k] - '0');
+                  t.str += static_cast<char>(v & 0xFF);
+                } else t.str += e;
+              } else {
+                t.str += inner[k];
+              }
+            }
+          }
+          (void)sub;
+          arr.arr.push_back(std::move(t));
+          continue;
+        }
+        // 数字或其它词
+        size_t start = i;
+        while (i < s.size() &&
+               !std::isspace(static_cast<unsigned char>(s[i])) &&
+               s[i] != ']' && s[i] != '[')
+          ++i;
+        std::string word = s.substr(start, i - start);
+        ContentToken t; t.kind = ContentToken::Num;
+        t.num = std::atof(word.c_str());
+        arr.arr.push_back(std::move(t));
+      }
+      stack.push_back(std::move(arr));
+      continue;
+    }
+    // 词：名字 / 数字 / 操作符
+    size_t start = i;
+    while (i < s.size() && !std::isspace(static_cast<unsigned char>(s[i])) &&
+           s[i] != '(' && s[i] != '<' && s[i] != '[' && s[i] != ']' &&
+           s[i] != '%' && s[i] != '/')
+      ++i;
+    if (i == start) {  // 单字符定界符（/名字、>> 等）
+      ContentToken t; t.kind = ContentToken::Other;
+      if (c == '/') {
+        ++i;
+        size_t nameStart = i;
+        while (i < s.size() &&
+               !std::isspace(static_cast<unsigned char>(s[i])) &&
+               std::strchr("()<>[]{}/%", s[i]) == nullptr)
+          ++i;
+        t.str = s.substr(nameStart, i - nameStart);  // 字体名等（Tf 用）
+      } else {
+        ++i;
+      }
+      stack.push_back(std::move(t));
+      continue;
+    }
+    std::string word = s.substr(start, i - start);
+    char* endPtr = nullptr;
+    double num = std::strtod(word.c_str(), &endPtr);
+    if (endPtr && *endPtr == '\0') {
+      ContentToken t; t.kind = ContentToken::Num; t.num = num;
+      stack.push_back(std::move(t));
+      continue;
+    }
+    // 操作符：消费栈
+    if (word == "Tj" || word == "'" || word == "\"") {
+      if (word != "Tj") newline();
+      for (auto it = stack.rbegin(); it != stack.rend(); ++it) {
+        if (it->kind == ContentToken::Str) {
+          out += decodePdfString(it->str, st);
+          break;
+        }
+      }
+    } else if (word == "TJ") {
+      for (auto it = stack.rbegin(); it != stack.rend(); ++it) {
+        if (it->kind == ContentToken::Arr) {
+          for (const auto& el : it->arr) {
+            if (el.kind == ContentToken::Str)
+              out += decodePdfString(el.str, st);
+            else if (el.kind == ContentToken::Num && el.num <= -200 &&
+                     !out.empty() && out.back() != ' ' && out.back() != '\n')
+              out += ' ';  // 大间距视为词间空格
+          }
+          break;
+        }
+      }
+    } else if (word == "Tf" && st->fonts) {
+      // /Name size Tf：切换到该字体的 ToUnicode（无映射=空表，ASCII 直读）
+      static const std::map<uint32_t, std::string> kEmptyCmap;
+      for (auto it = stack.rbegin(); it != stack.rend(); ++it) {
+        if (it->kind == ContentToken::Other && !it->str.empty()) {
+          auto fit = st->fonts->find(it->str);
+          if (fit != st->fonts->end()) {
+            st->cmap = fit->second;
+            st->fontKnown = true;
+          } else {  // 字体对象在 ObjStm 等处未解析到：回落合并 CMap
+            st->cmap = st->fallbackCmap ? st->fallbackCmap : &kEmptyCmap;
+            st->fontKnown = false;
+          }
+          break;
+        }
+      }
+    } else if (word == "Td" || word == "TD" || word == "T*" ||
+               word == "ET") {
+      newline();
+    }
+    stack.clear();
+  }
+  return out;
+}
+}  // namespace
+
+namespace {
+// ---- 间接对象/引用粗解析（字体 ToUnicode 按页绑定用；ObjStm 内对象
+// 解析不到时上层回落合并 CMap + ASCII 启发，不假装精确）----
+bool parseRefAt(const std::string& s, size_t pos, int* objNum,
+                size_t* nextPos) {
+  size_t i = pos;
+  auto skipWs = [&]() {
+    while (i < s.size() && std::isspace(static_cast<unsigned char>(s[i])))
+      ++i;
+  };
+  auto parseInt = [&](int* v) {
+    skipWs();
+    if (i >= s.size() || !std::isdigit(static_cast<unsigned char>(s[i])))
+      return false;
+    long val = 0;
+    while (i < s.size() && std::isdigit(static_cast<unsigned char>(s[i])))
+      val = val * 10 + (s[i++] - '0');
+    *v = static_cast<int>(val);
+    return true;
+  };
+  int num = 0, gen = 0;
+  if (!parseInt(&num) || !parseInt(&gen)) return false;
+  skipWs();
+  if (i >= s.size() || s[i] != 'R') return false;
+  *objNum = num;
+  if (nextPos) *nextPos = i + 1;
+  return true;
+}
+int refAfterKey(const std::string& dict, const std::string& key) {
+  size_t pos = dict.find(key);
+  if (pos == std::string::npos) return -1;
+  int num = -1;
+  return parseRefAt(dict, pos + key.size(), &num, nullptr) ? num : -1;
+}
+std::vector<int> refsAfterKey(const std::string& dict,
+                              const std::string& key) {
+  std::vector<int> out;
+  size_t pos = dict.find(key);
+  if (pos == std::string::npos) return out;
+  pos += key.size();
+  size_t bracket = dict.find('[', pos);
+  int single = -1;
+  if (parseRefAt(dict, pos, &single, nullptr)) {
+    out.push_back(single);
+    return out;
+  }
+  if (bracket == std::string::npos) return out;
+  size_t end = dict.find(']', bracket);
+  if (end == std::string::npos) return out;
+  size_t i = bracket + 1;
+  while (i < end) {
+    int num = -1;
+    size_t next = i;
+    if (parseRefAt(dict, i, &num, &next) && next <= end) {
+      out.push_back(num);
+      i = next;
+    } else {
+      ++i;
+    }
+  }
+  return out;
+}
+// 资源字典 /Font << /FC 5 0 R /FE 6 0 R >> -> {FC:5, FE:6}
+std::map<std::string, int> fontRefsInDict(const std::string& dict) {
+  std::map<std::string, int> out;
+  size_t pos = dict.find("/Font");
+  if (pos == std::string::npos) return out;
+  size_t i = pos + 5;
+  // 只扫 /Font 后的字典段：遇 /XObject 或 /ProcSet 即停（粗略但够用）
+  size_t limit = dict.size();
+  for (const char* stop : {"/XObject", "/ProcSet", "/ExtGState"}) {
+    size_t p = dict.find(stop, i);
+    if (p != std::string::npos && p < limit) limit = p;
+  }
+  while (i < limit) {
+    if (dict[i] != '/') { ++i; continue; }
+    size_t nameStart = ++i;
+    while (i < limit &&
+           !std::isspace(static_cast<unsigned char>(dict[i])) &&
+           std::strchr("()<>[]{}/%", dict[i]) == nullptr)
+      ++i;
+    std::string name = dict.substr(nameStart, i - nameStart);
+    int num = -1;
+    size_t next = i;
+    if (!name.empty() && parseRefAt(dict, i, &num, &next) && next <= limit) {
+      out[name] = num;
+      i = next;
+    }
+  }
+  return out;
+}
+// 全部间接对象字典：objNum -> obj 与 stream/endobj 之间的文本
+std::map<int, std::string> objectDicts(const std::string& doc) {
+  std::map<int, std::string> out;
+  size_t search = 0;
+  while (true) {
+    size_t kw = doc.find(" obj", search);
+    if (kw == std::string::npos) break;
+    search = kw + 4;
+    // 向前解析 "N G"
+    size_t end = kw;
+    while (end > 0 && std::isspace(static_cast<unsigned char>(doc[end - 1])))
+      --end;
+    size_t genStart = end;
+    while (genStart > 0 &&
+           std::isdigit(static_cast<unsigned char>(doc[genStart - 1])))
+      --genStart;
+    size_t numEnd = genStart;
+    while (numEnd > 0 && std::isspace(static_cast<unsigned char>(doc[numEnd - 1])))
+      --numEnd;
+    size_t numStart = numEnd;
+    while (numStart > 0 &&
+           std::isdigit(static_cast<unsigned char>(doc[numStart - 1])))
+      --numStart;
+    if (numStart == numEnd || genStart == end) continue;
+    int num = std::atoi(doc.substr(numStart, numEnd - numStart).c_str());
+    size_t bodyStart = kw + 4;
+    size_t bodyEnd = doc.find("endobj", bodyStart);
+    if (bodyEnd == std::string::npos) break;
+    size_t streamKw = doc.find("stream", bodyStart);
+    if (streamKw != std::string::npos && streamKw < bodyEnd)
+      bodyEnd = streamKw;
+    if (bodyEnd - bodyStart <= 65536)
+      out[num] = doc.substr(bodyStart, bodyEnd - bodyStart);
+  }
+  return out;
+}
+}  // namespace
+
+PdfTextResult BuiltinPdfTextExtractor::extract(
+    const std::vector<uint8_t>& pdfBytes) {
+  PdfTextResult r;
+  std::string doc(pdfBytes.begin(), pdfBytes.end());
+  if (doc.find("%PDF-") == std::string::npos ||
+      doc.find("%PDF-") > 1024) {
+    r.error = "不是有效的 PDF 文件。";
+    return r;
+  }
+  if (doc.find("/Encrypt") != std::string::npos) {
+    r.error = std::string("PDF 已加密，无法提取文本。") +
+              pdfUnavailableNotice();
+    return r;
+  }
+  // 收集并解码全部 stream（记所属间接对象号，供字体/页绑定）
+  struct Stream {
+    int objNum = -1;
+    std::string decoded;
+  };
+  std::vector<Stream> streams;
+  size_t searchFrom = 0;
+  while (true) {
+    size_t kw = doc.find("stream", searchFrom);
+    if (kw == std::string::npos) break;
+    if (kw >= 3 && doc.compare(kw - 3, 3, "end") == 0) {
+      searchFrom = kw + 6;
+      continue;
+    }
+    size_t dataStart = kw + 6;
+    if (dataStart < doc.size() && doc[dataStart] == '\r') ++dataStart;
+    if (dataStart < doc.size() && doc[dataStart] == '\n') ++dataStart;
+    size_t dataEnd = doc.find("endstream", dataStart);
+    if (dataEnd == std::string::npos) break;
+    size_t trimmedEnd = dataEnd;
+    while (trimmedEnd > dataStart &&
+           (doc[trimmedEnd - 1] == '\n' || doc[trimmedEnd - 1] == '\r'))
+      --trimmedEnd;
+    // 字典窗口：stream 前最近一段（避开上一 stream 的内容）
+    size_t winStart = kw > 4096 ? kw - 4096 : 0;
+    size_t prevEnd = doc.rfind("endstream", kw);
+    if (prevEnd != std::string::npos && prevEnd + 9 > winStart)
+      winStart = prevEnd + 9;
+    std::string dict = doc.substr(winStart, kw - winStart);
+    searchFrom = dataEnd + 9;
+    if (dict.find("/Subtype") != std::string::npos &&
+        dict.find("/Image") != std::string::npos)
+      continue;
+    if (dict.find("/ObjStm") != std::string::npos ||
+        dict.find("/XRef") != std::string::npos ||
+        dict.find("/Metadata") != std::string::npos ||
+        dict.find("/FontFile") != std::string::npos)
+      continue;
+    std::string raw = doc.substr(dataStart, trimmedEnd - dataStart);
+    std::string decoded;
+    if (dict.find("/FlateDecode") != std::string::npos ||
+        dict.find("/Fl") != std::string::npos) {
+      if (!flateDecode(raw, &decoded)) continue;
+    } else if (dict.find("/Filter") != std::string::npos) {
+      continue;  // DCT/JBIG2 等图片或不支持的过滤器
+    } else {
+      decoded = raw;
+    }
+    int objNum = -1;
+    {
+      size_t objKw = dict.rfind(" obj");
+      if (objKw != std::string::npos) {
+        size_t numEnd = objKw;
+        while (numEnd > 0 &&
+               std::isspace(static_cast<unsigned char>(dict[numEnd - 1])))
+          --numEnd;
+        size_t genStart = numEnd;
+        while (genStart > 0 &&
+               std::isdigit(static_cast<unsigned char>(dict[genStart - 1])))
+          --genStart;
+        size_t numEnd2 = genStart;
+        while (numEnd2 > 0 &&
+               std::isspace(static_cast<unsigned char>(dict[numEnd2 - 1])))
+          --numEnd2;
+        size_t numStart = numEnd2;
+        while (numStart > 0 &&
+               std::isdigit(static_cast<unsigned char>(dict[numStart - 1])))
+          --numStart;
+        if (numStart < numEnd2)
+          objNum = std::atoi(dict.substr(numStart, numEnd2 - numStart).c_str());
+      }
+    }
+    streams.push_back({objNum, decoded});
+  }
+  // 先解析全部 ToUnicode，再解析内容流（顺序无关）
+  std::map<uint32_t, std::string> cmap;
+  std::map<int, std::map<uint32_t, std::string>> cmapByObj;
+  std::map<int, const std::string*> streamByObj;
+  for (const auto& s : streams) {
+    if (s.objNum >= 0) streamByObj[s.objNum] = &s.decoded;
+    if (s.decoded.find("beginbf") != std::string::npos) {
+      parseToUnicode(s.decoded, &cmap);
+      if (s.objNum >= 0) parseToUnicode(s.decoded, &cmapByObj[s.objNum]);
+    }
+  }
+  PdfStringState st;
+  st.cmap = &cmap;
+  st.fallbackCmap = &cmap;
+  std::string text;
+  // 按页提取：页资源字体名 -> 该字体 ToUnicode，Tf 切换（多字体歌谱
+  // 中英文混排时不串表）。页结构解析不到时回落下面的全 stream 扫描。
+  {
+    std::map<int, std::string> dicts = objectDicts(doc);
+    std::map<int, std::map<uint32_t, std::string>> fontCmaps;
+    for (const auto& [num, dict] : dicts) {
+      int toUnicode = refAfterKey(dict, "/ToUnicode");
+      if (toUnicode >= 0 && cmapByObj.count(toUnicode)) {
+        fontCmaps[num] = cmapByObj[toUnicode];
+      } else if (dict.find("/Subtype /Type1") != std::string::npos ||
+                 dict.find("/Subtype /TrueType") != std::string::npos ||
+                 dict.find("/Subtype /MMType1") != std::string::npos ||
+                 dict.find("/Subtype /Type3") != std::string::npos ||
+                 dict.find("/Subtype /Type0") != std::string::npos) {
+        fontCmaps[num] = {};  // 简单字体/无 ToUnicode：ASCII 直读
+      }
+    }
+    std::vector<int> pageOrder;
+    for (const auto& [num, dict] : dicts)
+      if (dict.find("/Type /Pages") != std::string::npos)
+        pageOrder = refsAfterKey(dict, "/Kids");
+    std::vector<int> pageNums;
+    for (const auto& [num, dict] : dicts) {
+      if (dict.find("/Type /Page") != std::string::npos &&
+          dict.find("/Type /Pages") == std::string::npos)
+        pageNums.push_back(num);
+    }
+    std::sort(pageNums.begin(), pageNums.end(), [&](int a, int b) {
+      auto ia = std::find(pageOrder.begin(), pageOrder.end(), a);
+      auto ib = std::find(pageOrder.begin(), pageOrder.end(), b);
+      if (ia != pageOrder.end() && ib != pageOrder.end()) return ia < ib;
+      return a < b;
+    });
+    std::string pageText;
+    for (int pageNum : pageNums) {
+      std::string dict = dicts[pageNum];
+      std::map<std::string, int> fontRefs = fontRefsInDict(dict);
+      int resourcesRef = refAfterKey(dict, "/Resources");
+      if (fontRefs.empty() && resourcesRef >= 0 && dicts.count(resourcesRef))
+        fontRefs = fontRefsInDict(dicts[resourcesRef]);
+      int parent = refAfterKey(dict, "/Parent");
+      for (int depth = 0; fontRefs.empty() && parent >= 0 &&
+                          dicts.count(parent) && depth < 4; ++depth) {
+        fontRefs = fontRefsInDict(dicts[parent]);
+        int resRef = refAfterKey(dicts[parent], "/Resources");
+        if (fontRefs.empty() && resRef >= 0 && dicts.count(resRef))
+          fontRefs = fontRefsInDict(dicts[resRef]);
+        parent = refAfterKey(dicts[parent], "/Parent");
+      }
+      std::map<std::string, const std::map<uint32_t, std::string>*> fonts;
+      for (const auto& [name, fontObj] : fontRefs)
+        if (fontCmaps.count(fontObj)) fonts[name] = &fontCmaps[fontObj];
+      for (int contentObj : refsAfterKey(dict, "/Contents")) {
+        auto sit = streamByObj.find(contentObj);
+        if (sit == streamByObj.end()) continue;
+        st.fonts = fonts.empty() ? nullptr : &fonts;
+        st.cmap = &cmap;
+        st.fontKnown = false;
+        std::string page = parseContentStream(*sit->second, &st);
+        if (!trim(page).empty()) {
+          if (!pageText.empty() && pageText.back() != '\n') pageText += '\n';
+          pageText += page;
+          if (pageText.back() != '\n') pageText += '\n';
+        }
+      }
+    }
+    st.fonts = nullptr;
+    if (!trim(pageText).empty()) text = pageText;
+  }
+  for (const auto& s : streams) {
+    if (!text.empty()) break;  // 按页提取已成功，不再全扫描
+    if (s.decoded.find("beginbf") != std::string::npos) continue;
+    if (s.decoded.find("Tj") == std::string::npos &&
+        s.decoded.find("TJ") == std::string::npos)
+      continue;
+    std::string page = parseContentStream(s.decoded, &st);
+    if (!trim(page).empty()) {
+      if (!text.empty() && text.back() != '\n') text += '\n';
+      text += page;
+      if (text.back() != '\n') text += '\n';
+    }
+  }
+  if (trim(text).empty()) {
+    r.error = pdfUnavailableNotice();
+    return r;
+  }
+  r.ok = true;
+  r.text = text;
+  if (st.unmapped)
+    r.notice = "部分字形没有 ToUnicode 映射，提取文本可能有个别缺字/错字，请校对。";
+  return r;
+}
+
+PdfTextResult extractPdfText(const std::vector<uint8_t>& pdfBytes) {
+  return BuiltinPdfTextExtractor().extract(pdfBytes);
+}
+
+FileImportResult importPdfBytes(const std::vector<uint8_t>& bytes,
+                            const ImportOptions& opt) {
+  PdfTextResult pdf = extractPdfText(bytes);
+  FileImportResult r;
+  r.source = ImportSource::Pdf;
+  if (!pdf.ok) { r.error = pdf.error; return r; }
+  r = finishImport(pdf.text, ImportSource::Pdf, opt,
+                   /*defaultSheet=*/true);
+  if (!pdf.notice.empty()) {
+    r.notice = r.notice.empty() ? pdf.notice : pdf.notice + " " + r.notice;
+  }
+  return r;
+}
+
+FileImportResult importPdfFile(const std::string& path, const ImportOptions& opt) {
+  std::vector<uint8_t> bytes;
+  if (!readFileBytes(path, &bytes)) {
+    FileImportResult r;
+    r.source = ImportSource::Pdf;
+    r.error = "无法读取文件：" + path;
+    return r;
+  }
+  return importPdfBytes(bytes, opt);
+}
+
+// ---------------- 统一入口 ----------------
+FileImportResult importFile(const std::string& path, const ImportOptions& opt,
+                        OcrEngine* ocrEngine) {
+  {
+    std::string ext0 = extensionOf(path);
+    static const char* kImg[] = {"png", "jpg", "jpeg", "bmp",
+                                 "tif", "tiff", "webp", "gif"};
+    for (const char* e : kImg)
+      if (ext0 == e) return importImageFile(path, ocrEngine, opt);
+  }
+  std::vector<uint8_t> bytes;
+  if (!readFileBytes(path, &bytes)) {
+    FileImportResult r;
+    r.error = "无法读取文件：" + path;
+    return r;
+  }
+  std::string ext = extensionOf(path);
+  if (ext == "pdf" || startsWithBytes(bytes, "%PDF-"))
+    return importPdfBytes(bytes, opt);
+  static const char* kImageExts[] = {"png", "jpg", "jpeg", "bmp",
+                                     "tif", "tiff", "webp", "gif"};
+  for (const char* e : kImageExts)
+    if (ext == e) return importImageFile(path, ocrEngine, opt);
+  return importTextBytes(bytes, path, opt);
+}
+
+}  // namespace lyriccore

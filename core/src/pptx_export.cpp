@@ -1,0 +1,782 @@
+#include "lyriccore/pptx_export.hpp"
+#include "lyriccore/layout_const.hpp"
+#include "lyriccore/char_format.hpp"
+#include "lyriccore/theme.hpp"  // rgbToHex
+#include "lyriccore/zip.hpp"
+#include "lyriccore/decoration.hpp"
+#include "lyriccore/paginate.hpp"
+#include "lyriccore/pinyin.hpp"
+#include "lyriccore/utf8.hpp"
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <ctime>
+#include <utility>
+namespace lyriccore {
+namespace {
+
+// ---------- XML helpers ----------
+std::string esc(const std::string& s) {
+  std::string o;
+  for (char c : s) {
+    switch (c) {
+      case '&': o += "&amp;"; break;
+      case '<': o += "&lt;"; break;
+      case '>': o += "&gt;"; break;
+      case '"': o += "&quot;"; break;
+      case '\'': o += "&apos;"; break;
+      default:
+        if (static_cast<unsigned char>(c) >= 0x20 || c == '\t') o += c;
+    }
+  }
+  return o;
+}
+const char* kXmlDecl = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n";
+const char* kNsA = "xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\"";
+const char* kNsP = "xmlns:p=\"http://schemas.openxmlformats.org/presentationml/2006/main\"";
+const char* kNsR = "xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\"";
+const char* kRelBase = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/";
+
+// zip stored 写入见 lyriccore/zip.hpp（与 protheme_export 共用）。
+
+// ---------- geometry (同 .pro，见 PRO_EXPORT_GAPS §4.2) ----------
+constexpr double kMobileLine = 1.58;   // 手机 PowerPoint/WPS 单倍行距倍数
+double boxH(double size, double geomMult) { return std::max(geomMult, kMobileLine) * size; }
+using CharFormats = std::vector<std::optional<CharFormat>>;
+const CharFormats& formatsAt(const Page& page, size_t i) {
+  static const CharFormats kEmpty;
+  return i < page.charFormats.size() ? page.charFormats[i] : kEmpty;
+}
+double charScaleAt(const CharFormats& fmts, size_t i) {
+  if (i < fmts.size() && fmts[i] && fmts[i]->sizeScale &&
+      *fmts[i]->sizeScale > 0)
+    return *fmts[i]->sizeScale;
+  return 1.0;
+}
+// 逐段字号倍率（ParaFormat.zhSizeScale，口径同 .pro）：歌名页不套、
+// 非正按 1、!=1 即生效；整块随基准同缩，shrink 防溢出口径不变。
+double paraZhScale(const Page& page) {
+  if (page.isTitlePage) return 1.0;
+  double v = page.format.zhSizeScale;
+  return v > 0 ? v : 1.0;
+}
+// 估宽（§4.2 fit_size）：汉字 1.02em、空格 0.32em、ASCII 0.54em、其余 1.02em；
+// 逐字 sizeScale 乘入占宽（放大字整页 shrink 保证入框），无格式不变。
+double estWidth(const std::string& text, double size,
+                const CharFormats& fmts = {}) {
+  double w = 0;
+  auto cps = decodeUtf8(text);
+  for (size_t i = 0; i < cps.size(); ++i) {
+    double em = cps[i] == U' ' ? 0.32 : cps[i] < 0x80 ? 0.54 : 1.02;
+    w += em * size * charScaleAt(fmts, i);
+  }
+  return w;
+}
+double fitWidth(const std::string& text, double size, double boxW, double step,
+                double minSize, const CharFormats& fmts = {}) {
+  while (size > minSize && estWidth(text, size, fmts) > boxW) size -= step;
+  return std::max(size, minSize);
+}
+
+struct Shape {
+  std::string name, text, color, stroke;  // color/stroke: RRGGBB，stroke 空=无描边
+  double x, y, w, h, size;                // 画布坐标；size 为画布单位字号
+  bool bold = true;
+  const char* align = "ctr";
+  double strokePt = 0;
+  bool italic = false;
+  double lineHeight = 1.0;                 // lnSpc spcPct = lineHeight*100000
+  std::optional<TextShadow> shadow;        // outerShdw（offset/radius 为 pt）
+  bool fillRect = false;                   // 装饰矩形：实心填充、无文本
+  // 逐字/逐句 run（空 = 单 run 用 shape 字段，旧路径逐字节不变）；
+  // 非空时逐 run 成独立 a:r，几何/框高/行高余量不变。
+  struct Run {
+    std::string text, color;               // color: RRGGBB
+    double size = 0;                       // 画布单位字号（已乘 sizeScale）
+    bool bold = true, italic = false;
+    std::optional<std::string> font;       // typeface；空用 options 字体
+  };
+  std::vector<Run> runs;
+};
+const char* alignCode(TextAlign a) {
+  return a == TextAlign::Left ? "l" : a == TextAlign::Right ? "r" : "ctr";
+}
+// 中文 shape（歌名/歌词）：样式全取 options（主题应用后即主题样式；
+// 默认 options 时与旧硬编码 FFFFFF/000000/粗体/居中/1.5pt 一致）。
+Shape zhShape(const PptxOptions& opt, const std::string& name,
+              const std::string& text, double x, double y, double w, double h,
+              double size) {
+  Shape sh;
+  sh.name = name; sh.text = text;
+  sh.color = rgbToHex(opt.color); sh.stroke = rgbToHex(opt.strokeColor);
+  sh.x = x; sh.y = y; sh.w = w; sh.h = h; sh.size = size;
+  sh.bold = opt.bold; sh.italic = opt.italic;
+  sh.align = alignCode(opt.align); sh.lineHeight = opt.lineHeight;
+  sh.strokePt = opt.strokeWidthPt; sh.shadow = opt.shadow;
+  return sh;
+}
+// 逐字/逐句多 run 填充（歌词/歌名/歌手共用，补丁 B 歌名页贯通）：
+// 无有效格式时不填 runs，走旧单 run 路径逐字节不变；整行同值即单
+// run 带覆盖。pptx 无渐变字段，逐字颜色照常生效（.pro 渐变让位
+// 口径见 pro_export）。
+void addRuns(Shape& sh, const std::string& text, const CharFormats& fmts,
+             double baseSize) {
+  if (fmts.empty()) return;
+  auto runs = resolvedRuns(text, fmts);
+  if (runs.size() == 1 && runs[0].plain()) return;
+  for (const auto& r : runs) {
+    Shape::Run run;
+    run.text = r.text;
+    run.color = r.color ? rgbToHex(*r.color) : sh.color;
+    run.size = baseSize * r.sizeScale;
+    run.bold = r.bold.value_or(sh.bold);
+    run.italic = r.italic.value_or(sh.italic);
+    run.font = r.fontFamily;
+    sh.runs.push_back(run);
+  }
+}
+struct Ctx {
+  const PptxOptions& opt;
+  double s;                 // canvasH/720
+  double emuX, emuY;        // EMU per canvas unit
+  double ptPerUnit;         // pt per canvas unit
+  double songTextW = 0, songBlockH = 0;  // 装饰全歌统一基准
+  long long emu(double v, double per) const { return std::llround(v * per); }
+  long long sz100(double sizeUnits) const { return std::llround(sizeUnits * ptPerUnit * 100.0); }
+};
+
+std::string shapeXml(const Ctx& ctx, const Shape& sh, int id) {
+  std::string o = "<p:sp><p:nvSpPr><p:cNvPr id=\"" + std::to_string(id) + "\" name=\"" +
+                  esc(sh.name) + "\"/><p:cNvSpPr txBox=\"1\"/><p:nvPr/></p:nvSpPr><p:spPr>";
+  o += "<a:xfrm><a:off x=\"" + std::to_string(ctx.emu(sh.x, ctx.emuX)) + "\" y=\"" +
+       std::to_string(ctx.emu(sh.y, ctx.emuY)) + "\"/><a:ext cx=\"" +
+       std::to_string(ctx.emu(sh.w, ctx.emuX)) + "\" cy=\"" +
+       std::to_string(ctx.emu(sh.h, ctx.emuY)) + "\"/></a:xfrm>";
+  o += "<a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom>";
+  if (sh.fillRect)
+    o += "<a:solidFill><a:srgbClr val=\"" + sh.color + "\"/></a:solidFill>"
+         "<a:ln><a:noFill/></a:ln></p:spPr><p:txBody>";
+  else
+    o += "<a:noFill/><a:ln><a:noFill/></a:ln></p:spPr><p:txBody>";
+  // spAutoFit=展开以适应文本（不自动缩字）；框高已含 1.58 行高余量，正常不扩张
+  o += "<a:bodyPr wrap=\"square\" anchor=\"ctr\" lIns=\"0\" tIns=\"0\" rIns=\"0\" bIns=\"0\">"
+       "<a:spAutoFit/></a:bodyPr><a:lstStyle/><a:p><a:pPr algn=\"";
+  o += sh.align;
+  // lnSpc 照 Electron ebParaXml：spcPct = lh*100000（默认 1.0 -> 100000，旧值）
+  o += "\"><a:lnSpc><a:spcPct val=\"" +
+       std::to_string(std::llround(sh.lineHeight * 100000.0)) +
+       "\"/></a:lnSpc></a:pPr>";
+  // 逐字多 run：每 run 独立 a:r（颜色/粗斜/字号/字体各自）；描边宽随
+  // run 字号等比（同 .pro 铁律），阴影全 run 共用 shape 设置。
+  std::vector<Shape::Run> runs = sh.runs;
+  if (runs.empty())
+    runs.push_back({sh.text, sh.color, sh.size, sh.bold, sh.italic,
+                    std::nullopt});
+  for (const auto& run : runs) {
+  o += "<a:r><a:rPr lang=\"zh-CN\" sz=\"";
+  o += std::to_string(ctx.sz100(run.size));
+  o += "\"";
+  if (run.bold) o += " b=\"1\"";
+  if (run.italic) o += " i=\"1\"";
+  o += " dirty=\"0\">";
+  double runStrokePt = sh.size > 0 ? sh.strokePt * run.size / sh.size
+                                   : sh.strokePt;
+  if (!sh.stroke.empty() && runStrokePt > 0) {
+    o += "<a:ln w=\"" + std::to_string(std::llround(runStrokePt * 12700.0)) +
+         "\"><a:solidFill><a:srgbClr val=\"" + sh.stroke + "\"/></a:solidFill></a:ln>";
+  }
+  o += "<a:solidFill><a:srgbClr val=\"" + run.color + "\"/></a:solidFill>";
+  if (sh.shadow) {
+    // outerShdw 照 Electron ebRunXml：blurRad/dist 为 pt*12700 EMU，
+    // dir 为角度*60000，alpha 为 opacity*100000；子元素顺序 ln->solidFill
+    // ->effectLst->latin 符合 CT_TextCharacterProperties 序列。
+    const TextShadow& s = *sh.shadow;
+    double angle = std::fmod(s.angle, 360.0);
+    if (angle < 0) angle += 360.0;
+    o += "<a:effectLst><a:outerShdw blurRad=\"" +
+         std::to_string(std::llround(s.radius * 12700.0)) + "\" dist=\"" +
+         std::to_string(std::llround(s.offset * 12700.0)) + "\" dir=\"" +
+         std::to_string(std::llround(angle * 60000.0)) +
+         "\" rotWithShape=\"0\"><a:srgbClr val=\"" + rgbToHex(s.color) +
+         "\"><a:alpha val=\"" +
+         std::to_string(std::llround(s.opacity * 100000.0)) +
+         "\"/></a:srgbClr></a:outerShdw></a:effectLst>";
+  }
+  std::string font = esc(run.font.value_or(ctx.opt.fontName));
+  o += "<a:latin typeface=\"" + font + "\"/><a:ea typeface=\"" + font +
+       "\"/><a:cs typeface=\"" + font + "\"/></a:rPr><a:t>" + esc(run.text) +
+       "</a:t></a:r>";
+  }  // runs
+  o += "<a:endParaRPr lang=\"zh-CN\" sz=\"" + std::to_string(ctx.sz100(sh.size)) +
+       "\"/></a:p></p:txBody></p:sp>";
+  return o;
+}
+std::string grpSpPr() {
+  return "<p:nvGrpSpPr><p:cNvPr id=\"1\" name=\"\"/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr>"
+         "<p:grpSpPr><a:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"0\" cy=\"0\"/>"
+         "<a:chOff x=\"0\" y=\"0\"/><a:chExt cx=\"0\" cy=\"0\"/></a:xfrm></p:grpSpPr>";
+}
+std::string slideXml(const Ctx& ctx, const std::vector<Shape>& shapes) {
+  std::string o = kXmlDecl;
+  o += "<p:sld "; o += kNsA; o += " "; o += kNsP; o += " "; o += kNsR;
+  o += "><p:cSld><p:bg><p:bgPr><a:solidFill><a:srgbClr val=\"000000\"/></a:solidFill>"
+       "<a:effectLst/></p:bgPr></p:bg><p:spTree>";
+  o += grpSpPr();
+  int id = 2;
+  for (const auto& sh : shapes) o += shapeXml(ctx, sh, id++);
+  o += "</p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:sld>";
+  return o;
+}
+
+// 逐字拼音层：cw/定位照 §4.2（汉字 cw=zh、空格 0.32zh、其余 zh；
+// bounds x=cx-8s、w=cw+16s，音节字号 ps=min(pin,(cw-2s)/(字符数*0.60))）
+void addPinyinLayer(const Ctx& ctx, std::vector<Shape>& shapes, const std::string& line,
+                    double y, double zh, double pin,
+                    const CharFormats& fmts = {}) {
+  auto chars = pinyinPerChar(line, PinyinOptions{ctx.opt.pinyinWithTone});
+  auto cps = decodeUtf8(line);
+  auto cwOf = [&](size_t i) {
+    // 逐字字号倍率进字格宽，拼音仍居中于该字正上方（紧贴铁律）
+    double cell = zh * charScaleAt(fmts, i);
+    if (i < cps.size() && cps[i] == U' ') return cell * 0.32;
+    return cell;
+  };
+  double lineW = 0;
+  for (size_t i = 0; i < chars.size(); ++i) lineW += cwOf(i);
+  double cx = ctx.opt.canvasW / 2 - lineW / 2;
+  for (size_t i = 0; i < chars.size(); ++i) {
+    double cw = cwOf(i);
+    if (!chars[i].py.empty()) {
+      double syllChars = static_cast<double>(std::max<size_t>(1, charCount(chars[i].py)));
+      // 音节间距（疑点 5）：字宽系数 0.60->0.68 并留 3s 两侧间隙，
+      // 框收进字格内（旧框 cw+16s 溢出字格，相邻音节相贴）。
+      double ps = std::min(pin, (cw - 6 * ctx.s) / (syllChars * 0.68));
+      shapes.push_back({"Pinyin", chars[i].py, "FFD54F", "402900",
+                        cx + 3 * ctx.s, y, cw - 6 * ctx.s, boxH(pin, 1.32), ps,
+                        true, "ctr", 0.75, false, 1.0, std::nullopt, false, {}});
+    }
+    cx += cw;
+  }
+}
+
+std::string translationAt(const PptxOptions& opt, size_t page, size_t line) {
+  if (!opt.withEnglish || page >= opt.translations.size()) return "";
+  if (line >= opt.translations[page].size()) return "";
+  return trim(opt.translations[page][line]);
+}
+
+struct PageLayout { std::vector<Shape> shapes; std::string notes; };
+
+// 装饰矩形（几何同 .pro/预览 decoration.hpp，随字号缩放）；Frame 只画
+// 上下左右四边细矩形近似边框。插入 shapes 头部（文本之前）。
+void addDecorations(const Ctx& ctx, std::vector<Shape>& shapes, double top,
+                    double total, double zh, double textW, bool isTitle = false) {
+  if (ctx.opt.decoration == DecorationKind::None) return;
+  const bool own = isTitle && !ctx.opt.titleFollowsSongRule;
+  // 纵向以本页块中心对称（疑点 2）；跟随全歌时装饰字号恒歌词基准
+  // （歌名大字不参与，双直线严格统一，疑点 3）。
+  auto g = fitDecorationCentered(ctx.opt.decoration, ctx.opt.canvasW,
+                         ctx.opt.canvasH, top, total,
+                         own ? total
+                           : (ctx.songBlockH > 0 ? ctx.songBlockH : total),
+                         own ? zh : ctx.opt.baseZhSizeAt720 * ctx.s,
+                         own ? textW
+                           : (ctx.songTextW > 0 ? ctx.songTextW : textW)).geometry;
+  std::vector<Shape> deco;
+  for (const auto& r : g.rects) {
+    auto mk = [&](double x, double y, double w, double h) {
+      Shape sh; sh.name = r.name; sh.color = "FFFFFF"; sh.x = x; sh.y = y;
+      sh.w = w; sh.h = h; sh.size = 1; sh.fillRect = true; deco.push_back(sh);
+    };
+    if (r.isFrame) {
+      const double t = r.thickness, x0 = r.cx - r.length / 2, y0 = r.cy - g.frameH / 2;
+      mk(x0, y0, r.length, t); mk(x0, y0 + g.frameH - t, r.length, t);
+      mk(x0, y0, t, g.frameH); mk(x0 + r.length - t, y0, t, g.frameH);
+    } else if (r.rotation == 90) {
+      mk(r.cx - r.length / 2, r.cy - r.thickness / 2, r.length, r.thickness);
+    } else {
+      mk(r.cx - r.thickness / 2, r.cy - r.length / 2, r.thickness, r.length);
+    }
+  }
+  shapes.insert(shapes.begin(), deco.begin(), deco.end());
+}
+PageLayout layoutTitlePage(const Ctx& ctx, const Song& song, const Page& page,
+                           size_t pageIdx, size_t pageCount) {
+  const double s = ctx.s, W = ctx.opt.canvasW, H = ctx.opt.canvasH;
+  std::string title = page.lines.empty() ? song.title : page.lines[0];
+  std::string artist = page.lines.size() > 1 ? page.lines[1] : song.artist;
+  // 歌名/歌手逐字格式（补丁 B）：优先 Page.charFormats 透传值，
+  // 手工构造 Page 缺项时回退 Song 字段。
+  CharFormats titleFmts = page.lines.empty() ? song.titleCharFormats
+                                             : formatsAt(page, 0);
+  CharFormats artistFmts = page.lines.size() > 1 ? formatsAt(page, 1)
+                                                 : song.artistCharFormats;
+  const double effTitle = maxCharSizeScale(titleFmts);
+  const double effArtist = maxCharSizeScale(artistFmts);
+  std::string en = translationAt(ctx.opt, pageIdx, 0);
+  bool hasPin = ctx.opt.withPinyin, hasEn = !en.empty(), hasArtist = !artist.empty();
+  double boxW = W - 140 * s, x = 70 * s;
+  double zh = 110 * s * ctx.opt.baseZhSizeAt720 / kBaseZhSizeAt720;  // §4.2 歌名页单行 110s / 拼音 36s / 英文 48s
+  auto sizes = [&] {
+    return std::array<double, 4>{zh, hasPin ? zh * 36.0 / 110.0 : 0,
+                                 hasEn ? zh * 48.0 / 110.0 : 0,
+                                 hasArtist ? zh * 44.0 / 110.0 : 0};
+  };
+  auto total = [&] {
+    auto [z, pin, e, art] = sizes();
+    double t = boxH(z * effTitle, 1.16);  // 放大字框高按最大倍率
+    if (pin > 0) t += boxH(pin, 1.32) + 2 * s;
+    if (e > 0) t += 4 * s + boxH(e, 1.38);
+    if (art > 0) t += 26 * s + boxH(art * effArtist, 1.16);
+    return t;
+  };
+  double limit = std::min(H * 0.92, H - 80 * s);
+  // 放大时预留装饰上下间距+安全边距（同 fitBlock 口径），包住整块。
+  auto limitFor = [&] {
+    if (effTitle <= 1.0 && effArtist <= 1.0) return limit;
+    const double k = std::clamp(zh / (kBaseZhSizeAt720 * s), 0.4, 2.5);
+    return std::min(limit, H - 56 * s - 2.0 * (30.0 * s * k + 12.0 * s));
+  };
+  while (total() > limitFor() && zh > 26 * s) zh -= 2 * s;
+  zh = fitWidth(title, zh, boxW, 2 * s, 26 * s, titleFmts);
+  auto [z, pin, e, art] = sizes();
+  if (e > 0) e = fitWidth(en, e, boxW, 2 * s, 18 * s);
+  if (art > 0) art = fitWidth(artist, art, boxW, 2 * s, 18 * s, artistFmts);
+  double y = std::max(10 * s, (H - 56 * s - total()) / 2);
+  PageLayout out;
+  addDecorations(ctx, out.shapes, y, total(), z,
+                 std::max(estWidth(title, z, titleFmts),
+                          art > 0 ? estWidth(artist, art, artistFmts) : 0.0),
+                 true);
+  if (pin > 0) { addPinyinLayer(ctx, out.shapes, title, y, z, pin, titleFmts); y += boxH(pin, 1.32) + 2 * s; }
+  Shape titleShape = zhShape(ctx.opt, "Title", title, x, y, boxW,
+                             boxH(z * effTitle, 1.16), z);
+  addRuns(titleShape, title, titleFmts, z);  // 歌名逐字多 run
+  out.shapes.push_back(titleShape);
+  y += boxH(z * effTitle, 1.16);
+  if (e > 0) {
+    y += 4 * s;
+    out.shapes.push_back({"English", en, "ADE7FF", "001F40", x, y, boxW, boxH(e, 1.38), e,
+                          true, alignCode(ctx.opt.align), 0.75, false,
+                          ctx.opt.lineHeight, std::nullopt, false, {}});
+    y += boxH(e, 1.38);
+  }
+  if (art > 0) {
+    y += 26 * s;
+    // 歌手：恒灰色不粗体，描边宽为歌词的 2/3（默认 1.0pt，旧值）；
+    // 斜体/对齐/行距/阴影跟 options。
+    Shape artistShape = zhShape(ctx.opt, "Artist", artist, x, y, boxW,
+                                boxH(art * effArtist, 1.16), art);
+    artistShape.color = "D9D9D9"; artistShape.bold = false;
+    artistShape.strokePt = ctx.opt.strokeWidthPt * 2.0 / 3.0;
+    addRuns(artistShape, artist, artistFmts, art);  // 歌手逐字多 run
+    out.shapes.push_back(artistShape);
+  }
+  out.notes = "段落：歌名页\n歌名：" + song.title;
+  if (!song.artist.empty()) out.notes += "\n歌手：" + song.artist;
+  out.notes += "\n页码：" + std::to_string(pageIdx + 1) + "/" + std::to_string(pageCount);
+  return out;
+}
+
+PageLayout layoutLyricPage(const Ctx& ctx, const Song& song, const Page& page,
+                           size_t pageIdx, size_t pageCount) {
+  const double s = ctx.s, W = ctx.opt.canvasW, H = ctx.opt.canvasH;
+  int n = static_cast<int>(page.lines.size());
+  bool hasPin = ctx.opt.withPinyin, hasEn = false;
+  for (int i = 0; i < n; ++i) hasEn = hasEn || !translationAt(ctx.opt, pageIdx, i).empty();
+  double boxW = W - 140 * s, x = 70 * s;
+  // fitBlock 同源比例起步，再按含 1.58 行高余量的真实框高复核 shrink
+  // （fitBlock 本身用 1.15 中文框高、不含层间隙，直接用会低估 PPT 占用）。
+  // 逐字倍率防护（补丁 B）：与 .pro/预览同一 fitBlock 最大倍率口径。
+  const double effScale = maxCharSizeScale(page);
+  double zh = n > 0 ? fitBlock(H, n, ctx.opt.baseZhSizeAt720 * s * paraZhScale(page),
+                               hasPin, hasEn, 26.0, 0.0, 0.0, effScale).zhSize
+                    : ctx.opt.baseZhSizeAt720 * s;
+  auto pinOf = [&] { return hasPin ? zh * 34.0 / kBaseZhSizeAt720 : 0.0; };
+  auto enOf = [&] { return hasEn ? zh * 42.0 / kBaseZhSizeAt720 : 0.0; };
+  auto total = [&] {
+    if (n == 0) return 0.0;
+    double per = boxH(zh * effScale, 1.16);  // 放大字框高按最大倍率
+    if (hasPin) per += boxH(pinOf(), 1.32) + 2 * s;
+    if (hasEn) per += 4 * s + boxH(enOf(), 1.38);
+    return per * n + 26 * s * (n - 1);
+  };
+  double limit = std::min(H * 0.92, H - 80 * s);  // 预留页角段落名
+  auto limitFor = [&] {  // 放大时预留装饰间距+安全边距（同 fitBlock）
+    if (effScale <= 1.0) return limit;
+    const double k = std::clamp(zh / (kBaseZhSizeAt720 * s), 0.4, 2.5);
+    return std::min(limit, H - 56 * s - 2.0 * (30.0 * s * k + 12.0 * s));
+  };
+  while (total() > limitFor() && zh > 26 * s) zh -= 2 * s;
+  double pin = pinOf(), en = enOf();
+  double y = std::max(10 * s, (H - 56 * s - total()) / 2);
+  PageLayout out;
+  double textW = 0;
+  for (size_t i = 0; i < page.lines.size(); ++i)
+    textW = std::max(textW, estWidth(page.lines[i], zh, formatsAt(page, i)));
+  addDecorations(ctx, out.shapes, y, total(), zh, textW);
+  double zhPage = zh;  // 整页统一字号（疑点 4，同 .pro）
+  for (size_t i = 0; i < page.lines.size(); ++i)
+    zhPage = std::min(zhPage, fitWidth(page.lines[i], zh,
+        decorationTextBoxWidth(ctx.opt.decoration, W, H, zh), 2 * s, 26 * s,
+        formatsAt(page, i)));
+  for (int i = 0; i < n; ++i) {
+    const std::string& line = page.lines[i];
+    double zhActual = zhPage;
+    const CharFormats& fmts = formatsAt(page, (size_t)i);
+    if (hasPin) {
+      // 拼音层高按 pin（非 shrink 后）计，与整块 total 一致；定位 cw 用 zhActual
+      addPinyinLayer(ctx, out.shapes, line, y, zhActual, pin * zhActual / zh,
+                     fmts);
+      y += boxH(pin, 1.32) + 2 * s;
+    }
+    Shape zhSh = zhShape(ctx.opt, "Lyrics", line, x, y, boxW,
+                         boxH(zh * effScale, 1.16), zhActual);
+    // 逐字/逐句多 run（addRuns）；框高已含最大倍率（见 total）。
+    addRuns(zhSh, line, fmts, zhActual);
+    if (page.format.customized) {
+      zhSh.align = page.format.alignment == 0 ? "l"
+                   : page.format.alignment == 1 ? "r" : "ctr";
+      zhSh.lineHeight = page.format.lineHeightMultiple;
+    }
+    out.shapes.push_back(zhSh);
+    y += boxH(zh * effScale, 1.16);
+    if (hasEn) {
+      y += 4 * s;
+      std::string t = translationAt(ctx.opt, pageIdx, i);
+      if (!t.empty()) {
+        double enActual = fitWidth(t, en, boxW, 2 * s, 18 * s);
+        out.shapes.push_back({"English", t, "ADE7FF", "001F40", x, y, boxW, boxH(en, 1.38),
+                              enActual, true, alignCode(ctx.opt.align), 0.75,
+                              false, ctx.opt.lineHeight, std::nullopt, false, {}});
+      }
+      y += boxH(en, 1.38);
+    }
+    if (i + 1 < n) y += 26 * s;
+  }
+  if (!page.sectionName.empty()) {
+    out.shapes.push_back({"SectionLabel", page.sectionName, "9A9A9A", "",
+                          W - 330 * s, H - 40 * s, 260 * s, 30 * s, 16 * s,
+                          false, "r", 0, false, 1.0, std::nullopt, false, {}});
+  }
+  out.notes = "段落：" + (page.sectionName.empty() ? std::string("（无）") : page.sectionName);
+  out.notes += "\n歌名：" + song.title;
+  out.notes += "\n页码：" + std::to_string(pageIdx + 1) + "/" + std::to_string(pageCount);
+  if (n > 0) {
+    out.notes += "\n歌词：";
+    for (const auto& ln : page.lines) out.notes += "\n" + ln;
+  }
+  return out;
+}
+
+// ---------- fixed parts: theme / master / layout / notesMaster ----------
+std::string themeXml(const std::string& font) {
+  std::string f = esc(font);
+  std::string o = kXmlDecl;
+  o += "<a:theme "; o += kNsA; o += " name=\"Office Theme\"><a:themeElements>";
+  o += "<a:clrScheme name=\"Office\">"
+       "<a:dk1><a:sysClr val=\"windowText\" lastClr=\"000000\"/></a:dk1>"
+       "<a:lt1><a:sysClr val=\"window\" lastClr=\"FFFFFF\"/></a:lt1>"
+       "<a:dk2><a:srgbClr val=\"44546A\"/></a:dk2>"
+       "<a:lt2><a:srgbClr val=\"E7E6E6\"/></a:lt2>"
+       "<a:accent1><a:srgbClr val=\"4472C4\"/></a:accent1>"
+       "<a:accent2><a:srgbClr val=\"ED7D31\"/></a:accent2>"
+       "<a:accent3><a:srgbClr val=\"A5A5A5\"/></a:accent3>"
+       "<a:accent4><a:srgbClr val=\"FFC000\"/></a:accent4>"
+       "<a:accent5><a:srgbClr val=\"5B9BD5\"/></a:accent5>"
+       "<a:accent6><a:srgbClr val=\"70AD47\"/></a:accent6>"
+       "<a:hlink><a:srgbClr val=\"0563C1\"/></a:hlink>"
+       "<a:folHlink><a:srgbClr val=\"954F72\"/></a:folHlink></a:clrScheme>";
+  o += "<a:fontScheme name=\"Office\"><a:majorFont><a:latin typeface=\"" + f +
+       "\"/><a:ea typeface=\"" + f + "\"/><a:cs typeface=\"" + f +
+       "\"/></a:majorFont><a:minorFont><a:latin typeface=\"" + f +
+       "\"/><a:ea typeface=\"" + f + "\"/><a:cs typeface=\"" + f +
+       "\"/></a:minorFont></a:fontScheme>";
+  o += "<a:fmtScheme name=\"Office\">"
+       "<a:fillStyleLst>"
+       "<a:solidFill><a:schemeClr val=\"phClr\"/></a:solidFill>"
+       "<a:gradFill rotWithShape=\"1\"><a:gsLst>"
+       "<a:gs pos=\"0\"><a:schemeClr val=\"phClr\"><a:lumMod val=\"110000\"/></a:schemeClr></a:gs>"
+       "<a:gs pos=\"100000\"><a:schemeClr val=\"phClr\"><a:lumMod val=\"90000\"/></a:schemeClr></a:gs>"
+       "</a:gsLst><a:lin ang=\"5400000\" scaled=\"0\"/></a:gradFill>"
+       "<a:solidFill><a:schemeClr val=\"phClr\"><a:lumMod val=\"95000\"/></a:schemeClr></a:solidFill>"
+       "</a:fillStyleLst>"
+       "<a:lnStyleLst>"
+       "<a:ln w=\"6350\" cap=\"flat\"><a:solidFill><a:schemeClr val=\"phClr\"/></a:solidFill>"
+       "<a:prstDash val=\"solid\"/></a:ln>"
+       "<a:ln w=\"12700\" cap=\"flat\"><a:solidFill><a:schemeClr val=\"phClr\"/></a:solidFill>"
+       "<a:prstDash val=\"solid\"/></a:ln>"
+       "<a:ln w=\"19050\" cap=\"flat\"><a:solidFill><a:schemeClr val=\"phClr\"/></a:solidFill>"
+       "<a:prstDash val=\"solid\"/></a:ln>"
+       "</a:lnStyleLst>"
+       "<a:effectStyleLst>"
+       "<a:effectStyle><a:effectLst/></a:effectStyle>"
+       "<a:effectStyle><a:effectLst/></a:effectStyle>"
+       "<a:effectStyle><a:effectLst/></a:effectStyle>"
+       "</a:effectStyleLst>"
+       "<a:bgFillStyleLst>"
+       "<a:solidFill><a:schemeClr val=\"phClr\"/></a:solidFill>"
+       "<a:solidFill><a:schemeClr val=\"phClr\"><a:lumMod val=\"95000\"/></a:schemeClr></a:solidFill>"
+       "<a:solidFill><a:schemeClr val=\"phClr\"><a:lumMod val=\"90000\"/></a:schemeClr></a:solidFill>"
+       "</a:bgFillStyleLst></a:fmtScheme>";
+  o += "</a:themeElements><a:objectDefaults/><a:extraClrSchemeLst/></a:theme>";
+  return o;
+}
+std::string clrMap() {
+  return "<p:clrMap bg1=\"lt1\" tx1=\"dk1\" bg2=\"lt2\" tx2=\"dk2\" accent1=\"accent1\" "
+         "accent2=\"accent2\" accent3=\"accent3\" accent4=\"accent4\" accent5=\"accent5\" "
+         "accent6=\"accent6\" hlink=\"hlink\" folHlink=\"folHlink\"/>";
+}
+std::string txStyle(const char* tag, const std::string& font, int sz) {
+  return std::string("<p:") + tag + "><a:lvl1pPr algn=\"l\"><a:defRPr sz=\"" +
+         std::to_string(sz) + "\"><a:latin typeface=\"" + esc(font) +
+         "\"/></a:defRPr></a:lvl1pPr></p:" + tag + ">";
+}
+std::string masterXml(const std::string& font) {
+  std::string o = kXmlDecl;
+  o += "<p:sldMaster "; o += kNsA; o += " "; o += kNsP; o += " "; o += kNsR;
+  o += "><p:cSld><p:bg><p:bgPr><a:solidFill><a:srgbClr val=\"000000\"/></a:solidFill>"
+       "<a:effectLst/></p:bgPr></p:bg><p:spTree>";
+  o += grpSpPr();
+  o += "</p:spTree></p:cSld>";
+  o += clrMap();
+  o += "<p:sldLayoutIdLst><p:sldLayoutId id=\"2147483649\" r:id=\"rId1\"/></p:sldLayoutIdLst>";
+  o += "<p:txStyles>" + txStyle("titleStyle", font, 4400) + txStyle("bodyStyle", font, 1800) +
+       txStyle("otherStyle", font, 1800) + "</p:txStyles></p:sldMaster>";
+  return o;
+}
+std::string layoutXml() {
+  std::string o = kXmlDecl;
+  o += "<p:sldLayout "; o += kNsA; o += " "; o += kNsP; o += " "; o += kNsR;
+  o += " type=\"blank\" preserve=\"1\"><p:cSld name=\"Blank\"><p:spTree>";
+  o += grpSpPr();
+  o += "</p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:sldLayout>";
+  return o;
+}
+// 备注占位形状（sldImg + body idx=1，python-pptx placeholders[1] 读正文）
+std::string notesPlaceholder(int id, const char* name, const char* type, int idx,
+                             long long x, long long y, long long cx, long long cy,
+                             const std::string& text, const std::string& font) {
+  std::string o = "<p:sp><p:nvSpPr><p:cNvPr id=\"" + std::to_string(id) + "\" name=\"" + name +
+                  "\"/><p:cNvSpPr><a:spLocks noGrp=\"1\"/></p:cNvSpPr><p:nvPr><p:ph type=\"" +
+                  type + "\"";
+  if (idx >= 0) o += " idx=\"" + std::to_string(idx) + "\"";
+  o += "/></p:nvPr></p:nvSpPr><p:spPr><a:xfrm><a:off x=\"" + std::to_string(x) + "\" y=\"" +
+       std::to_string(y) + "\"/><a:ext cx=\"" + std::to_string(cx) + "\" cy=\"" +
+       std::to_string(cy) + "\"/></a:xfrm><a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom>"
+       "</p:spPr><p:txBody><a:bodyPr/><a:lstStyle/>";
+  if (text.empty()) {
+    o += "<a:p><a:endParaRPr lang=\"zh-CN\"/></a:p>";
+  } else {
+    size_t pos = 0;
+    while (pos <= text.size()) {
+      size_t nl = text.find('\n', pos);
+      std::string line = text.substr(pos, nl == std::string::npos ? nl : nl - pos);
+      o += "<a:p><a:r><a:rPr lang=\"zh-CN\" sz=\"1400\" dirty=\"0\"><a:latin typeface=\"" +
+           esc(font) + "\"/><a:ea typeface=\"" + esc(font) + "\"/></a:rPr><a:t>" + esc(line) +
+           "</a:t></a:r><a:endParaRPr lang=\"zh-CN\" sz=\"1400\"/></a:p>";
+      if (nl == std::string::npos) break;
+      pos = nl + 1;
+    }
+  }
+  o += "</p:txBody></p:sp>";
+  return o;
+}
+std::string notesMasterXml(const std::string& font) {
+  std::string o = kXmlDecl;
+  o += "<p:notesMaster "; o += kNsA; o += " "; o += kNsP; o += " "; o += kNsR;
+  o += "><p:cSld><p:spTree>";
+  o += grpSpPr();
+  o += notesPlaceholder(2, "Slide Image Placeholder", "sldImg", -1, 1371600, 685800, 4114800,
+                        2313432, "", font);
+  o += notesPlaceholder(3, "Notes Placeholder", "body", 1, 685800, 4114800, 5486400, 4114800,
+                        "", font);
+  o += "</p:spTree></p:cSld>";
+  o += clrMap();
+  o += "<p:notesStyle><a:lvl1pPr algn=\"l\"><a:defRPr sz=\"1400\"><a:latin typeface=\"" +
+       esc(font) + "\"/></a:defRPr></a:lvl1pPr></p:notesStyle></p:notesMaster>";
+  return o;
+}
+std::string notesSlideXml(const std::string& text, const std::string& font) {
+  std::string o = kXmlDecl;
+  o += "<p:notes "; o += kNsA; o += " "; o += kNsP; o += " "; o += kNsR;
+  o += "><p:cSld><p:spTree>";
+  o += grpSpPr();
+  o += notesPlaceholder(2, "Slide Image Placeholder", "sldImg", -1, 1371600, 685800, 4114800,
+                        2313432, "", font);
+  o += notesPlaceholder(3, "Notes Placeholder", "body", 1, 685800, 4114800, 5486400, 4114800,
+                        text, font);
+  o += "</p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:notes>";
+  return o;
+}
+std::string relsXml(const std::vector<std::array<std::string, 3>>& rels) {
+  std::string o = kXmlDecl;
+  o += "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">";
+  for (const auto& r : rels)
+    o += "<Relationship Id=\"" + r[0] + "\" Type=\"" + kRelBase + r[1] + "\" Target=\"" +
+         r[2] + "\"/>";
+  o += "</Relationships>";
+  return o;
+}
+std::string nowUtc() {
+  std::time_t t = std::time(nullptr);
+  std::tm tmv{};
+  gmtime_r(&t, &tmv);
+  char buf[32];
+  std::strftime(buf, sizeof buf, "%Y-%m-%dT%H:%M:%SZ", &tmv);
+  return buf;
+}
+}  // namespace
+
+std::vector<uint8_t> exportPptx(const Song& song, const std::vector<Page>& pagesIn,
+                                const PptxOptions& opt) {
+  std::vector<Page> pages = pagesIn;
+  if (pages.empty()) {
+    Page p;
+    if (!song.title.empty()) {
+      p.isTitlePage = true;
+      p.lines = {song.title};
+      p.charFormats = {song.titleCharFormats};
+      if (!song.artist.empty()) {
+        p.lines.push_back(song.artist);
+        p.charFormats.push_back(song.artistCharFormats);
+      }
+    }
+    pages.push_back(p);
+  }
+  const int nSlides = static_cast<int>(pages.size());
+  const long long slideW = 12192000;  // 13.333 inch * 914400
+  const long long slideH = std::llround(slideW * opt.canvasH / opt.canvasW);
+  Ctx ctx{opt, opt.canvasH / kCanvasBaseH, slideW / opt.canvasW, slideH / opt.canvasH,
+          (slideH / 12700.0) / opt.canvasH};
+  // 装饰基准：整首歌最长行/最大块（全歌统一）
+  for (const auto& pg : pages) {
+    double zhPg = pg.isTitlePage ? 110 * ctx.s * opt.baseZhSizeAt720 / kBaseZhSizeAt720
+                                 : opt.baseZhSizeAt720 * ctx.s * paraZhScale(pg);
+    auto mm = fitBlock(opt.canvasH, (int)pg.lines.size(), zhPg,
+                       opt.withPinyin, opt.withEnglish, 26.0, 0.0, 0.0,
+                       maxCharSizeScale(pg));
+    ctx.songBlockH = std::max(ctx.songBlockH, mm.totalHeight);
+    for (size_t i = 0; i < pg.lines.size(); ++i)
+      ctx.songTextW = std::max(ctx.songTextW,
+          estWidth(pg.lines[i], mm.zhSize, formatsAt(pg, i)));
+  }
+
+  std::vector<PageLayout> layouts;
+  for (int i = 0; i < nSlides; ++i) {
+    layouts.push_back(pages[i].isTitlePage
+                          ? layoutTitlePage(ctx, song, pages[i], i, nSlides)
+                          : layoutLyricPage(ctx, song, pages[i], i, nSlides));
+  }
+
+  std::vector<std::pair<std::string, std::string>> parts;
+  // [Content_Types].xml
+  {
+    std::string o = kXmlDecl;
+    o += "<Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\">"
+         "<Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/>"
+         "<Default Extension=\"xml\" ContentType=\"application/xml\"/>";
+    auto ov = [&](const std::string& part, const std::string& type) {
+      o += "<Override PartName=\"/" + part + "\" ContentType=\"" + type + "\"/>";
+    };
+    const std::string pre = "application/vnd.openxmlformats-officedocument.presentationml.";
+    ov("ppt/presentation.xml", pre + "presentation.main+xml");
+    for (int i = 1; i <= nSlides; ++i) {
+      ov("ppt/slides/slide" + std::to_string(i) + ".xml", pre + "slide+xml");
+      ov("ppt/notesSlides/notesSlide" + std::to_string(i) + ".xml", pre + "notesSlide+xml");
+    }
+    ov("ppt/slideMasters/slideMaster1.xml", pre + "slideMaster+xml");
+    ov("ppt/slideLayouts/slideLayout1.xml", pre + "slideLayout+xml");
+    ov("ppt/notesMasters/notesMaster1.xml", pre + "notesMaster+xml");
+    ov("ppt/theme/theme1.xml", "application/vnd.openxmlformats-officedocument.theme+xml");
+    ov("docProps/core.xml", "application/vnd.openxmlformats-package.core-properties+xml");
+    ov("docProps/app.xml", "application/vnd.openxmlformats-officedocument.extended-properties+xml");
+    o += "</Types>";
+    parts.push_back({"[Content_Types].xml", o});
+  }
+  parts.push_back({"_rels/.rels", relsXml({{"rId1", "officeDocument", "ppt/presentation.xml"},
+                                            {"rId2", "metadata/core-properties", "docProps/core.xml"},
+                                            {"rId3", "extended-properties", "docProps/app.xml"}})});
+  // docProps
+  {
+    std::string now = nowUtc();
+    std::string core = kXmlDecl;
+    core += "<cp:coreProperties "
+            "xmlns:cp=\"http://schemas.openxmlformats.org/package/2006/metadata/core-properties\" "
+            "xmlns:dc=\"http://purl.org/dc/elements/1.1/\" "
+            "xmlns:dcterms=\"http://purl.org/dc/terms/\" "
+            "xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\">"
+            "<dcterms:created xsi:type=\"dcterms:W3CDTF\">" + now + "</dcterms:created>"
+            "<dc:creator>lyriccore</dc:creator>"
+            "<cp:lastModifiedBy>lyriccore</cp:lastModifiedBy>"
+            "<dcterms:modified xsi:type=\"dcterms:W3CDTF\">" + now + "</dcterms:modified>"
+            "<dc:title>" + esc(song.title) + "</dc:title></cp:coreProperties>";
+    parts.push_back({"docProps/core.xml", core});
+    std::string app = kXmlDecl;
+    app += "<Properties xmlns=\"http://schemas.openxmlformats.org/officeDocument/2006/extended-properties\" "
+           "xmlns:vt=\"http://schemas.openxmlformats.org/officeDocument/2006/docPropsVTypes\">"
+           "<TotalTime>0</TotalTime><Words>0</Words>"
+           "<Application>Microsoft Office PowerPoint</Application>"
+           "<PresentationFormat>16:9</PresentationFormat><Paragraphs>0</Paragraphs>"
+           "<Slides>" + std::to_string(nSlides) + "</Slides>"
+           "<Notes>" + std::to_string(nSlides) + "</Notes>"
+           "<HiddenSlides>0</HiddenSlides><MMClips>0</MMClips><ScaleCrop>false</ScaleCrop>"
+           "<Company></Company><LinksUpToDate>false</LinksUpToDate>"
+           "<SharedDoc>false</SharedDoc><HyperlinksChanged>false</HyperlinksChanged>"
+           "<AppVersion>16.0000</AppVersion></Properties>";
+    parts.push_back({"docProps/app.xml", app});
+  }
+  // presentation.xml + rels（rId1 master, rId2 notesMaster, rId3.. slides）
+  {
+    std::string o = kXmlDecl;
+    o += "<p:presentation "; o += kNsA; o += " "; o += kNsP; o += " "; o += kNsR; o += ">";
+    o += "<p:sldMasterIdLst><p:sldMasterId id=\"2147483648\" r:id=\"rId1\"/></p:sldMasterIdLst>";
+    o += "<p:notesMasterIdLst><p:notesMasterId r:id=\"rId2\"/></p:notesMasterIdLst>";
+    o += "<p:sldIdLst>";
+    for (int i = 0; i < nSlides; ++i)
+      o += "<p:sldId id=\"" + std::to_string(256 + i) + "\" r:id=\"rId" +
+           std::to_string(3 + i) + "\"/>";
+    o += "</p:sldIdLst>";
+    bool is169 = std::abs(opt.canvasW / opt.canvasH - 16.0 / 9.0) < 0.01;
+    o += "<p:sldSz cx=\"" + std::to_string(slideW) + "\" cy=\"" + std::to_string(slideH) +
+         "\"" + (is169 ? " type=\"screen16x9\"" : " type=\"custom\"") + "/>";
+    o += "<p:notesSz cx=\"6858000\" cy=\"9144000\"/></p:presentation>";
+    parts.push_back({"ppt/presentation.xml", o});
+    std::vector<std::array<std::string, 3>> rels = {
+        {"rId1", "slideMaster", "slideMasters/slideMaster1.xml"},
+        {"rId2", "notesMaster", "notesMasters/notesMaster1.xml"}};
+    for (int i = 1; i <= nSlides; ++i)
+      rels.push_back({"rId" + std::to_string(2 + i), "slide",
+                      "slides/slide" + std::to_string(i) + ".xml"});
+    parts.push_back({"ppt/_rels/presentation.xml.rels", relsXml(rels)});
+  }
+  for (int i = 1; i <= nSlides; ++i) {
+    std::string si = std::to_string(i);
+    parts.push_back({"ppt/slides/slide" + si + ".xml", slideXml(ctx, layouts[i - 1].shapes)});
+    parts.push_back({"ppt/slides/_rels/slide" + si + ".xml.rels",
+                     relsXml({{"rId1", "slideLayout", "../slideLayouts/slideLayout1.xml"},
+                              {"rId2", "notesSlide", "../notesSlides/notesSlide" + si + ".xml"}})});
+    parts.push_back({"ppt/notesSlides/notesSlide" + si + ".xml",
+                     notesSlideXml(layouts[i - 1].notes, opt.fontName)});
+    parts.push_back({"ppt/notesSlides/_rels/notesSlide" + si + ".xml.rels",
+                     relsXml({{"rId1", "slide", "../slides/slide" + si + ".xml"},
+                              {"rId2", "notesMaster", "../notesMasters/notesMaster1.xml"}})});
+  }
+  parts.push_back({"ppt/slideMasters/slideMaster1.xml", masterXml(opt.fontName)});
+  parts.push_back({"ppt/slideMasters/_rels/slideMaster1.xml.rels",
+                   relsXml({{"rId1", "slideLayout", "../slideLayouts/slideLayout1.xml"},
+                            {"rId2", "theme", "../theme/theme1.xml"}})});
+  parts.push_back({"ppt/slideLayouts/slideLayout1.xml", layoutXml()});
+  parts.push_back({"ppt/slideLayouts/_rels/slideLayout1.xml.rels",
+                   relsXml({{"rId1", "slideMaster", "../slideMasters/slideMaster1.xml"}})});
+  parts.push_back({"ppt/notesMasters/notesMaster1.xml", notesMasterXml(opt.fontName)});
+  parts.push_back({"ppt/notesMasters/_rels/notesMaster1.xml.rels",
+                   relsXml({{"rId1", "theme", "../theme/theme1.xml"}})});
+  parts.push_back({"ppt/theme/theme1.xml", themeXml(opt.fontName)});
+  std::vector<ZipEntry> entries;
+  for (auto& [name, data] : parts)
+    entries.push_back({name, std::vector<uint8_t>(data.begin(), data.end()),
+                       false});
+  return zipStored(entries);  // 当前时间戳（旧行为）
+}
+}  // namespace lyriccore

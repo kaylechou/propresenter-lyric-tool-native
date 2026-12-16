@@ -1,0 +1,162 @@
+#pragma once
+#include "lyriccore/decoration.hpp"
+#include "lyriccore/layout_const.hpp"
+#include "lyriccore/rtf.hpp"  // Rgb / TextAlign / TextShadow
+#include <optional>
+#include <string>
+#include <vector>
+namespace lyriccore {
+// 导出 options 独立头（ARCHITECTURE.md §8-C1 解耦）：ProOptions/PptxOptions
+// 及依赖类型住这里，theme/settings 只依赖本头、不再反向拖入导出实现头；
+// pro_export.hpp/pptx_export.hpp include 本头，原公开 API 名字/默认值不变，
+// 现有 include 方不改也能编译。数值口径见各字段注释与 layout_const.hpp。
+// 歌名页转场（预设身份照 2026-12-15 真实样件：render_id/favorite_uuid 跨文件一致，
+// 见 PRO_EXPORT_GAPS.md §1.2；从零写是否被 ProPresenter 原样接受未真机验）。
+enum class TransitionKind { None, Door, Amoeba, KaleidoscopeWipe, FlyIn };
+// 中文渐变填充（真实样件实证：元素级 attributes.text_gradient_fill 与逐段
+// custom_attributes 里的 text_gradient_fill 两处同时写、内容一致；
+// Gradient 只写 angle + 两色 stops，type/length/stretch 与 stops.position
+// 均不写（proto3 默认 0，位置不靠 position 区分）。angle 默认 315。
+// 有渐变时不再写 text_solid_fill（fill oneof）；ProOptions.color 仍作
+// RTF 扩展色表文字色（对照版 keep_gradient 时 RTF 用白色，调用方自定）。
+struct TextGradient {
+  Rgb start{1, 1, 1};
+  Rgb end{1, 1, 1};
+  double angle = 315;
+};
+// 滚动文本（Slide.Element.text_scroller，字段号见 slide.proto：
+// 1 should_scroll / 2 scroll_rate / 3 should_repeat / 4 repeat_distance /
+// 5 scrolling_direction / 6 starts_off_screen / 7 fade_left / 8 fade_right）。
+// 仅用户启用（enabled=true）时才写 text_scroller；未启用不写该字段
+// （真实样件未启用元素带默认 scroller 只是模板残留，不滚即等效）。
+// 启用时照样件口径：direction=Left / starts_off_screen=false / fade=0
+// 为默认值不写，其余全写。默认值 rate=0.5/repeat=true 照样件默认态，
+// repeatDistance 默认照 Electron proTheme 样本值。
+enum class ScrollDirection { Left = 0, Right = 1, Up = 2, Down = 3 };
+struct TextScrollerSettings {
+  bool enabled = false;
+  double rate = 0.5;
+  ScrollDirection direction = ScrollDirection::Left;
+  bool repeat = true;
+  double repeatDistance = 0.06172839506172839;
+  double fadeLeft = 0;
+  double fadeRight = 0;
+  bool startsOffScreen = false;
+};
+// 歌名页单独样式覆盖入口（预留）：逐项 optional，未设项与歌词页/主题
+// 样式统一同步；设了哪项歌名页哪项单独生效、歌词页不受影响。
+// gradient/shadow 用双层 optional 区分「未覆盖」与「覆盖为无」：
+//   外层未设 = 同步全歌；外层设、内层空 = 歌名页明确纯色/无阴影；
+//   外层设、内层有值 = 歌名页用该渐变/阴影。
+//   注意「覆盖为无」须写 gradient.emplace(std::nullopt)（直接赋
+//   nullopt 会把外层也构造为空 = 未覆盖）。
+// transition/scroller 同理：未设同步全歌设置，设了只改歌名页
+// （转场本就只挂歌名页；滚动默认歌名+歌词主文本同步，覆盖可单独关/改）。
+struct TitleStyleOverride {
+  std::optional<std::string> fontName;
+  std::optional<std::string> fontFamily;
+  std::optional<Rgb> color;
+  std::optional<std::optional<TextGradient>> gradient;
+  std::optional<Rgb> strokeColor;
+  std::optional<double> strokeWidthAt720;  // 同 ProOptions 口径（zh=100 时宽）
+  std::optional<bool> bold;
+  std::optional<bool> italic;
+  std::optional<TextAlign> align;
+  std::optional<double> lineHeight;
+  std::optional<std::optional<TextShadow>> shadow;
+  std::optional<TextScrollerSettings> scroller;
+  std::optional<TransitionKind> transition;
+  std::optional<double> transitionDuration;
+};
+// 装饰元素样式（随文本块+字号，几何见 decoration.hpp；默认无）。
+// 歌名页背景媒体引用（本体不在 .pro 内，只写引用；结构见 PRO_EXPORT_GAPS.md §2.1）。
+// durationSec/frameRate/naturalW/H/format 应由调用方探测真实文件后填入；
+// 默认值是样件典型占位（1920x1080/30fps），写错时 loop/淡出行为未真机验。
+struct MediaRef {
+  enum class Kind { Video, Audio };
+  Kind kind = Kind::Video;
+  std::string absolutePath;   // 如 D:\...\ProPresenter\Media\Assets\bg.mp4
+  std::string relativePath;   // 如 Media/Assets/bg.mp4；空则按 Media/Assets/<文件名> 推导
+  double durationSec = 0;     // transport out_point/end_point
+  double frameRate = 30;      // 仅视频
+  double naturalW = 1920, naturalH = 1080;  // 仅视频 drawing.natural_size
+  std::string format;         // 如 h264 / pcm_s24le；空则不写 metadata.format
+  std::string displayName;    // Action.name + slide label；空则由文件名推导
+                              // （视频去扩展名、音频保留全名，照样件）
+};
+struct ProOptions {
+  double canvasW = kCanvasBaseW, canvasH = kCanvasBaseH;  // 画布随输出屏幕
+  std::string fontName = "Microsoft YaHei";
+  std::string fontFamily = "Microsoft YaHei";
+  Rgb color{1,1,1};
+  // 全歌中文渐变（歌名+歌词同步双处写）；空 = 纯色 color。
+  // 主题应用 applyTheme 同步此项（主题无渐变则清掉，防残留）。
+  std::optional<TextGradient> gradient;
+  Rgb strokeColor{0,0,0};
+  double strokeWidthAt720 = 4;           // 中文描边宽：按 zhActual/100 等比（720 基准）
+  // 中文（歌名/歌词）样式，默认值与加字段前行为一致；主题应用见
+  // theme.hpp applyTheme。拼音层恒居中/行距 1.0（逐字定位），英文层
+  // 跟 align/lineHeight 但字体/粗细/阴影保持对照版固定样式。
+  // 歌名页全部样式属性（字体/填充渐变/描边色宽/阴影/滚动/转场）默认
+  // 与此处全歌样式同步，不分跟随/不跟随档（不跟随只改几何基准）；
+  // 单独改歌名页走 titleStyle 覆盖入口。
+  bool bold = true;
+  bool italic = false;
+  TextAlign align = TextAlign::Center;   // paragraph_style.alignment + RTF \ql/\qr/\qc
+  double lineHeight = 1.0;               // paragraph_style.line_height_multiple + RTF \sl
+  std::optional<TextShadow> shadow;      // 中文阴影（Text.shadow enable=true +
+                                         // 元素 shadow 不写 enable，照样件；
+                                         // offset/radius 为 720 基准画布单位，
+                                         // 导出乘 s）；空 = 明确关
+                                         // （Text.shadow{enable=false}，不强制开）
+  TextScrollerSettings textScroller;     // 全歌主文本滚动（歌名+歌词同步；
+                                         // 拼音/英文/装饰不写；默认关不写字段）
+  bool withPinyin = false;               // 逐字拼音元素（金色，汉字正上方，含歌名页）
+  bool pinyinWithTone = true;            // 带调开关（默认带调）
+  bool withEnglish = false;              // 英文译文行（浅蓝，中文下方，含歌名页；
+                                         // 译文取 Page.translations，空行只占位不写元素）
+  TransitionKind transition = TransitionKind::None;  // 只挂歌名页
+  double transitionDuration = 1.0;                   // 秒
+  DecorationKind decoration = DecorationKind::None;  // 每页装饰，放在文本之前
+  double baseZhSizeAt720 = kBaseZhSizeAt720;  // 歌词中文基准字号（720 高）；调字号时
+                                // 装饰臂长/线宽/间距随之等比（decoration.hpp），
+                                // 文本 scale_behavior 恒 1（展开以适应文本）
+  bool titleFollowsSongRule = true;  // 歌名页跟随整首最长行规则（默认一致）；
+                                     // false=歌名页几何基准按自身文本计算，
+                                     // 其余页仍全歌统一；样式两档都同步
+  TitleStyleOverride titleStyle;     // 歌名页单独覆盖（默认全未设 = 全同步）
+  std::optional<MediaRef> media;                     // 只挂歌名页 cue；无则行为不变
+};
+struct PptxOptions {
+  double canvasW = kCanvasBaseW, canvasH = kCanvasBaseH;   // 画布坐标（同 .pro，默认 16:9）
+  // 幻灯片宽固定 13.333 inch（12192000 EMU），高按画布比例换算；
+  // 1280x720 时即标准 13.333x7.5 inch。EMU 914400/inch。
+  std::string fontName = "Microsoft YaHei";
+  // 中文（歌名/歌词/歌手）样式，默认值与加字段前行为一致；主题应用见
+  // theme.hpp applyTheme。拼音层恒居中/行距 1.0/金色，英文层跟
+  // align/lineHeight 但颜色/粗细保持固定样式，歌手恒不粗体、灰色。
+  Rgb color{1, 1, 1};                     // 歌名/歌词文字色
+  Rgb strokeColor{0, 0, 0};               // 歌名/歌词/歌手描边色
+  double strokeWidthPt = 1.5;             // 歌名/歌词描边宽（pt）；歌手为其 2/3
+  bool bold = true;                       // 歌名/歌词粗体
+  bool italic = false;                    // 歌名/歌词/歌手斜体
+  TextAlign align = TextAlign::Center;    // a:pPr algn（l/ctr/r）
+  double lineHeight = 1.0;                // a:lnSpc spcPct = lineHeight*100000
+  std::optional<TextShadow> shadow;       // 歌名/歌词/歌手阴影（outerShdw，
+                                          // offset/radius 为 pt，照 Electron
+                                          // ebRunXml）；空 = 不写（旧行为）
+  DecorationKind decoration = DecorationKind::None;  // 装饰（几何同 .pro/预览）
+  double baseZhSizeAt720 = kBaseZhSizeAt720;  // 歌词中文基准字号（720 高），装饰随之缩放
+  bool withPinyin = false;                // 逐字拼音（金色，汉字正上方居中）
+  bool pinyinWithTone = true;             // 带调开关（默认带调，铁律）
+  bool withEnglish = false;               // 英文译文行（浅蓝，中文正下方）
+  // 英文译文：与 pages 平行的二维数组 translations[页][行]，可稀疏
+  // （缺页/缺行/空串 = 该行无译文；某页任一行有译文时整页预留英文层高）。
+  // 注：2026-12-16 写此文件时 model::Page 尚无 translations 字段
+  // （已 grep 确认），故译文经 options 传入；model 加上 Page.translations
+  // 后，集成方一行循环填充本字段即可，或届时改 exportPptx 内部来源。
+  bool titleFollowsSongRule = true;  // 歌名页跟随整首最长行规则（默认一致）；
+                                     // false=歌名页按自身文本计算，其余页仍全歌统一
+  std::vector<std::vector<std::string>> translations;
+};
+}  // namespace lyriccore

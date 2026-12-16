@@ -1,0 +1,24 @@
+# 本地工具链与构建产物（不入仓）
+.qt/
+.aqt-tools/
+.sysroot/
+.apt-debs/
+build/
+build-*/
+dist/
+hidden_files/
+aqtinstall.log
+
+# 本地样例/导出/渲染中间物
+sample.pro
+export.txt
+export.pro
+*_render/
+
+# 编辑器与系统
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+__pycache__/
+*.pyc

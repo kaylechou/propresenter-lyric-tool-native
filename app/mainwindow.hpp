@@ -1,0 +1,232 @@
+#pragma once
+#include <QMainWindow>
+#include <QString>
+#include "lyriccore/model.hpp"
+#include "lyriccore/library.hpp"
+#include "lyriccore/clean.hpp"
+#include "lyriccore/decoration.hpp"
+#include "lyriccore/search.hpp"
+#include "lyriccore/char_format.hpp"
+#include <functional>
+#include <QStringList>
+class QPlainTextEdit;
+class QListWidget;
+class QLabel;
+class QCheckBox;
+class QLineEdit;
+class QComboBox;
+class QSpinBox;
+class QDoubleSpinBox;
+class QTreeWidget;
+class QTreeWidgetItem;
+class TranslateClient;
+// 前后端连接层：界面只经本类调 core（清理/分页/拼音/导出），core 结果回填预览，
+// 错误经 statusMessage 信号 + 状态栏提示。集成测试直接驱动本类控件验证全链路。
+// 补丁 C（2026-12-16）：实现按 9 模块分文件（app/mainwindow_<模块>.cpp +
+// mainwindow_internal.hpp 模块地图），同一类、公开接口/objectName 不变；
+// 共享状态集中在本头 private 区按模块分组，模块文件只经方法接口互调。
+class MainWindow : public QMainWindow {
+  Q_OBJECT
+ public:
+  explicit MainWindow(QWidget* parent = nullptr);
+  // 供集成测试/自动化：等价于用户在界面操作
+  void setInputText(const QString& text);
+  void setTitleArtist(const QString& title, const QString& artist);
+  bool runPipeline();                       // 清理→解析→分页→拼音→预览
+  bool exportTxtTo(const QString& path);
+  bool exportProTo(const QString& path);
+  bool importFile(const QString& path);
+  bool exportPptxTo(const QString& path);
+  // 校对页：六开关 + 三入口（作用于输入框文本）
+  bool applyCleanEntry(const QString& which);  // sheet/organize/clean
+  lyriccore::CleanOptions cleanOptions() const;
+  // 歌库页
+  bool saveCurrentToLibrary();
+  bool exportLibraryTo(const QString& path);
+  bool importLibraryFrom(const QString& path);
+  int librarySongCount() const { return static_cast<int>(library_.songs.size()); }
+  // 字体/拆页/段落/样式/翻译·拼音/分页预览模块（连接测试驱动）
+  QStringList systemFontFamilies() const;
+  bool isRecommendedFont(const QString& family) const;
+  void setFontFamily(const QString& family);
+  void setZhBaseSize(double sizeAt720);
+  double zhBaseSize() const { return zhBaseSize_; }
+  QString fontFamily() const { return fontFamily_; }
+  void setPaginateOptions(int maxChars, int maxLines, bool titlePage);
+  int sectionCount() const { return static_cast<int>(song_.sections.size()); }
+  bool renameSection(int idx, const QString& name);
+  bool moveSection(int idx, int delta);
+  bool removeSection(int idx);
+  bool addSection(const QString& name);
+  bool setSectionFormat(int idx, int alignment, double lineHeight);
+  void selectPreviewPage(int idx);
+  QString previewDetailText() const;
+  QString previewFitText() const;
+  bool exportProThemeTo(const QString& dirPath);  // 各页分别文件（主题页用）
+  void setThemeId(const QString& id);
+  void setDecorationKind(int kind);  // 0无 1横线 2竖线 3四角 4边框
+  int decorationKind() const { return static_cast<int>(decoration_); }
+  QString themeId() const { return themeId_; }
+  int themeCount() const;
+  bool translateCurrent();  // 翻译当前歌词行（无密钥优雅降级）
+  QString translateStatus() const { return translateStatus_; }
+  // 歌名页跟随整首最长行规则（默认一致，可选不一致）
+  void setTitleFollowsSongRule(bool on);
+  bool titleFollowsSongRule() const { return titleFollows_; }
+  // 界面五语 / 5 界面主题（液态玻璃仅 chrome 层）
+  void setUiLangCode(const QString& code);
+  QString uiLangCode() const { return uiLang_; }
+  void setUiThemeId(const QString& id);
+  QString uiThemeId() const { return uiTheme_; }
+  QString searchStatusText() const;  // 搜索状态（含受限提示接线结果）
+  // 搜索/翻译真实 transport 可配置注入点（默认不启用生产端点，
+  // 生产路由定案后由配置注入；测试注入离线假服务端）。
+  void setSearchConfig(lyriccore::SearchClient::Config cfg);
+  void setSearchTransport(lyriccore::SearchTransport transport);
+  bool runSearch(const QString& title, const QString& artist);
+  void applySearchOutcome(const lyriccore::SearchOutcome& outcome);
+  QString searchHintText() const { return searchHint_; }
+  void setTranslateEndpoints(const QString& directUrl,
+                             const QString& fallbackUrl,
+                             const QString& apiKey, const QString& model);
+  QString ocrStatusText() const;  // OCR 随包解析状态/降级文案
+  QString previewText() const;
+  // 歌库全量：分类树/搜索/编辑/文件夹导出（版权确认包装）
+  void refreshLibraryUi();
+  int libraryVisibleCount() const;
+  bool loadLibrarySong(int visibleIdx);
+  bool deleteLibrarySong(int visibleIdx);
+  bool addCategory(const QString& name, const QString& parentId);
+  bool renameCategory(const QString& id, const QString& name);
+  bool deleteCategory(const QString& id);
+  bool setSongCategories(int visibleIdx, const QStringList& catIds);
+  // confirmed=false 时先弹版权确认（测试传 true 跳过对话框）
+  bool exportLibraryFolderTo(const QString& dirPath, const QString& fmt,
+                             bool confirmed);
+  QStringList libraryCategoryPaths() const;
+  // 样式模板保存复用 + 逐段/逐句/逐字格式入口
+  bool saveStyleTemplate(const QString& name);
+  bool applyStyleTemplateByName(const QString& name);
+  bool deleteStyleTemplate(const QString& name);
+  QStringList styleTemplateNames() const;
+  bool applyCharFormatUi(int sectionIdx, int lineIdx, int start, int end,
+                         const QString& colorHex, bool bold);
+  bool applyLineFormatUi(int sectionIdx, int lineIdx,
+                         const QString& colorHex, bool bold);
+  // 歌名页逐字格式入口（补丁 B，段落页逐字行内按钮）：artist=false
+  // 歌名、true 歌手，共用起止字/颜色控件；应用后重分页刷新预览。
+  bool applyTitleCharFormatUi(bool artist, int start, int end,
+                              const QString& colorHex, bool bold);
+  QString charFormatSummary() const;
+  // 设置持久化（QSettings+本地 JSON，键名照 Electron，见 settings core）
+  void setSettingsDir(const QString& dirPath);
+  bool saveSettingsNow();
+  bool loadSettingsNow();
+  QString settingsDir() const { return settingsDir_; }
+  QString lastError() const { return lastError_; }
+  QString statusText() const;  // 状态栏当前文案（随界面语言）
+  void retranslateUi();        // 9 模块+菜单+控件+状态文案按 uiLang_ 全量刷新
+  int pageCount() const { return static_cast<int>(pages_.size()); }
+ signals:
+  void statusMessage(const QString& msg);
+  void pipelineFinished(int pageCount);
+ protected:
+  void resizeEvent(QResizeEvent* event) override;
+ private:
+  // ---- 9 模块页构建（各在 mainwindow_<模块>.cpp，ctor 按索引序入栈）----
+  QWidget* buildImportPage(QWidget* stack);
+  QWidget* buildProofPage(QWidget* stack);
+  QWidget* buildSplitPage(QWidget* stack);
+  QWidget* buildFontPage(QWidget* stack);
+  QWidget* buildParaPage(QWidget* stack);
+  QWidget* buildStylePage(QWidget* stack);
+  QWidget* buildTranslatePage(QWidget* stack);
+  QWidget* buildPreviewPage(QWidget* stack);
+  QWidget* buildLibraryPage(QWidget* stack);
+  // ---- 状态文案来源（i18n 模块）：key+args（静态模板）或 zh 原文
+  // （core/动态文案，经 translateDynamic 翻译）；切语言按来源重译。----
+  struct StatusSource {
+    QString key;
+    QStringList args;
+    QString zh;
+    bool isEmpty() const { return key.isEmpty() && zh.isEmpty(); }
+  };
+  QString uiTr(const QString& key) const;
+  QString dynTr(const QString& zh) const;
+  QString renderSource(const StatusSource& src) const;
+  void showStatus(const QString& zh);  // 动态文案（core 返回/拼句）
+  void showStatusKey(const QString& key, const QStringList& args = {});
+  void setError(const QString& msg);
+  void setErrorKey(const QString& key, const QStringList& args = {});
+  void fitNavText();
+  StatusSource lastStatusSrc_;
+  StatusSource lastErrorSrc_;
+  StatusSource searchHintSrc_;
+  StatusSource translateStatusSrc_;
+  QString lastError_;
+  QString searchHint_;
+  QString translateStatus_;
+  // ---- 外壳/界面（语言/主题/状态栏）----
+  QLabel* status_ = nullptr;
+  QString uiLang_ = QStringLiteral("zh-CN");
+  QString uiTheme_ = QStringLiteral("theme-vibrant");
+  // ---- 导入模块（输入/歌名歌手/拼音开关/搜索）----
+  QPlainTextEdit* input_ = nullptr;
+  QLineEdit* titleEdit_ = nullptr;
+  QLineEdit* artistEdit_ = nullptr;
+  QCheckBox* pinyinCheck_ = nullptr;
+  QCheckBox* toneCheck_ = nullptr;
+  QCheckBox* titleFollowCheck_ = nullptr;
+  bool titleFollows_ = true;
+  lyriccore::SearchClient searchClient_;
+  // ---- 校对模块（六开关）----
+  QCheckBox* optNotation_ = nullptr; QCheckBox* optChords_ = nullptr;
+  QCheckBox* optEdges_ = nullptr; QCheckBox* optSpaces_ = nullptr;
+  QCheckBox* optPunct_ = nullptr; QCheckBox* optStripPinyin_ = nullptr;
+  // ---- 拆页模块 + 共享歌曲/分页结果（预览/导出/段落共读）----
+  int maxChars_ = 24; int maxLines_ = 2; bool titlePage_ = true;
+  lyriccore::Song song_;
+  std::vector<lyriccore::Page> pages_;
+  bool repaginate();
+  // ---- 字体模块 ----
+  QString fontFamily_ = QStringLiteral("Microsoft YaHei");
+  double zhBaseSize_ = 84.0;  // 720 高基准中文歌词字号
+  QComboBox* fontCombo_ = nullptr;
+  QDoubleSpinBox* zhSizeSpin_ = nullptr;
+  QLabel* fontHint_ = nullptr;
+  QString textColorHex_ = QStringLiteral("#ffffff");
+  bool bold_ = true; bool italic_ = false;
+  double lineHeight_ = 1.0; double charSpacing_ = 0;
+  int align_ = 2;
+  // ---- 段落模块 ----
+  QListWidget* sectionList_ = nullptr;
+  void refreshSectionList();
+  // ---- 样式模块（主题/装饰/样式模板）----
+  QListWidget* themeList_ = nullptr;
+  QString themeId_;
+  lyriccore::DecorationKind decoration_ = lyriccore::DecorationKind::Corners;
+  QListWidget* templateList_ = nullptr;
+  std::vector<lyriccore::SectionStyleTemplate> templates_;
+  // ---- 翻译·拼音模块 ----
+  QCheckBox* englishCheck_ = nullptr;
+  QString targetLang_ = QStringLiteral("en");
+  TranslateClient* translateClient_ = nullptr;
+  // ---- 分页预览模块 ----
+  QListWidget* preview_ = nullptr;
+  QLabel* previewDetail_ = nullptr;
+  QLabel* previewFit_ = nullptr;
+  QString previewFitKey_;
+  QStringList previewFitArgs_;
+  QStringList decoArgs_;
+  void refreshPreview();
+  void renderPreviewFit();
+  // ---- 歌库模块 ----
+  lyriccore::Library library_;
+  QListWidget* libraryList_ = nullptr;
+  QTreeWidget* categoryTree_ = nullptr;
+  QLineEdit* librarySearch_ = nullptr;
+  QComboBox* libraryCatFilter_ = nullptr;
+  std::vector<std::string> visibleSongIds_;
+  // ---- 设置持久化 ----
+  QString settingsDir_;
+};

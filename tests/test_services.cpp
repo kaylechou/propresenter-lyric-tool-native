@@ -1,0 +1,257 @@
+// i18n / 界面主题 / 更新·反馈·共享歌库同步骨架测试（离线，假 transport）。
+#include <cstdio>
+#include <memory>
+#include <string>
+#include <vector>
+#include "lyriccore/i18n.hpp"
+#include "lyriccore/services.hpp"
+#include "lyriccore/ui_theme.hpp"
+using namespace lyriccore;
+static int failures = 0, checks = 0;
+#define CHECK(cond) do { ++checks; if (!(cond)) { \
+  std::printf("FAIL %s:%d %s\n", __FILE__, __LINE__, #cond); ++failures; } } while (0)
+#define CHECK_EQ(a, b) do { ++checks; if (!((a) == (b))) { \
+  std::printf("FAIL %s:%d %s != %s\n", __FILE__, __LINE__, #a, #b); ++failures; } } while (0)
+
+static LibSong song(const std::string& id, const std::string& title,
+                    const std::string& lyrics) {
+  LibSong s; s.id = id; s.title = title; s.artist = "歌手"; s.lyrics = lyrics;
+  return s;
+}
+
+int main() {
+  // ---- i18n：五语校验/回退/文案表完整/过审叫法 --------------------------
+  CHECK_EQ(std::string(kUiLangSettingKey), std::string("tqUiLang"));
+  CHECK(allUiLangs().size() == 5);
+  CHECK(parseUiLang("zh-CN") == UiLang::ZhCN);
+  CHECK(parseUiLang("zh-TW") == UiLang::ZhTW);
+  CHECK(parseUiLang("en") == UiLang::En);
+  CHECK(parseUiLang("ja") == UiLang::Ja);
+  CHECK(parseUiLang("ko") == UiLang::Ko);
+  CHECK(parseUiLang("") == UiLang::ZhCN);
+  CHECK(parseUiLang("fr") == UiLang::ZhCN);
+  CHECK(parseUiLang("ZH-cn") == UiLang::ZhCN);  // 精确匹配，非法回退
+  CHECK(isValidUiLangCode("ja") && !isValidUiLangCode("jp"));
+  for (UiLang l : allUiLangs()) CHECK(parseUiLang(uiLangCode(l)) == l);
+  CHECK(missingUiTexts().empty());  // 五语齐全
+  for (const char* key : {"module.import", "module.proof", "module.split",
+                          "module.font", "module.para", "module.style",
+                          "module.extra", "module.preview", "module.library",
+                          "menu.file", "menu.lyrics", "menu.edit", "menu.view",
+                          "menu.language", "menu.help", "button.ok",
+                          "button.cancel", "button.save", "button.export"})
+    for (UiLang l : allUiLangs()) CHECK(uiText(key, l) != key);
+  CHECK_EQ(uiText("settings.backupLine", UiLang::ZhCN), std::string("备用线路"));
+  CHECK_EQ(uiText("settings.networkTool", UiLang::ZhCN), std::string("网络工具"));
+  for (const auto& e : uiTextEntries())  // 中文文案不出现未过审叫法
+    for (int i : {0, 1}) {
+      CHECK(e.texts[i].find("中转") == std::string::npos);
+      CHECK(e.texts[i].find("VPN") == std::string::npos);
+    }
+  // 缺译回退链：请求语 -> zh-CN -> key
+  std::vector<UiTextEntry> partial = {
+      {"k1", {"中文", "", "", "", ""}},
+      {"k2", {"", "", "English", "", ""}},
+  };
+  CHECK_EQ(uiTextIn(partial, "k1", UiLang::Ko), std::string("中文"));
+  CHECK_EQ(uiTextIn(partial, "k2", UiLang::En), std::string("English"));
+  CHECK_EQ(uiTextIn(partial, "k2", UiLang::Ja), std::string("k2"));
+  CHECK_EQ(uiTextIn(partial, "nope", UiLang::En), std::string("nope"));
+  CHECK(missingUiTexts(partial).size() == 8);
+
+  // ---- 界面主题：5 id / 色板齐全 / 液态玻璃仅 chrome --------------------
+  CHECK(builtinUiThemes().size() == 5);
+  std::vector<std::string> ids;
+  for (const auto& t : builtinUiThemes()) ids.push_back(t.id);
+  CHECK(ids == std::vector<std::string>({"theme-vibrant", "ice-blue",
+                                         "warm-paper", "violet", "glass"}));
+  for (const auto& t : builtinUiThemes()) {
+    for (const UiColor* col :
+         {&t.background, &t.surface, &t.surfaceMuted, &t.text, &t.textMuted,
+          &t.border, &t.accent, &t.onAccent, &t.capsuleSelectedBg,
+          &t.capsuleSelectedFg, &t.buttonBg, &t.buttonFg, &t.buttonHoverBg}) {
+      CHECK(col->hex.size() == 7 && col->hex[0] == '#');
+      CHECK(col->alpha >= 0 && col->alpha <= 1);
+    }
+    CHECK(t.capsuleSelectedBg.hex == t.accent.hex);  // 胶囊/按钮随主题配套
+    CHECK(t.buttonBg.hex == t.accent.hex);
+    if (t.chrome.liquidGlass) CHECK(t.chrome.blurRadius > 0);
+  }
+  CHECK(uiThemeById("glass") && uiThemeById("glass")->chrome.liquidGlass);
+  CHECK(uiThemeById("nope") == nullptr);
+  CHECK_EQ(uiThemeOrDefault("nope").id, defaultUiTheme().id);
+  CHECK_EQ(uiThemeOrDefault("violet").id, std::string("violet"));
+
+  // ---- 版本比较 ----------------------------------------------------------
+  CHECK(compareVersions("1.8.1", "1.8.0") > 0);
+  CHECK(compareVersions("v1.8", "1.8.0") == 0);
+  CHECK(compareVersions("1.10.0", "1.9.9") > 0);
+  CHECK(compareVersions("2.0.0-beta.1", "1.9.9") > 0);
+  CHECK(compareVersions("bad", "1.0") == 0);
+  CHECK(isNewerVersion("1.9.0", "1.8.1") && !isNewerVersion("1.8.1", "1.8.1"));
+
+  // ---- 更新检查：直连优先 / 5xx·网络失败走备用 / 401 不回退 -------------
+  const std::string releaseJson =
+      R"({"tag_name":"v1.9.0","html_url":"https://example.invalid/r",)"
+      R"("assets":[{"browser_download_url":"https://example.invalid/app.zip"}]})";
+  UpdateConfig cfg;
+  cfg.repo = "owner/repo"; cfg.currentVersion = "1.8.1";
+  cfg.backupApiBase = "https://backup.example.invalid/";
+  {
+    std::vector<std::string> seen;
+    auto r = checkForUpdate(cfg, [&](const HttpRequest& req) {
+      seen.push_back(req.url);
+      return HttpResponse{200, releaseJson, ""};
+    });
+    CHECK(r.ok && r.updateAvailable);
+    CHECK_EQ(r.latestVersion, std::string("1.9.0"));
+    CHECK_EQ(r.usedRoute, std::string("direct"));
+    CHECK(seen.size() == 1);
+    CHECK_EQ(seen[0], std::string("https://api.github.com/repos/owner/repo/releases/latest"));
+    CHECK_EQ(r.downloadUrl, std::string("https://example.invalid/app.zip"));
+  }
+  {
+    int n = 0;
+    auto r = checkForUpdate(cfg, [&](const HttpRequest&) {
+      return ++n == 1 ? HttpResponse{503, "", ""}
+                      : HttpResponse{200, releaseJson, ""};
+    });
+    CHECK(r.ok && r.usedRoute == "backup" && r.attemptedUrls.size() == 2);
+    CHECK(r.attemptedUrls[1].find("backup.example.invalid/repos/") == 8);
+  }
+  {
+    int n = 0;
+    auto r = checkForUpdate(cfg, [&](const HttpRequest&) {
+      ++n; return HttpResponse{401, "", ""};
+    });
+    CHECK(!r.ok && n == 1);  // 明确拒绝不回退备用线路
+  }
+  {
+    int n = 0;
+    auto r = checkForUpdate(cfg, [&](const HttpRequest&) {
+      ++n; return HttpResponse{0, "", "timeout"};
+    });
+    CHECK(!r.ok && n == 2 && r.error == "timeout");  // 网络失败试备用后报错
+  }
+  {
+    UpdateConfig noRepo = cfg; noRepo.repo = "";
+    int n = 0;
+    auto r = checkForUpdate(noRepo, [&](const HttpRequest&) {
+      ++n; return HttpResponse{200, releaseJson, ""};
+    });
+    CHECK(!r.ok && n == 0);  // 未配置不发请求
+  }
+  {
+    cfg.currentVersion = "1.9.0";
+    auto r = checkForUpdate(cfg, [](const HttpRequest&) {
+      return HttpResponse{200, R"({"tag_name":"v1.9.0"})", ""};
+    });
+    CHECK(r.ok && !r.updateAvailable && r.downloadUrl.empty());
+    cfg.currentVersion = "1.8.1";
+  }
+  // 下载线路顺序 GitHub -> 备用，空/重复跳过
+  auto routes = updateDownloadRoutes("https://gh.example/a.zip",
+                                     "https://bk.example/a.zip");
+  CHECK(routes.size() == 2 && routes[0].name == "github" &&
+        routes[1].name == "backup");
+  CHECK(updateDownloadRoutes("https://gh.example/a.zip", "").size() == 1);
+  CHECK(updateDownloadRoutes("", "https://bk.example/a.zip").size() == 1);
+  CHECK(updateDownloadRoutes("x", "x").size() == 1);
+
+  // ---- 反馈：校验 / 组装 / 假服务端断言 ----------------------------------
+  FeedbackForm form;
+  form.category = FeedbackCategory::Bug;
+  form.title = "  导出失败  "; form.body = "点导出没反应";
+  form.contact = "a@example.com"; form.appVersion = "1.8.1";
+  form.uiLangCode = "xx"; form.platform = "windows";
+  CHECK(validateFeedback(form).empty());
+  CHECK(parseFeedbackCategory("bug") == FeedbackCategory::Bug);
+  CHECK(parseFeedbackCategory("???") == FeedbackCategory::Other);
+  {
+    FeedbackForm bad;
+    auto errs = validateFeedback(bad);
+    CHECK(errs.size() == 2);  // title_empty + body_empty
+    bad.title = "t"; bad.body = "b"; bad.contact = "not-an-email";
+    CHECK(validateFeedback(bad) ==
+          std::vector<std::string>({"contact_invalid"}));
+  }
+  {
+    HttpRequest captured; int n = 0;
+    auto r = submitFeedback(form, "https://feedback.example.invalid/submit",
+                            [&](const HttpRequest& req) {
+                              captured = req; ++n;
+                              return HttpResponse{201, "{}", ""};
+                            });
+    CHECK(r.ok && r.status == 201 && n == 1);
+    CHECK_EQ(captured.method, std::string("POST"));
+    auto payload = parseJson(captured.body);
+    CHECK(payload.has_value());
+    CHECK_EQ(payload->find("category")->stringValue, std::string("bug"));
+    CHECK_EQ(payload->find("title")->stringValue, std::string("导出失败"));
+    CHECK_EQ(payload->find("uiLang")->stringValue, std::string("zh-CN"));
+    CHECK_EQ(payload->find("appVersion")->stringValue, std::string("1.8.1"));
+  }
+  {
+    int n = 0;
+    FeedbackForm bad;  // 校验不过不发
+    auto r = submitFeedback(bad, "https://x.invalid", [&](const HttpRequest&) {
+      ++n; return HttpResponse{200, "", ""};
+    });
+    CHECK(!r.ok && n == 0 && !r.validationErrors.empty());
+    auto r2 = submitFeedback(form, "", [&](const HttpRequest&) {
+      ++n; return HttpResponse{200, "", ""};
+    });
+    CHECK(!r2.ok && n == 0);  // 端点未配置不发
+  }
+
+  // ---- 共享歌库同步：新增 / 冲突保留双方 / 删除不传播 --------------------
+  {
+    Library local, remote;
+    local.songs = {song("s1", "歌一", "本地词"), song("s2", "歌二", "词二"),
+                   song("s3", "本地独有", "词三")};
+    remote.songs = {song("s1", "歌一", "远端改过的词"),  // 冲突
+                    song("s2", "歌二", "词二"),          // 相同
+                    song("s4", "远端新增", "词四"),      // 新增
+                    song("", "", "")};                   // 无效跳过
+    // remote 没有 s3（远端已删）-> 删除不同步，本地保留
+    auto counter = std::make_shared<int>(0);
+    auto r = mergeSharedLibrary(local, remote, [counter] {
+      return "copy-" + std::to_string(++*counter);
+    });
+    CHECK(r.added == 1 && r.conflicts == 1 && r.unchanged == 1 &&
+          r.skipped == 1);
+    CHECK(local.songs.size() == 5);
+    bool hasLocal = false, hasRemoteCopy = false, hasS3 = false, hasS4 = false;
+    for (const auto& s : local.songs) {
+      if (s.id == "s1" && s.lyrics == "本地词") hasLocal = true;
+      if (s.id == "copy-1" && s.lyrics == "远端改过的词") hasRemoteCopy = true;
+      if (s.id == "s3") hasS3 = true;
+      if (s.id == "s4") hasS4 = true;
+    }
+    CHECK(hasLocal && hasRemoteCopy && hasS3 && hasS4);  // 双方都在、删除未传播
+    CHECK(r.conflictSongIds == std::vector<std::string>({"copy-1"}));
+    // 再次同步同一远端：s1 仍冲突再留一份（手动同步的既定行为），
+    // s4 已存在且相同 -> unchanged，不重复新增。
+    auto r2 = mergeSharedLibrary(local, remote);
+    CHECK(r2.added == 0 && r2.unchanged == 2 && r2.conflicts == 1);
+  }
+  {
+    // 分类树合并 + 远端分类 id 重映射到本地同名分类
+    Library local, remote;
+    local.categoryTree = {CategoryNode{"cat-a", "敬拜", {}}};
+    remote.categoryTree = {CategoryNode{"cat-x", "敬拜", {}},
+                           CategoryNode{"cat-y", "新分类", {}}};
+    LibSong s = song("s9", "新歌", "词");
+    s.categories = {"cat-x", "cat-y"};
+    remote.songs = {s};
+    auto r = mergeSharedLibrary(local, remote);
+    CHECK(r.added == 1 && local.songs.size() == 1);
+    CHECK(local.songs[0].categories.size() == 2);
+    CHECK_EQ(local.songs[0].categories[0], std::string("cat-a"));
+    CHECK(local.categories ==
+          std::vector<std::string>({"敬拜", "新分类"}));
+  }
+
+  std::printf("test_services: %d checks, %d failures\n", checks, failures);
+  return failures ? 1 : 0;
+}

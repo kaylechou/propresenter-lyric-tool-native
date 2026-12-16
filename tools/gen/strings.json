@@ -1,0 +1,6197 @@
+{
+ "ui": {
+  "modImport": {
+   "zh-CN": "导入歌词",
+   "zh-TW": "匯入歌詞",
+   "en": "Import Lyrics",
+   "ja": "歌詞をインポート",
+   "ko": "가사 가져오기"
+  },
+  "modProof": {
+   "zh-CN": "校对歌词",
+   "zh-TW": "校對歌詞",
+   "en": "Proofread",
+   "ja": "校正",
+   "ko": "가사 교정"
+  },
+  "modSplit": {
+   "zh-CN": "拆页",
+   "zh-TW": "拆頁",
+   "en": "Paginate",
+   "ja": "ページ分割",
+   "ko": "페이지 나누기"
+  },
+  "modFont": {
+   "zh-CN": "字体",
+   "zh-TW": "字體",
+   "en": "Font",
+   "ja": "フォント",
+   "ko": "글꼴"
+  },
+  "modPara": {
+   "zh-CN": "段落",
+   "zh-TW": "段落",
+   "en": "Paragraph",
+   "ja": "段落",
+   "ko": "문단"
+  },
+  "modStyle": {
+   "zh-CN": "样式",
+   "zh-TW": "樣式",
+   "en": "Style",
+   "ja": "スタイル",
+   "ko": "스타일"
+  },
+  "modXf": {
+   "zh-CN": "翻译·拼音",
+   "zh-TW": "翻譯·拼音",
+   "en": "Translate & Pinyin",
+   "ja": "翻訳・ピンイン",
+   "ko": "번역·병음"
+  },
+  "modPreview": {
+   "zh-CN": "分页预览",
+   "zh-TW": "分頁預覽",
+   "en": "Slide Preview",
+   "ja": "スライドプレビュー",
+   "ko": "슬라이드 미리보기"
+  },
+  "modLibrary": {
+   "zh-CN": "歌库",
+   "zh-TW": "歌庫",
+   "en": "Song Library",
+   "ja": "曲ライブラリ",
+   "ko": "곡 라이브러리"
+  },
+  "pasteText": {
+   "zh-CN": "粘贴歌词文本",
+   "zh-TW": "貼上歌詞文字",
+   "en": "Paste lyric text",
+   "ja": "歌詞テキストを貼り付け",
+   "ko": "가사 텍스트 붙여넣기"
+  },
+  "sheetTab": {
+   "zh-CN": "歌谱图片 / PDF",
+   "zh-TW": "歌譜圖片 / PDF",
+   "en": "Sheet image / PDF",
+   "ja": "楽譜画像 / PDF",
+   "ko": "악보 이미지 / PDF"
+  },
+  "searchTab": {
+   "zh-CN": "全网搜索",
+   "zh-TW": "全網搜尋",
+   "en": "Web Search",
+   "ja": "ウェブ検索",
+   "ko": "웹 검색"
+  },
+  "loadSplit": {
+   "zh-CN": "载入并拆页",
+   "zh-TW": "載入並拆頁",
+   "en": "Load & Paginate",
+   "ja": "読み込んでページ分割",
+   "ko": "불러와서 페이지 나누기"
+  },
+  "loadPasteAppend": {
+   "zh-CN": "追加到当前歌词",
+   "zh-TW": "追加到目前歌詞",
+   "en": "Append to current lyrics",
+   "ja": "現在の歌詞に追加",
+   "ko": "현재 가사에 추가"
+  },
+  "fromClipboard": {
+   "zh-CN": "从剪贴板粘贴",
+   "zh-TW": "從剪貼簿貼上",
+   "en": "Paste from clipboard",
+   "ja": "クリップボードから貼り付け",
+   "ko": "클립보드에서 붙여넣기"
+  },
+  "openFile": {
+   "zh-CN": "打开歌词 / 字幕文件",
+   "zh-TW": "開啟歌詞 / 字幕檔案",
+   "en": "Open lyric / subtitle file",
+   "ja": "歌詞 / 字幕ファイルを開く",
+   "ko": "가사 / 자막 파일 열기"
+  },
+  "clearBtn": {
+   "zh-CN": "清空",
+   "zh-TW": "清空",
+   "en": "Clear",
+   "ja": "クリア",
+   "ko": "지우기"
+  },
+  "setPresetLabel": {
+   "zh-CN": "设置预设",
+   "zh-TW": "設定預設",
+   "en": "Settings preset",
+   "ja": "設定プリセット",
+   "ko": "설정 프리셋"
+  },
+  "setPresetDefaultOpt": {
+   "zh-CN": "默认设置",
+   "zh-TW": "預設設定",
+   "en": "Default settings",
+   "ja": "既定の設定",
+   "ko": "기본 설정"
+  },
+  "setPresetNamePh": {
+   "zh-CN": "给预设起个名字",
+   "zh-TW": "給預設起個名字",
+   "en": "Name this preset",
+   "ja": "プリセット名を入力",
+   "ko": "프리셋 이름 입력"
+  },
+  "setPresetSave": {
+   "zh-CN": "保存为预设",
+   "zh-TW": "儲存為預設",
+   "en": "Save as preset",
+   "ja": "プリセットとして保存",
+   "ko": "프리셋으로 저장"
+  },
+  "setPresetDelete": {
+   "zh-CN": "删除预设",
+   "zh-TW": "刪除預設",
+   "en": "Delete preset",
+   "ja": "プリセットを削除",
+   "ko": "프리셋 삭제"
+  },
+  "reusePrevSettings": {
+   "zh-CN": "换新歌时沿用上一首设置",
+   "zh-TW": "換新歌時沿用上一首設定",
+   "en": "Reuse previous song's settings for a new song",
+   "ja": "新しい曲で前の曲の設定を引き継ぐ",
+   "ko": "새 곡을 불러올 때 이전 곡 설정 유지"
+  },
+  "presetScopeHint": {
+   "zh-CN": "预设只存全局设置，不含逐页指定与逐段样式",
+   "zh-TW": "預設只存全域設定，不含逐頁指定與逐段樣式",
+   "en": "Presets store only global settings, not per-page assignments or per-section styles",
+   "ja": "プリセットは全体設定のみを保存し、ページ別指定や段落別スタイルは含みません",
+   "ko": "프리셋은 전역 설정만 저장하며, 페이지별 지정이나 단락별 스타일은 포함하지 않습니다"
+  },
+  "clearMenuContentOnly": {
+   "zh-CN": "仅清空歌词内容",
+   "zh-TW": "僅清空歌詞內容",
+   "en": "Clear lyric content only",
+   "ja": "歌詞内容のみを消去",
+   "ko": "가사 내용만 지우기"
+  },
+  "clearMenuResetAll": {
+   "zh-CN": "全部恢复默认",
+   "zh-TW": "全部恢復預設",
+   "en": "Reset all to defaults",
+   "ja": "すべて既定値に戻す",
+   "ko": "모두 기본값으로 복원"
+  },
+  "clearMenuApplyPreset": {
+   "zh-CN": "清空内容并应用预设「{n}」",
+   "zh-TW": "清空內容並套用預設「{n}」",
+   "en": "Clear content and apply preset \"{n}\"",
+   "ja": "内容を消去してプリセット「{n}」を適用",
+   "ko": "내용을 지우고 프리셋「{n}」 적용"
+  },
+  "clearDoneContent": {
+   "zh-CN": "已清空歌词内容",
+   "zh-TW": "已清空歌詞內容",
+   "en": "Lyric content cleared",
+   "ja": "歌詞内容を消去しました",
+   "ko": "가사 내용을 지웠습니다"
+  },
+  "clearDoneResetAll": {
+   "zh-CN": "已清空并恢复默认设置",
+   "zh-TW": "已清空並恢復預設設定",
+   "en": "Cleared and reset to default settings",
+   "ja": "消去して既定の設定に戻しました",
+   "ko": "지우고 기본 설정으로 복원했습니다"
+  },
+  "presetSaved": {
+   "zh-CN": "已保存预设「{n}」",
+   "zh-TW": "已儲存預設「{n}」",
+   "en": "Preset \"{n}\" saved",
+   "ja": "プリセット「{n}」を保存しました",
+   "ko": "프리셋「{n}」을 저장했습니다"
+  },
+  "presetOverwritten": {
+   "zh-CN": "已覆盖预设「{n}」",
+   "zh-TW": "已覆蓋預設「{n}」",
+   "en": "Preset \"{n}\" overwritten",
+   "ja": "プリセット「{n}」を上書きしました",
+   "ko": "프리셋「{n}」을 덮어썼습니다"
+  },
+  "presetApplied": {
+   "zh-CN": "已应用预设「{n}」",
+   "zh-TW": "已套用預設「{n}」",
+   "en": "Preset \"{n}\" applied",
+   "ja": "プリセット「{n}」を適用しました",
+   "ko": "프리셋「{n}」을 적용했습니다"
+  },
+  "presetDeleted": {
+   "zh-CN": "已删除预设「{n}」",
+   "zh-TW": "已刪除預設「{n}」",
+   "en": "Preset \"{n}\" deleted",
+   "ja": "プリセット「{n}」を削除しました",
+   "ko": "프리셋「{n}」을 삭제했습니다"
+  },
+  "presetRenamed": {
+   "zh-CN": "预设已改名「{n}」",
+   "zh-TW": "預設已更名「{n}」",
+   "en": "Preset renamed to \"{n}\"",
+   "ja": "プリセット名を「{n}」に変更しました",
+   "ko": "프리셋 이름을「{n}」으로 변경했습니다"
+  },
+  "presetNameEmpty": {
+   "zh-CN": "请先输入预设名字",
+   "zh-TW": "請先輸入預設名字",
+   "en": "Enter a preset name first",
+   "ja": "プリセット名を先に入力してください",
+   "ko": "먼저 프리셋 이름을 입력하세요"
+  },
+  "presetNone": {
+   "zh-CN": "暂无已保存的预设",
+   "zh-TW": "暫無已儲存的預設",
+   "en": "No saved preset yet",
+   "ja": "保存済みプリセットがありません",
+   "ko": "저장된 프리셋이 없습니다"
+  },
+  "presetDeleteTitle": {
+   "zh-CN": "删除预设",
+   "zh-TW": "刪除預設",
+   "en": "Delete preset",
+   "ja": "プリセットの削除",
+   "ko": "프리셋 삭제"
+  },
+  "presetDeleteBody": {
+   "zh-CN": "确定删除预设「{n}」吗？",
+   "zh-TW": "確定刪除預設「{n}」嗎？",
+   "en": "Delete preset \"{n}\"?",
+   "ja": "プリセット「{n}」を削除しますか？",
+   "ko": "프리셋「{n}」을 삭제하시겠습니까？"
+  },
+  "dropHint": {
+   "zh-CN": "点这里选择文件，或把文件拖进来",
+   "zh-TW": "點這裡選擇檔案，或把檔案拖進來",
+   "en": "Click to choose files, or drag them here",
+   "ja": "ここをクリックしてファイルを選ぶか、ドラッグしてください",
+   "ko": "클릭해서 파일을 선택하거나 여기로 드래그하세요"
+  },
+  "dropSub": {
+   "zh-CN": "支持图片、PDF、字幕文件，可多选；手机可粘贴截图",
+   "zh-TW": "支援圖片、PDF、字幕檔案，可多選；手機可貼上截圖",
+   "en": "Images, PDF and subtitle files supported, multiple allowed; screenshots can be pasted on phones",
+   "ja": "画像・PDF・字幕ファイルに対応、複数選択可。スマホではスクリーンショットの貼り付け可",
+   "ko": "이미지, PDF, 자막 파일 지원, 여러 개 선택 가능. 휴대폰에서는 스크린샷 붙여넣기 가능"
+  },
+  "engineLabel": {
+   "zh-CN": "识别引擎",
+   "zh-TW": "辨識引擎",
+   "en": "Recognition engine",
+   "ja": "認識エンジン",
+   "ko": "인식 엔진"
+  },
+  "engFast": {
+   "zh-CN": "快速识别（默认）",
+   "zh-TW": "快速辨識（預設）",
+   "en": "Fast recognition (default)",
+   "ja": "高速認識（既定）",
+   "ko": "빠른 인식 (기본값)"
+  },
+  "engPaddle": {
+   "zh-CN": "增强识别 · PaddleOCR",
+   "zh-TW": "增強辨識 · PaddleOCR",
+   "en": "Enhanced recognition · PaddleOCR",
+   "ja": "高精度認識 · PaddleOCR",
+   "ko": "향상된 인식 · PaddleOCR"
+  },
+  "engCloud": {
+   "zh-CN": "云端识别",
+   "zh-TW": "雲端辨識",
+   "en": "Cloud recognition",
+   "ja": "クラウド認識",
+   "ko": "클라우드 인식"
+  },
+  "cloudModel": {
+   "zh-CN": "云端模型",
+   "zh-TW": "雲端模型",
+   "en": "Cloud model",
+   "ja": "クラウドモデル",
+   "ko": "클라우드 모델"
+  },
+  "saveKey": {
+   "zh-CN": "保存密钥",
+   "zh-TW": "儲存金鑰",
+   "en": "Save key",
+   "ja": "キーを保存",
+   "ko": "키 저장"
+  },
+  "testKey": {
+   "zh-CN": "测试",
+   "zh-TW": "測試",
+   "en": "Test",
+   "ja": "テスト",
+   "ko": "테스트"
+  },
+  "clearKey": {
+   "zh-CN": "清除密钥",
+   "zh-TW": "清除金鑰",
+   "en": "Clear key",
+   "ja": "キーを消去",
+   "ko": "키 지우기"
+  },
+  "filterGroup": {
+   "zh-CN": "谱面过滤＋分组",
+   "zh-TW": "譜面過濾＋分組",
+   "en": "Sheet filter & grouping",
+   "ja": "楽譜フィルタ＋グループ化",
+   "ko": "악보 필터 + 그룹화"
+  },
+  "smartStructure": {
+   "zh-CN": "智能整理结构",
+   "zh-TW": "智慧整理結構",
+   "en": "Smart structure",
+   "ja": "スマート構造整理",
+   "ko": "스마트 구조 정리"
+  },
+  "smartClean": {
+   "zh-CN": "智能清理",
+   "zh-TW": "智慧清理",
+   "en": "Smart cleanup",
+   "ja": "スマート整理",
+   "ko": "스마트 정리"
+  },
+  "toSimp": {
+   "zh-CN": "转简体",
+   "zh-TW": "轉簡體",
+   "en": "To Simplified",
+   "ja": "簡体字へ変換",
+   "ko": "간체자로 변환"
+  },
+  "toTrad": {
+   "zh-CN": "转繁体",
+   "zh-TW": "轉繁體",
+   "en": "To Traditional",
+   "ja": "繁体字へ変換",
+   "ko": "번체자로 변환"
+  },
+  "delNumLines": {
+   "zh-CN": "删简谱数字行",
+   "zh-TW": "刪簡譜數字行",
+   "en": "Remove numbered-notation lines",
+   "ja": "数字譜の行を削除",
+   "ko": "숫자 악보 행 삭제"
+  },
+  "delChordLines": {
+   "zh-CN": "删和弦行与谱头信息",
+   "zh-TW": "刪和弦行與譜頭資訊",
+   "en": "Remove chord lines & header info",
+   "ja": "コード行とヘッダー情報を削除",
+   "ko": "코드 행과 머리말 정보 삭제"
+  },
+  "trimNumSym": {
+   "zh-CN": "去行首尾数字符号",
+   "zh-TW": "去行首尾數字符號",
+   "en": "Trim leading/trailing numbers & symbols",
+   "ja": "行頭・行末の数字と記号を除去",
+   "ko": "행 앞뒤 숫자·기호 제거"
+  },
+  "trimHanSpace": {
+   "zh-CN": "只去汉字间空格",
+   "zh-TW": "只去漢字間空格",
+   "en": "Remove spaces between Chinese characters only",
+   "ja": "漢字間のスペースのみ除去",
+   "ko": "한자 사이 공백만 제거"
+  },
+  "delPunct": {
+   "zh-CN": "去除标点符号",
+   "zh-TW": "去除標點符號",
+   "en": "Remove punctuation",
+   "ja": "句読点を除去",
+   "ko": "문장 부호 제거"
+  },
+  "delParenPinyin": {
+   "zh-CN": "去括号拼音",
+   "zh-TW": "去括號拼音",
+   "en": "Remove parenthesized pinyin",
+   "ja": "括弧内のピンインを除去",
+   "ko": "괄호 안 병음 제거"
+  },
+  "loadExample": {
+   "zh-CN": "载入示例",
+   "zh-TW": "載入範例",
+   "en": "Load example",
+   "ja": "サンプルを読み込む",
+   "ko": "예시 불러오기"
+  },
+  "pageCap": {
+   "zh-CN": "每页容量",
+   "zh-TW": "每頁容量",
+   "en": "Lines per page",
+   "ja": "1ページあたりの容量",
+   "ko": "페이지당 용량"
+  },
+  "byLines": {
+   "zh-CN": "按行数",
+   "zh-TW": "按行數",
+   "en": "By lines",
+   "ja": "行数で",
+   "ko": "행 수 기준"
+  },
+  "byChars": {
+   "zh-CN": "按字数",
+   "zh-TW": "按字數",
+   "en": "By characters",
+   "ja": "文字数で",
+   "ko": "글자 수 기준"
+  },
+  "splitMode": {
+   "zh-CN": "分段方式",
+   "zh-TW": "分段方式",
+   "en": "Split mode",
+   "ja": "分割方法",
+   "ko": "나누기 방식"
+  },
+  "bySection": {
+   "zh-CN": "按段落拆页",
+   "zh-TW": "按段落拆頁",
+   "en": "Split by section",
+   "ja": "段落ごとに分割",
+   "ko": "단락별 나누기"
+  },
+  "flowSplit": {
+   "zh-CN": "连续拆页",
+   "zh-TW": "連續拆頁",
+   "en": "Continuous split",
+   "ja": "連続分割",
+   "ko": "연속 나누기"
+  },
+  "labelHandling": {
+   "zh-CN": "段落名处理",
+   "zh-TW": "段落名處理",
+   "en": "Section label handling",
+   "ja": "段落名の扱い",
+   "ko": "단락 이름 처리"
+  },
+  "asTag": {
+   "zh-CN": "作标签",
+   "zh-TW": "作標籤",
+   "en": "As label",
+   "ja": "ラベルとして",
+   "ko": "레이블로"
+  },
+  "asText": {
+   "zh-CN": "作正文",
+   "zh-TW": "作正文",
+   "en": "As text",
+   "ja": "本文として",
+   "ko": "본문으로"
+  },
+  "previewSize": {
+   "zh-CN": "预览字号",
+   "zh-TW": "預覽字號",
+   "en": "Preview size",
+   "ja": "プレビュー文字サイズ",
+   "ko": "미리보기 글자 크기"
+  },
+  "lyricFont": {
+   "zh-CN": "歌词字体",
+   "zh-TW": "歌詞字體",
+   "en": "Lyric font",
+   "ja": "歌詞フォント",
+   "ko": "가사 글꼴"
+  },
+  "lyricSize": {
+   "zh-CN": "歌词字号",
+   "zh-TW": "歌詞字號",
+   "en": "Lyric size",
+   "ja": "歌詞サイズ",
+   "ko": "가사 크기"
+  },
+  "directInput": {
+   "zh-CN": "直接输入",
+   "zh-TW": "直接輸入",
+   "en": "Type directly",
+   "ja": "直接入力",
+   "ko": "직접 입력"
+  },
+  "textColor": {
+   "zh-CN": "文字颜色",
+   "zh-TW": "文字顏色",
+   "en": "Text color",
+   "ja": "文字色",
+   "ko": "글자 색상"
+  },
+  "weightLabel": {
+   "zh-CN": "粗细",
+   "zh-TW": "粗細",
+   "en": "Weight",
+   "ja": "太さ",
+   "ko": "굵기"
+  },
+  "boldLabel": {
+   "zh-CN": "粗体",
+   "zh-TW": "粗體",
+   "en": "Bold",
+   "ja": "太字",
+   "ko": "굵게"
+  },
+  "regularLabel": {
+   "zh-CN": "常规",
+   "zh-TW": "常規",
+   "en": "Regular",
+   "ja": "標準",
+   "ko": "일반"
+  },
+  "italicLabel": {
+   "zh-CN": "斜体",
+   "zh-TW": "斜體",
+   "en": "Italic",
+   "ja": "斜体",
+   "ko": "기울임"
+  },
+  "uprightLabel": {
+   "zh-CN": "直体",
+   "zh-TW": "直體",
+   "en": "Upright",
+   "ja": "正体",
+   "ko": "바로"
+  },
+  "charSpacing": {
+   "zh-CN": "字符间距",
+   "zh-TW": "字元間距",
+   "en": "Letter spacing",
+   "ja": "文字間隔",
+   "ko": "자간"
+  },
+  "alignLeft": {
+   "zh-CN": "左对齐",
+   "zh-TW": "左對齊",
+   "en": "Left",
+   "ja": "左揃え",
+   "ko": "왼쪽 정렬"
+  },
+  "alignCenter": {
+   "zh-CN": "居中",
+   "zh-TW": "置中",
+   "en": "Center",
+   "ja": "中央揃え",
+   "ko": "가운데 정렬"
+  },
+  "alignRight": {
+   "zh-CN": "右对齐",
+   "zh-TW": "右對齊",
+   "en": "Right",
+   "ja": "右揃え",
+   "ko": "오른쪽 정렬"
+  },
+  "lineGap": {
+   "zh-CN": "行距与段间距",
+   "zh-TW": "行距與段間距",
+   "en": "Line & paragraph spacing",
+   "ja": "行間と段落間隔",
+   "ko": "행간과 단락 간격"
+  },
+  "lineHeight": {
+   "zh-CN": "行高",
+   "zh-TW": "行高",
+   "en": "Line height",
+   "ja": "行の高さ",
+   "ko": "행 높이"
+  },
+  "lineSpacing": {
+   "zh-CN": "行距",
+   "zh-TW": "行距",
+   "en": "Line spacing",
+   "ja": "行間",
+   "ko": "행간"
+  },
+  "paraSpacing": {
+   "zh-CN": "段落间距",
+   "zh-TW": "段落間距",
+   "en": "Paragraph spacing",
+   "ja": "段落間隔",
+   "ko": "단락 간격"
+  },
+  "margins": {
+   "zh-CN": "边距（文本框内边距）",
+   "zh-TW": "邊距（文字框內邊距）",
+   "en": "Margins (text box padding)",
+   "ja": "余白（テキストボックス内余白）",
+   "ko": "여백 (텍스트 상자 안쪽 여백)"
+  },
+  "marginL": {
+   "zh-CN": "左侧",
+   "zh-TW": "左側",
+   "en": "Left",
+   "ja": "左",
+   "ko": "왼쪽"
+  },
+  "marginT": {
+   "zh-CN": "顶部",
+   "zh-TW": "頂部",
+   "en": "Top",
+   "ja": "上",
+   "ko": "위쪽"
+  },
+  "marginR": {
+   "zh-CN": "右侧",
+   "zh-TW": "右側",
+   "en": "Right",
+   "ja": "右",
+   "ko": "오른쪽"
+  },
+  "marginB": {
+   "zh-CN": "底部",
+   "zh-TW": "底部",
+   "en": "Bottom",
+   "ja": "下",
+   "ko": "아래쪽"
+  },
+  "strokeLabel": {
+   "zh-CN": "描边",
+   "zh-TW": "描邊",
+   "en": "Stroke",
+   "ja": "縁取り",
+   "ko": "외곽선"
+  },
+  "widthLabel": {
+   "zh-CN": "宽度",
+   "zh-TW": "寬度",
+   "en": "Width",
+   "ja": "横幅",
+   "ko": "너비"
+  },
+  "shadowLabel": {
+   "zh-CN": "阴影",
+   "zh-TW": "陰影",
+   "en": "Shadow",
+   "ja": "陰影",
+   "ko": "그림자"
+  },
+  "angleLabel": {
+   "zh-CN": "角度",
+   "zh-TW": "角度",
+   "en": "Angle",
+   "ja": "角度",
+   "ko": "각도"
+  },
+  "offsetLabel": {
+   "zh-CN": "偏移",
+   "zh-TW": "偏移",
+   "en": "Offset",
+   "ja": "オフセット",
+   "ko": "오프셋"
+  },
+  "blurLabel": {
+   "zh-CN": "模糊",
+   "zh-TW": "模糊",
+   "en": "Blur",
+   "ja": "ぼかし",
+   "ko": "흐림"
+  },
+  "opacityLabel": {
+   "zh-CN": "透明度",
+   "zh-TW": "透明度",
+   "en": "Opacity",
+   "ja": "不透明度",
+   "ko": "불투명도"
+  },
+  "labelColor": {
+   "zh-CN": "段落标签颜色",
+   "zh-TW": "段落標籤顏色",
+   "en": "Section label colors",
+   "ja": "段落ラベルの色",
+   "ko": "단락 레이블 색상"
+  },
+  "resetLabelColor": {
+   "zh-CN": "恢复默认标签颜色",
+   "zh-TW": "恢復預設標籤顏色",
+   "en": "Reset label colors",
+   "ja": "ラベル色を既定に戻す",
+   "ko": "레이블 색상 초기화"
+  },
+  "titleChip": {
+   "zh-CN": "歌名",
+   "zh-TW": "歌名",
+   "en": "Title",
+   "ja": "タイトル",
+   "ko": "제목"
+  },
+  "genTitlePage": {
+   "zh-CN": "生成歌名页",
+   "zh-TW": "產生歌名頁",
+   "en": "Generate title slide",
+   "ja": "タイトルスライドを生成",
+   "ko": "제목 슬라이드 생성"
+  },
+  "titleFont": {
+   "zh-CN": "歌名字体",
+   "zh-TW": "歌名字體",
+   "en": "Title font",
+   "ja": "タイトルフォント",
+   "ko": "제목 글꼴"
+  },
+  "titleSize": {
+   "zh-CN": "歌名字号",
+   "zh-TW": "歌名字號",
+   "en": "Title size",
+   "ja": "タイトルサイズ",
+   "ko": "제목 크기"
+  },
+  "weightAlign": {
+   "zh-CN": "粗细与对齐",
+   "zh-TW": "粗細與對齊",
+   "en": "Weight & alignment",
+   "ja": "太さと配置",
+   "ko": "굵기와 정렬"
+  },
+  "titleColor": {
+   "zh-CN": "歌名颜色",
+   "zh-TW": "歌名顏色",
+   "en": "Title color",
+   "ja": "タイトルの色",
+   "ko": "제목 색상"
+  },
+  "themeBuiltIn": {
+   "zh-CN": "主题样式（内置）",
+   "zh-TW": "主題樣式（內建）",
+   "en": "Theme styles (built-in)",
+   "ja": "テーマスタイル（内蔵）",
+   "ko": "테마 스타일 (내장)"
+  },
+  "myTemplates": {
+   "zh-CN": "我的模板",
+   "zh-TW": "我的範本",
+   "en": "My templates",
+   "ja": "マイテンプレート",
+   "ko": "내 템플릿"
+  },
+  "multiTranslate": {
+   "zh-CN": "多语翻译",
+   "zh-TW": "多語翻譯",
+   "en": "Multilingual translation",
+   "ja": "多言語翻訳",
+   "ko": "다국어 번역"
+  },
+  "addPinyin": {
+   "zh-CN": "加拼音",
+   "zh-TW": "加拼音",
+   "en": "Add pinyin",
+   "ja": "ピンインを追加",
+   "ko": "병음 추가"
+  },
+  "targetLang": {
+   "zh-CN": "目标语言（可多选）",
+   "zh-TW": "目標語言（可多選）",
+   "en": "Target languages (multiple allowed)",
+   "ja": "対象言語（複数選択可）",
+   "ko": "대상 언어 (여러 개 선택 가능)"
+  },
+  "addLang": {
+   "zh-CN": "添加语言",
+   "zh-TW": "新增語言",
+   "en": "Add language",
+   "ja": "言語を追加",
+   "ko": "언어 추가"
+  },
+  "pinyinPos": {
+   "zh-CN": "拼音位置",
+   "zh-TW": "拼音位置",
+   "en": "Pinyin position",
+   "ja": "ピンインの位置",
+   "ko": "병음 위치"
+  },
+  "pyBelow": {
+   "zh-CN": "中文行下方一行",
+   "zh-TW": "中文行下方一行",
+   "en": "One line below the Chinese line",
+   "ja": "中国語行の下に1行",
+   "ko": "중국어 행 아래 한 줄"
+  },
+  "pyAbove": {
+   "zh-CN": "中文行上方一行",
+   "zh-TW": "中文行上方一行",
+   "en": "One line above the Chinese line",
+   "ja": "中国語行の上に1行",
+   "ko": "중국어 행 위 한 줄"
+  },
+  "pyParen": {
+   "zh-CN": "行尾括号内",
+   "zh-TW": "行尾括號內",
+   "en": "In parentheses at line end",
+   "ja": "行末の括弧内",
+   "ko": "행 끝 괄호 안"
+  },
+  "toneLabel": {
+   "zh-CN": "声调",
+   "zh-TW": "聲調",
+   "en": "Tone",
+   "ja": "声調",
+   "ko": "성조"
+  },
+  "toneNo": {
+   "zh-CN": "不带声调",
+   "zh-TW": "不帶聲調",
+   "en": "No tones",
+   "ja": "声調なし",
+   "ko": "성조 없음"
+  },
+  "toneYes": {
+   "zh-CN": "带声调",
+   "zh-TW": "帶聲調",
+   "en": "With tones",
+   "ja": "声調あり",
+   "ko": "성조 있음"
+  },
+  "genCompare": {
+   "zh-CN": "生成对照版",
+   "zh-TW": "產生對照版",
+   "en": "Generate comparison",
+   "ja": "対照版を生成",
+   "ko": "대조판 생성"
+  },
+  "saveCurrent": {
+   "zh-CN": "保存当前歌曲",
+   "zh-TW": "儲存目前歌曲",
+   "en": "Save current song",
+   "ja": "現在の曲を保存",
+   "ko": "현재 곡 저장"
+  },
+  "exportLib": {
+   "zh-CN": "导出歌库",
+   "zh-TW": "匯出歌庫",
+   "en": "Export library",
+   "ja": "ライブラリを書き出し",
+   "ko": "라이브러리 내보내기"
+  },
+  "importLib": {
+   "zh-CN": "导入歌库",
+   "zh-TW": "匯入歌庫",
+   "en": "Import library",
+   "ja": "ライブラリを読み込み",
+   "ko": "라이브러리 가져오기"
+  },
+  "delSelCat": {
+   "zh-CN": "删除所选分类",
+   "zh-TW": "刪除所選分類",
+   "en": "Delete selected category",
+   "ja": "選択中のカテゴリを削除",
+   "ko": "선택한 분류 삭제"
+  },
+  "newCat": {
+   "zh-CN": "新建分类",
+   "zh-TW": "新增分類",
+   "en": "New category",
+   "ja": "新規カテゴリ",
+   "ko": "새 분류"
+  },
+  "exportFmt": {
+   "zh-CN": "导出格式",
+   "zh-TW": "匯出格式",
+   "en": "Export format",
+   "ja": "書き出し形式",
+   "ko": "내보내기 형식"
+  },
+  "fmtTxt": {
+   "zh-CN": "txt 文本",
+   "zh-TW": "txt 文字",
+   "en": "txt text",
+   "ja": "txt テキスト",
+   "ko": "txt 텍스트"
+  },
+  "fmtPro": {
+   "zh-CN": ".pro（ProPresenter 7）",
+   "zh-TW": ".pro（ProPresenter 7）",
+   "en": ".pro (ProPresenter 7)",
+   "ja": ".pro（ProPresenter 7）",
+   "ko": ".pro (ProPresenter 7)"
+  },
+  "fmtPro6": {
+   "zh-CN": ".pro6（ProPresenter 6）",
+   "zh-TW": ".pro6（ProPresenter 6）",
+   "en": ".pro6 (ProPresenter 6)",
+   "ja": ".pro6（ProPresenter 6）",
+   "ko": ".pro6 (ProPresenter 6)"
+  },
+  "fmtProbundle": {
+   "zh-CN": ".proBundle（ProPresenter 打包）",
+   "zh-TW": ".proBundle（ProPresenter 打包）",
+   "en": ".proBundle (ProPresenter package)",
+   "ja": ".proBundle（ProPresenter パッケージ）",
+   "ko": ".proBundle (ProPresenter 패키지)"
+  },
+  "pro6ShapeNote": {
+   "zh-CN": "注：.pro6 形状按非官方逆向资料实现，未经 ProPresenter 6 真机导入验证。",
+   "zh-TW": "註：.pro6 形狀按非官方逆向資料實現，未經 ProPresenter 6 真機匯入驗證。",
+   "en": "Note: .pro6 shapes follow an unofficial reverse-engineered spec and have not been verified by importing into ProPresenter 6.",
+   "ja": "注：.pro6 の図形は非公式のリバースエンジニアリング資料に基づいており、ProPresenter 6 への実際のインポートでは未検証です。",
+   "ko": "참고: .pro6 도형은 비공식 리버스 엔지니어링 자료를 기준으로 구현되었으며, ProPresenter 6 실제 가져오기로 검증되지 않았습니다."
+  },
+  "fmtProLatest": {
+   "zh-CN": ".pro 为最新版本格式",
+   "zh-TW": ".pro 為最新版本格式",
+   "en": ".pro is the latest format",
+   "ja": ".pro は最新フォーマットです",
+   "ko": ".pro는 최신 형식입니다"
+  },
+  "copyPagedText": {
+   "zh-CN": "复制分页文本",
+   "zh-TW": "複製分頁文字",
+   "en": "Copy paged text",
+   "ja": "ページ分割テキストをコピー",
+   "ko": "페이지 나눈 텍스트 복사"
+  },
+  "downloadFile": {
+   "zh-CN": "下载文件",
+   "zh-TW": "下載檔案",
+   "en": "Download file",
+   "ja": "ファイルをダウンロード",
+   "ko": "파일 다운로드"
+  },
+  "usageGuide": {
+   "zh-CN": "使用说明",
+   "zh-TW": "使用說明",
+   "en": "User guide",
+   "ja": "使い方",
+   "ko": "사용 설명"
+  },
+  "procGuideTitle": {
+   "zh-CN": "为什么任务管理器里有 4 个进程",
+   "zh-TW": "為什麼工作管理員裡有 4 個處理程序",
+   "en": "Why are there 4 processes in Task Manager?",
+   "ja": "タスクマネージャーにプロセスが 4 つあるのはなぜですか",
+   "ko": "작업 관리자에 프로세스가 4개 있는 이유는 무엇인가요"
+  },
+  "procMain": {
+   "zh-CN": "主进程：负责窗口、菜单、文件、下载和更新。",
+   "zh-TW": "主處理程序：負責視窗、選單、檔案、下載和更新。",
+   "en": "Main process: it manages windows, menus, files, downloads, and updates.",
+   "ja": "メインプロセス：ウィンドウ、メニュー、ファイル、ダウンロード、更新を管理します。",
+   "ko": "메인 프로세스: 창, 메뉴, 파일, 다운로드, 업데이트를 관리합니다."
+  },
+  "procRenderer": {
+   "zh-CN": "渲染进程：工具界面本身，负责歌词编辑、拆页、翻译、拼音、搜索和歌库。",
+   "zh-TW": "轉譯處理程序：工具介面本身，負責歌詞編輯、分頁、翻譯、拼音、搜尋和歌庫。",
+   "en": "Renderer process: the tool interface itself, handling lyric editing, pagination, translation, pinyin, search, and the song library.",
+   "ja": "レンダラープロセス：ツール画面そのもので、歌詞編集、ページ分割、翻訳、ピンイン、検索、歌庫を担当します。",
+   "ko": "렌더러 프로세스: 도구 화면 자체로, 가사 편집, 페이지 나누기, 번역, 병음, 검색, 노래 보관함을 담당합니다."
+  },
+  "procGpu": {
+   "zh-CN": "GPU 进程：专门负责画界面。",
+   "zh-TW": "GPU 處理程序：專門負責繪製介面。",
+   "en": "GPU process: it is dedicated to drawing the interface.",
+   "ja": "GPU プロセス：画面の描画だけを専門に担当します。",
+   "ko": "GPU 프로세스: 화면 그리기를 전문으로 담당합니다."
+  },
+  "procUtility": {
+   "zh-CN": "工具进程：网络服务，专门跑网络收发。",
+   "zh-TW": "工具處理程序：網路服務，專門負責網路收發。",
+   "en": "Utility process: the network service, dedicated to sending and receiving network traffic.",
+   "ja": "ユーティリティプロセス：ネットワークサービスで、ネットワークの送受信だけを専門に担当します。",
+   "ko": "유틸리티 프로세스: 네트워크 서비스로, 네트워크 송수신을 전문으로 담당합니다."
+  },
+  "procHowToMatch": {
+   "zh-CN": "怎么对号：打开任务管理器详细信息页，看命令行：主进程没有 --type；渲染进程是 --type=renderer；GPU 进程是 --type=gpu-process；工具进程是 --type=utility，网络服务那一行还带 --utility-sub-type=network.mojom.NetworkService。",
+   "zh-TW": "如何對號：開啟工作管理員的詳細資料頁，看命令列：主處理程序沒有 --type；轉譯處理程序是 --type=renderer；GPU 處理程序是 --type=gpu-process；工具處理程序是 --type=utility，網路服務那一行還帶 --utility-sub-type=network.mojom.NetworkService。",
+   "en": "How to match them: open the Details tab in Task Manager and look at the command line: the main process has no --type; the renderer process is --type=renderer; the GPU process is --type=gpu-process; the utility process is --type=utility, and the network service line also carries --utility-sub-type=network.mojom.NetworkService.",
+   "ja": "見分け方：タスクマネージャーの詳細ページを開き、コマンドラインを確認します。メインプロセスには --type がありません。レンダラープロセスは --type=renderer、GPU プロセスは --type=gpu-process、ユーティリティプロセスは --type=utility で、ネットワークサービスの行にはさらに --utility-sub-type=network.mojom.NetworkService が付いています。",
+   "ko": "구분 방법: 작업 관리자의 자세히 탭을 열고 명령줄을 확인하세요. 메인 프로세스에는 --type이 없고, 렌더러 프로세스는 --type=renderer, GPU 프로세스는 --type=gpu-process, 유틸리티 프로세스는 --type=utility이며, 네트워크 서비스 행에는 --utility-sub-type=network.mojom.NetworkService도 함께 표시됩니다."
+  },
+  "procNameNote": {
+   "zh-CN": "任务管理器进程页四行不会分别显示这四个名字——进程页四行是同一 exe，名字只能统一成品牌名（打包侧做），分工名字只在工具内说明与详细信息页命令行里可区分。",
+   "zh-TW": "工作管理員處理程序頁的四行不會分別顯示這四個名字——處理程序頁四行是同一個 exe，名字只能統一成品牌名稱（由打包端處理），分工名字只在工具內說明與詳細資料頁命令列裡可區分。",
+   "en": "The four rows on the Task Manager Processes tab will not show these four names separately — the four rows are the same exe, so the name can only be unified as the brand name (done on the packaging side); the role names can only be distinguished in this in-tool explanation and in the command lines on the Details tab.",
+   "ja": "タスクマネージャーのプロセスページの4行に、この4つの名前が別々に表示されることはありません——4行は同じ exe で、名前はブランド名に統一するしかありません（パッケージ側で行います）。役割名は、ツール内の説明と詳細ページのコマンドラインでのみ区別できます。",
+   "ko": "작업 관리자 프로세스 탭의 네 행에는 이 네 가지 이름이 따로 표시되지 않습니다——네 행은 같은 exe이므로 이름은 브랜드 이름으로만 통일할 수 있고(패키징 측에서 처리), 역할 이름은 도구 내 설명과 자세히 탭의 명령줄에서만 구분할 수 있습니다."
+  },
+  "procNormal": {
+   "zh-CN": "这是正常现象，不是多开，也不是残留。",
+   "zh-TW": "這是正常現象，不是多開，也不是殘留。",
+   "en": "This is normal. It is not multiple copies running, and it is not leftovers.",
+   "ja": "これは正常な現象です。複数起動でも、残留でもありません。",
+   "ko": "이는 정상적인 현상입니다. 중복 실행도 아니고, 남은 잔여도 아닙니다."
+  },
+  "procDoNotKillOne": {
+   "zh-CN": "关主窗口，四个一起退，不要单独结束其中某一个：单独结束渲染进程会白屏，单独结束 GPU 进程会花屏。",
+   "zh-TW": "關主視窗，四個會一起退出，不要單獨結束其中某一個：單獨結束轉譯處理程序會白屏，單獨結束 GPU 處理程序會花屏。",
+   "en": "When you close the main window, all four quit together. Do not end just one of them: ending the renderer process alone leaves a blank white screen, and ending the GPU process alone causes garbled display.",
+   "ja": "メインウィンドウを閉じると4つ一緒に終了します。1つだけを個別に終了しないでください。レンダラープロセスだけを終了すると画面が真っ白になり、GPU プロセスだけを終了すると画面が乱れます。",
+   "ko": "기본 창을 닫으면 네 개가 함께 종료됩니다. 그중 하나만 따로 종료하지 마세요. 렌더러 프로세스만 종료하면 흰 화면이 되고, GPU 프로세스만 종료하면 화면이 깨집니다."
+  },
+  "paraStyle": {
+   "zh-CN": "段落样式",
+   "zh-TW": "段落樣式",
+   "en": "Paragraph style",
+   "ja": "段落スタイル",
+   "ko": "문단 스타일"
+  },
+  "applyToPara": {
+   "zh-CN": "应用到整段",
+   "zh-TW": "套用到整段",
+   "en": "Apply to whole section",
+   "ja": "段落全体に適用",
+   "ko": "단락 전체에 적용"
+  },
+  "tplLabel": {
+   "zh-CN": "模板",
+   "zh-TW": "範本",
+   "en": "Template",
+   "ja": "テンプレート",
+   "ko": "템플릿"
+  },
+  "applyTpl": {
+   "zh-CN": "应用模板",
+   "zh-TW": "套用範本",
+   "en": "Apply template",
+   "ja": "テンプレートを適用",
+   "ko": "템플릿 적용"
+  },
+  "clearStyle": {
+   "zh-CN": "清除样式",
+   "zh-TW": "清除樣式",
+   "en": "Clear style",
+   "ja": "スタイルを消去",
+   "ko": "스타일 지우기"
+  },
+  "applyBtn": {
+   "zh-CN": "应用",
+   "zh-TW": "套用",
+   "en": "Apply",
+   "ja": "適用",
+   "ko": "적용"
+  },
+  "deleteBtn": {
+   "zh-CN": "删除",
+   "zh-TW": "刪除",
+   "en": "Delete",
+   "ja": "削除",
+   "ko": "삭제"
+  },
+  "clearParaStyle": {
+   "zh-CN": "清除段落样式",
+   "zh-TW": "清除段落樣式",
+   "en": "Clear paragraph style",
+   "ja": "段落スタイルを消去",
+   "ko": "문단 스타일 지우기"
+  },
+  "doneBtn": {
+   "zh-CN": "完成",
+   "zh-TW": "完成",
+   "en": "Done",
+   "ja": "完了",
+   "ko": "완료"
+  },
+  "prevPage": {
+   "zh-CN": "上一页",
+   "zh-TW": "上一頁",
+   "en": "Previous page",
+   "ja": "前のページ",
+   "ko": "이전 페이지"
+  },
+  "nextPage": {
+   "zh-CN": "下一页",
+   "zh-TW": "下一頁",
+   "en": "Next page",
+   "ja": "次のページ",
+   "ko": "다음 페이지"
+  },
+  "installApp": {
+   "zh-CN": "安装应用",
+   "zh-TW": "安裝應用程式",
+   "en": "Install app",
+   "ja": "アプリをインストール",
+   "ko": "앱 설치"
+  },
+  "defaultStyle": {
+   "zh-CN": "默认样式",
+   "zh-TW": "預設樣式",
+   "en": "Default style",
+   "ja": "既定のスタイル",
+   "ko": "기본 스타일"
+  },
+  "defaultTitleStyle": {
+   "zh-CN": "默认（用上面的歌名样式）",
+   "zh-TW": "預設（使用上面的歌名樣式）",
+   "en": "Default (use the title style above)",
+   "ja": "既定（上のタイトルスタイルを使用）",
+   "ko": "기본값 (위의 제목 스타일 사용)"
+  },
+  "sourceLabel": {
+   "zh-CN": "来源：",
+   "zh-TW": "來源：",
+   "en": "Source: ",
+   "ja": "出典：",
+   "ko": "출처: "
+  },
+  "allCats": {
+   "zh-CN": "全部分类",
+   "zh-TW": "全部分類",
+   "en": "All categories",
+   "ja": "すべてのカテゴリ",
+   "ko": "모든 분류"
+  },
+  "themeSuffix": {
+   "zh-CN": "",
+   "zh-TW": "",
+   "en": " Theme",
+   "ja": " テーマ",
+   "ko": " 테마"
+  },
+  "themeAppliedPrefix": {
+   "zh-CN": "套用后字号：",
+   "zh-TW": "套用後字號：",
+   "en": "Applied sizes: ",
+   "ja": "適用後のサイズ：",
+   "ko": "적용 후 크기: "
+  },
+  "themeAppliedMain": {
+   "zh-CN": "原文 ",
+   "zh-TW": "原文 ",
+   "en": "main ",
+   "ja": "原文 ",
+   "ko": "원문 "
+  },
+  "themeAppliedTrans": {
+   "zh-CN": "译文 ",
+   "zh-TW": "譯文 ",
+   "en": "translation ",
+   "ja": "訳文 ",
+   "ko": "번역 "
+  },
+  "themeAppliedPinyin": {
+   "zh-CN": "拼音 ",
+   "zh-TW": "拼音 ",
+   "en": "pinyin ",
+   "ja": "ピンイン ",
+   "ko": "병음 "
+  },
+  "themeScaledNote": {
+   "zh-CN": "原字号偏小，已按比例放大保可读",
+   "zh-TW": "原字號偏小，已按比例放大保可讀",
+   "en": "small base size, scaled up for readability",
+   "ja": "元のサイズが小さいため、可読性のため拡大",
+   "ko": "기본 크기가 작아 가독성을 위해 확대"
+  },
+  "themeTagLabel": {
+   "zh-CN": "主题：",
+   "zh-TW": "主題：",
+   "en": "Theme: ",
+   "ja": "テーマ：",
+   "ko": "테마: "
+  },
+  "pvZoom": {
+   "zh-CN": "全屏预览",
+   "zh-TW": "全螢幕預覽",
+   "en": "Fullscreen",
+   "ja": "全画面",
+   "ko": "전체 화면"
+  },
+  "pvDemo": {
+   "zh-CN": "▶ 演示",
+   "zh-TW": "▶ 演示",
+   "en": "▶ Present",
+   "ja": "▶ プレゼン",
+   "ko": "▶ 프레젠테이션"
+  },
+  "pvDemoSetup": {
+   "zh-CN": "输出设置",
+   "zh-TW": "輸出設定",
+   "en": "Output settings",
+   "ja": "出力設定",
+   "ko": "출력 설정"
+  },
+  "demoSetupTitle": {
+   "zh-CN": "演示输出设置",
+   "zh-TW": "演示輸出設定",
+   "en": "Presentation output",
+   "ja": "プレゼン出力設定",
+   "ko": "프레젠테이션 출력 설정"
+  },
+  "demoDisplay": {
+   "zh-CN": "输出屏幕",
+   "zh-TW": "輸出螢幕",
+   "en": "Output display",
+   "ja": "出力ディスプレイ",
+   "ko": "출력 화면"
+  },
+  "demoDisplayMain": {
+   "zh-CN": "主显示器",
+   "zh-TW": "主螢幕",
+   "en": "Main display",
+   "ja": "メインディスプレイ",
+   "ko": "주 화면"
+  },
+  "demoDisplayPrimary": {
+   "zh-CN": "主",
+   "zh-TW": "主",
+   "en": "primary",
+   "ja": "メイン",
+   "ko": "주"
+  },
+  "demoWebSingle": {
+   "zh-CN": "仅当前屏幕",
+   "zh-TW": "僅目前螢幕",
+   "en": "current screen only",
+   "ja": "現在の画面のみ",
+   "ko": "현재 화면만"
+  },
+  "demoFullscreen": {
+   "zh-CN": "全屏",
+   "zh-TW": "全螢幕",
+   "en": "Fullscreen",
+   "ja": "全画面",
+   "ko": "전체 화면"
+  },
+  "demoRememberLabel": {
+   "zh-CN": "记住选择",
+   "zh-TW": "記住選擇",
+   "en": "Remember choice",
+   "ja": "選択を記憶",
+   "ko": "선택 기억"
+  },
+  "demoRemember": {
+   "zh-CN": "下次直接演示",
+   "zh-TW": "下次直接演示",
+   "en": "Present directly next time",
+   "ja": "次回は直接プレゼン",
+   "ko": "다음부터 바로 프레젠테이션"
+  },
+  "demoSetupHintDesk": {
+   "zh-CN": "首次使用请先选输出屏幕；多显示器时演示窗会开在所选屏幕上。",
+   "zh-TW": "首次使用請先選輸出螢幕；多螢幕時演示視窗會開在所選螢幕上。",
+   "en": "Choose the output display first; with multiple displays the presentation opens on the selected one.",
+   "ja": "初回は出力ディスプレイを選んでください。複数ディスプレイの場合、選択した画面に表示されます。",
+   "ko": "처음에는 출력 화면을 선택하세요. 여러 화면이 있으면 선택한 화면에 표시됩니다."
+  },
+  "demoSetupHintWeb": {
+   "zh-CN": "网页版只支持当前屏幕，演示窗打开后请手动拖到投影屏，再按 F11 全屏。",
+   "zh-TW": "網頁版僅支援目前螢幕，演示視窗開啟後請手動拖到投影螢幕，再按 F11 全螢幕。",
+   "en": "Web version supports the current screen only; drag the presentation window to the projector screen, then press F11 for fullscreen.",
+   "ja": "ウェブ版は現在の画面のみ対応です。プレゼン画面を開いたらプロジェクター画面へドラッグし、F11で全画面にしてください。",
+   "ko": "웹 버전은 현재 화면만 지원합니다. 프레젠테이션 창을 프로젝터 화면으로 드래그한 뒤 F11을 눌러 전체 화면으로 하세요."
+  },
+  "demoStart": {
+   "zh-CN": "开始演示",
+   "zh-TW": "開始演示",
+   "en": "Start presenting",
+   "ja": "プレゼンを開始",
+   "ko": "프레젠테이션 시작"
+  },
+  "demoCancel": {
+   "zh-CN": "取消",
+   "zh-TW": "取消",
+   "en": "Cancel",
+   "ja": "キャンセル",
+   "ko": "취소"
+  },
+  "demoOpenFailed": {
+   "zh-CN": "演示窗打不开，请重试",
+   "zh-TW": "演示視窗打不開，請重試",
+   "en": "Could not open the presentation window, please retry",
+   "ja": "プレゼン画面を開けませんでした。もう一度お試しください",
+   "ko": "프레젠테이션 창을 열 수 없습니다. 다시 시도하세요"
+  },
+  "demoPopupBlocked": {
+   "zh-CN": "浏览器拦截了演示窗口，请允许弹窗后重试",
+   "zh-TW": "瀏覽器攔截了演示視窗，請允許彈窗後重試",
+   "en": "The browser blocked the presentation window; allow pop-ups and retry",
+   "ja": "ブラウザーがプレゼン画面をブロックしました。ポップアップを許可して再試行してください",
+   "ko": "브라우저가 프레젠테이션 창을 차단했습니다. 팝업을 허용하고 다시 시도하세요"
+  },
+  "pvEdit": {
+   "zh-CN": "编辑",
+   "zh-TW": "編輯",
+   "en": "Edit",
+   "ja": "編集",
+   "ko": "편집"
+  },
+  "pvDup": {
+   "zh-CN": "复制",
+   "zh-TW": "複製",
+   "en": "Duplicate",
+   "ja": "複製",
+   "ko": "복사"
+  },
+  "pvDel": {
+   "zh-CN": "删除",
+   "zh-TW": "刪除",
+   "en": "Delete",
+   "ja": "削除",
+   "ko": "삭제"
+  },
+  "pvRename": {
+   "zh-CN": "重命名",
+   "zh-TW": "重新命名",
+   "en": "Rename",
+   "ja": "名前を変更",
+   "ko": "이름 바꾸기"
+  },
+  "pvBatchApply": {
+   "zh-CN": "应用到选中页",
+   "zh-TW": "套用到選取頁面",
+   "en": "Apply to selected",
+   "ja": "選択したページに適用",
+   "ko": "선택한 페이지에 적용"
+  },
+  "pvBatchClear": {
+   "zh-CN": "清除选择",
+   "zh-TW": "清除選擇",
+   "en": "Clear selection",
+   "ja": "選択を解除",
+   "ko": "선택 해제"
+  },
+  "pvBatchSelPre": {
+   "zh-CN": "已选",
+   "zh-TW": "已選",
+   "en": "Selected",
+   "ja": "選択中",
+   "ko": "선택한"
+  },
+  "pvBatchSelPost": {
+   "zh-CN": "页",
+   "zh-TW": "頁",
+   "en": "pages",
+   "ja": "ページ",
+   "ko": "페이지"
+  },
+  "pvAddPage": {
+   "zh-CN": "新增页",
+   "zh-TW": "新增頁",
+   "en": "Add page",
+   "ja": "ページを追加",
+   "ko": "페이지 추가"
+  },
+  "pvNewPage": {
+   "zh-CN": "新增页",
+   "zh-TW": "新增頁",
+   "en": "New page",
+   "ja": "新しいページ",
+   "ko": "새 페이지"
+  },
+  "pvBlankPh": {
+   "zh-CN": "在此输入歌词，每行一页行，输完点别处或按回车确认",
+   "zh-TW": "在此輸入歌詞，每行一頁行，輸完點別處或按 Enter 確認",
+   "en": "Type lyrics here, one line per row. Click elsewhere or press Enter when done.",
+   "ja": "ここに歌詞を入力してください。1行が1行分です。終わったら他の場所をクリックするか Enter を押してください。",
+   "ko": "여기에 가사를 입력하세요. 한 줄이 한 행입니다. 끝나면 다른 곳을 클릭하거나 Enter를 누르세요."
+  },
+  "pageThemeAria": {
+   "zh-CN": "这一页的主题样式",
+   "zh-TW": "這一頁的主題樣式",
+   "en": "Theme style for this slide",
+   "ja": "このスライドのテーマスタイル",
+   "ko": "이 슬라이드의 테마 스타일"
+  },
+  "themeLegendMain": {
+   "zh-CN": "主的爱长阔高深",
+   "zh-TW": "主的愛長闊高深",
+   "en": "Amazing grace, how sweet the sound",
+   "ja": "主の愛は広く深い",
+   "ko": "주의 사랑은 넓고 깊다"
+  },
+  "themeLegendTrans": {
+   "zh-CN": "The love of the Lord is wide and deep",
+   "zh-TW": "The love of the Lord is wide and deep",
+   "en": "The love of the Lord is wide and deep",
+   "ja": "The love of the Lord is wide and deep",
+   "ko": "The love of the Lord is wide and deep"
+  },
+  "themeLegendPinyin": {
+   "zh-CN": "zhu de ai chang kuo gao shen",
+   "zh-TW": "zhu de ai chang kuo gao shen",
+   "en": "zhu de ai chang kuo gao shen",
+   "ja": "zhu de ai chang kuo gao shen",
+   "ko": "zhu de ai chang kuo gao shen"
+  },
+  "themeLegendAria": {
+   "zh-CN": "主题预览：",
+   "zh-TW": "主題預覽：",
+   "en": "Theme preview: ",
+   "ja": "テーマプレビュー：",
+   "ko": "테마 미리보기: "
+  },
+  "aiFirst": {
+   "zh-CN": "AI 优先（翻译／拼音先走 AI）",
+   "zh-TW": "AI 優先（翻譯／拼音先走 AI）",
+   "en": "AI first (translation / pinyin via AI first)",
+   "ja": "AI 優先（翻訳・ピンインは AI を優先）",
+   "ko": "AI 우선 (번역·병음은 AI 우선)"
+  },
+  "aiModel": {
+   "zh-CN": "AI 模型",
+   "zh-TW": "AI 模型",
+   "en": "AI model",
+   "ja": "AI モデル",
+   "ko": "AI 모델"
+  },
+  "aiCustomModel": {
+   "zh-CN": "自定义模型（填了就用它）",
+   "zh-TW": "自訂模型（填了就用它）",
+   "en": "Custom model (used when filled)",
+   "ja": "カスタムモデル（入力すればそれを使用）",
+   "ko": "사용자 지정 모델 (입력하면 사용)"
+  },
+  "aiKeyRow": {
+   "zh-CN": "AI 提供方密钥",
+   "zh-TW": "AI 供應方金鑰",
+   "en": "AI provider key",
+   "ja": "AI プロバイダーのキー",
+   "ko": "AI 제공업체 키"
+  },
+  "aiTutorial": {
+   "zh-CN": "接入教程",
+   "zh-TW": "接取教學",
+   "en": "Setup guide",
+   "ja": "接続ガイド",
+   "ko": "연결 안내"
+  },
+  "aiWebMatch": {
+   "zh-CN": "联网匹配现成译文",
+   "zh-TW": "連網比對現成譯文",
+   "en": "Match published translations online",
+   "ja": "公開済みの訳文をオンラインで照合",
+   "ko": "온라인에서 기존 번역 찾기"
+  },
+  "aiApplyMatch": {
+   "zh-CN": "套用该候选为译文",
+   "zh-TW": "套用該候選為譯文",
+   "en": "Apply this candidate as translation",
+   "ja": "この候補を訳文として適用",
+   "ko": "이 후보를 번역으로 적용"
+  },
+  "exportProTheme": {
+   "zh-CN": "导出 .proTheme",
+   "zh-TW": "匯出 .proTheme",
+   "en": "Export .proTheme",
+   "ja": ".proTheme を書き出し",
+   "ko": ".proTheme 내보내기"
+  },
+  "paraScope": {
+   "zh-CN": "适用范围",
+   "zh-TW": "適用範圍",
+   "en": "Applies to",
+   "ja": "適用範囲",
+   "ko": "적용 범위"
+  },
+  "scopeAll": {
+   "zh-CN": "整段（全部语言）",
+   "zh-TW": "整段（全部語言）",
+   "en": "Whole section (all languages)",
+   "ja": "段落全体（すべての言語）",
+   "ko": "단락 전체 (모든 언어)"
+  },
+  "scopeLang": {
+   "zh-CN": "仅此语言",
+   "zh-TW": "僅此語言",
+   "en": "This language only",
+   "ja": "この言語のみ",
+   "ko": "이 언어만"
+  },
+  "catParent": {
+   "zh-CN": "放在哪个分类下（空为顶级）",
+   "zh-TW": "放在哪個分類下（空為頂級）",
+   "en": "Parent category (empty = top level)",
+   "ja": "親カテゴリ（空＝最上位）",
+   "ko": "상위 분류 (비어 있으면 최상위)"
+  },
+  "renameCat": {
+   "zh-CN": "改名所选分类",
+   "zh-TW": "更名所選分類",
+   "en": "Rename selected category",
+   "ja": "選択中のカテゴリ名を変更",
+   "ko": "선택한 분류 이름 바꾸기"
+  },
+  "treeTitle": {
+   "zh-CN": "分类树（点改名／加子分类／删除）",
+   "zh-TW": "分類樹（點更名／加子分類／刪除）",
+   "en": "Category tree (rename / add child / delete)",
+   "ja": "カテゴリツリー（名前変更／子を追加／削除）",
+   "ko": "분류 트리 (이름 바꾸기 / 하위 추가 / 삭제)"
+  },
+  "addChild": {
+   "zh-CN": "加子分类",
+   "zh-TW": "加子分類",
+   "en": "Add child",
+   "ja": "子を追加",
+   "ko": "하위 추가"
+  },
+  "uiLangLabel": {
+   "zh-CN": "界面语言",
+   "zh-TW": "介面語言",
+   "en": "Interface language",
+   "ja": "表示言語",
+   "ko": "인터페이스 언어"
+  },
+  "impThemeTitle": {
+   "zh-CN": "导入 .proTheme 文字样式",
+   "zh-TW": "匯入 .proTheme 文字樣式",
+   "en": "Import .proTheme text styles",
+   "ja": ".proTheme テキストスタイルのインポート",
+   "ko": ".proTheme 텍스트 스타일 가져오기"
+  },
+  "impThemeHint": {
+   "zh-CN": "只导入文字样式：字体、字号、颜色、加粗、斜体、对齐、行距、描边、阴影；不导入位置、背景、形状。导入的样式与内置主题一样按页指定，个体改动优先。",
+   "zh-TW": "只匯入文字樣式：字體、字號、顏色、粗體、斜體、對齊、行距、描邊、陰影；不匯入位置、背景、形狀。匯入的樣式與內建主題一樣按頁指定，個別改動優先。",
+   "en": "Only text styles are imported: font, size, color, bold, italic, alignment, line spacing, stroke, and shadow. Position, background, and shapes are not imported. Imported styles can be assigned per page like built-in themes, and per-item edits still win.",
+   "ja": "テキストスタイルのみをインポートします：フォント、サイズ、色、太字、斜体、配置、行間、縁取り、影。位置、背景、形状はインポートしません。インポートしたスタイルは内蔵テーマと同じくページごとに指定でき、個別の変更が優先されます。",
+   "ko": "텍스트 스타일만 가져옵니다: 글꼴, 크기, 색상, 굵게, 기울임, 정렬, 줄 간격, 외곽선, 그림자. 위치, 배경, 도형은 가져오지 않습니다. 가져온 스타일은 내장 테마와 마찬가지로 페이지별로 지정할 수 있으며, 개별 변경이 우선합니다."
+  },
+  "impThemePickFile": {
+   "zh-CN": "选择 .proTheme 文件",
+   "zh-TW": "選擇 .proTheme 檔案",
+   "en": "Choose a .proTheme file",
+   "ja": ".proTheme ファイルを選択",
+   "ko": ".proTheme 파일 선택"
+  },
+  "impThemeCandidates": {
+   "zh-CN": "选择要导入的样式",
+   "zh-TW": "選擇要匯入的樣式",
+   "en": "Choose a style to import",
+   "ja": "インポートするスタイルを選択",
+   "ko": "가져올 스타일 선택"
+  },
+  "impThemeNameLabel": {
+   "zh-CN": "样式名",
+   "zh-TW": "樣式名",
+   "en": "Style name",
+   "ja": "スタイル名",
+   "ko": "스타일 이름"
+  },
+  "impThemeSave": {
+   "zh-CN": "保存导入样式",
+   "zh-TW": "儲存匯入樣式",
+   "en": "Save imported style",
+   "ja": "インポートしたスタイルを保存",
+   "ko": "가져온 스타일 저장"
+  },
+  "impThemeSaved": {
+   "zh-CN": "已导入主题样式",
+   "zh-TW": "已匯入主題樣式",
+   "en": "Imported theme style",
+   "ja": "テーマスタイルをインポートしました",
+   "ko": "테마 스타일을 가져왔습니다"
+  },
+  "impThemeDeleted": {
+   "zh-CN": "已删除导入样式",
+   "zh-TW": "已刪除匯入樣式",
+   "en": "Imported style deleted",
+   "ja": "インポートしたスタイルを削除しました",
+   "ko": "가져온 스타일을 삭제했습니다"
+  },
+  "impThemeNoDoc": {
+   "zh-CN": "包里没有 Theme 文档",
+   "zh-TW": "套件裡沒有 Theme 文件",
+   "en": "No Theme document in this package",
+   "ja": "パッケージに Theme ドキュメントがありません",
+   "ko": "패키지에 Theme 문서가 없습니다"
+  },
+  "impThemeBadFile": {
+   "zh-CN": "不是可用的 .proTheme 文件",
+   "zh-TW": "不是可用的 .proTheme 檔案",
+   "en": "Not a usable .proTheme file",
+   "ja": "使用可能な .proTheme ファイルではありません",
+   "ko": "사용할 수 있는 .proTheme 파일이 아닙니다"
+  },
+  "impThemeNoLyrics": {
+   "zh-CN": "该主题没有可导入的歌词样式",
+   "zh-TW": "該主題沒有可匯入的歌詞樣式",
+   "en": "This theme has no lyric style to import",
+   "ja": "このテーマにはインポート可能な歌詞スタイルがありません",
+   "ko": "이 테마에는 가져올 수 있는 가사 스타일이 없습니다"
+  },
+  "impThemeNoDecompress": {
+   "zh-CN": "浏览器不支持解压此文件",
+   "zh-TW": "瀏覽器不支援解壓此檔案",
+   "en": "This browser cannot decompress this file",
+   "ja": "このブラウザではこのファイルを解凍できません",
+   "ko": "이 브라우저에서는 이 파일의 압축을 풀 수 없습니다"
+  },
+  "impThemeImported": {
+   "zh-CN": "导入的样式",
+   "zh-TW": "匯入的樣式",
+   "en": "Imported styles",
+   "ja": "インポートしたスタイル",
+   "ko": "가져온 스타일"
+  },
+  "impThemeDefaultMain": {
+   "zh-CN": "默认选中主歌词（字号最大、描边最粗）",
+   "zh-TW": "預設選取主歌詞（字號最大、描邊最粗）",
+   "en": "Main lyric style is selected by default (largest size, thickest stroke)",
+   "ja": "主歌詞が既定で選択されます（最大サイズ・最太の縁取り）",
+   "ko": "기본적으로 주 가사 스타일이 선택됩니다(가장 큰 크기, 가장 두꺼운 외곽선)"
+  },
+  "tq17LayoutBtn": {
+   "zh-CN": "版式",
+   "zh-TW": "版式",
+   "en": "Layout",
+   "ja": "レイアウト",
+   "ko": "레이아웃"
+  },
+  "tq17LayoutTitle": {
+   "zh-CN": "幻灯片版式：形状与文本框",
+   "zh-TW": "投影片版式：形狀與文字框",
+   "en": "Slide layout: shapes & text boxes",
+   "ja": "スライドレイアウト：図形とテキストボックス",
+   "ko": "슬라이드 레이아웃: 도형과 텍스트 상자"
+  },
+  "tq17ShapeList": {
+   "zh-CN": "形状",
+   "zh-TW": "形狀",
+   "en": "Shapes",
+   "ja": "図形",
+   "ko": "도형"
+  },
+  "tq17BoxList": {
+   "zh-CN": "文本框",
+   "zh-TW": "文字框",
+   "en": "Text boxes",
+   "ja": "テキストボックス",
+   "ko": "텍스트 상자"
+  },
+  "tq17AddShape": {
+   "zh-CN": "添加形状",
+   "zh-TW": "新增形狀",
+   "en": "Add shape",
+   "ja": "図形を追加",
+   "ko": "도형 추가"
+  },
+  "tq17AddBox": {
+   "zh-CN": "添加文本框",
+   "zh-TW": "新增文字框",
+   "en": "Add text box",
+   "ja": "テキストボックスを追加",
+   "ko": "텍스트 상자 추가"
+  },
+  "tq17Del": {
+   "zh-CN": "删除",
+   "zh-TW": "刪除",
+   "en": "Delete",
+   "ja": "削除",
+   "ko": "삭제"
+  },
+  "tq17Dup": {
+   "zh-CN": "复制",
+   "zh-TW": "複製",
+   "en": "Duplicate",
+   "ja": "複製",
+   "ko": "복제"
+  },
+  "tq17MoveUp": {
+   "zh-CN": "上移一层",
+   "zh-TW": "上移一層",
+   "en": "Bring forward",
+   "ja": "手前に移動",
+   "ko": "앞으로 이동"
+  },
+  "tq17MoveDown": {
+   "zh-CN": "下移一层",
+   "zh-TW": "下移一層",
+   "en": "Send backward",
+   "ja": "奥に移動",
+   "ko": "뒤로 이동"
+  },
+  "tq17Preset": {
+   "zh-CN": "预设位置组",
+   "zh-TW": "預設位置組",
+   "en": "Preset group",
+   "ja": "プリセット位置グループ",
+   "ko": "프리셋 위치 그룹"
+  },
+  "tq17ApplyPreset": {
+   "zh-CN": "应用预设",
+   "zh-TW": "套用預設",
+   "en": "Apply preset",
+   "ja": "プリセットを適用",
+   "ko": "프리셋 적용"
+  },
+  "tq17SaveLayout": {
+   "zh-CN": "保存版式",
+   "zh-TW": "儲存版式",
+   "en": "Save layout",
+   "ja": "レイアウトを保存",
+   "ko": "레이아웃 저장"
+  },
+  "tq17Cancel": {
+   "zh-CN": "取消",
+   "zh-TW": "取消",
+   "en": "Cancel",
+   "ja": "キャンセル",
+   "ko": "취소"
+  },
+  "tq17Capacity": {
+   "zh-CN": "最多可放",
+   "zh-TW": "最多可放",
+   "en": "Max fits",
+   "ja": "最大収容",
+   "ko": "최대 수용"
+  },
+  "tq17CapLine": {
+   "zh-CN": "行",
+   "zh-TW": "行",
+   "en": " lines",
+   "ja": "行",
+   "ko": "행"
+  },
+  "tq17CapChar": {
+   "zh-CN": "字",
+   "zh-TW": "字",
+   "en": " chars",
+   "ja": "字",
+   "ko": "자"
+  },
+  "tq17RoleOrig": {
+   "zh-CN": "原文",
+   "zh-TW": "原文",
+   "en": "Original",
+   "ja": "原文",
+   "ko": "원문"
+  },
+  "tq17RoleTrans": {
+   "zh-CN": "译文",
+   "zh-TW": "譯文",
+   "en": "Translation",
+   "ja": "訳文",
+   "ko": "번역문"
+  },
+  "tq17RolePy": {
+   "zh-CN": "拼音",
+   "zh-TW": "拼音",
+   "en": "Pinyin",
+   "ja": "ピンイン",
+   "ko": "병음"
+  },
+  "tq17RoleTitle": {
+   "zh-CN": "歌名页",
+   "zh-TW": "歌名頁",
+   "en": "Title slide",
+   "ja": "タイトル",
+   "ko": "제목 슬라이드"
+  },
+  "tq17GroupLyric": {
+   "zh-CN": "歌词分页",
+   "zh-TW": "歌詞分頁",
+   "en": "Lyric slides",
+   "ja": "歌詞スライド",
+   "ko": "가사 슬라이드"
+  },
+  "tq17GroupTitle": {
+   "zh-CN": "歌名页",
+   "zh-TW": "歌名頁",
+   "en": "Title slide",
+   "ja": "タイトル",
+   "ko": "제목 슬라이드"
+  },
+  "tq17GroupOrig": {
+   "zh-CN": "原文",
+   "zh-TW": "原文",
+   "en": "Original only",
+   "ja": "原文のみ",
+   "ko": "원문만"
+  },
+  "tq17GroupOrigTrans": {
+   "zh-CN": "原文+多语翻译",
+   "zh-TW": "原文+多語翻譯",
+   "en": "Original + translations",
+   "ja": "原文＋翻訳",
+   "ko": "원문＋번역"
+  },
+  "tq17GroupOrigTransPy": {
+   "zh-CN": "原文+多语翻译+拼音",
+   "zh-TW": "原文+多語翻譯+拼音",
+   "en": "Original + translations + pinyin",
+   "ja": "原文＋翻訳＋ピンイン",
+   "ko": "원문＋번역＋병음"
+  },
+  "tq17KindRect": {
+   "zh-CN": "矩形",
+   "zh-TW": "矩形",
+   "en": "Rectangle",
+   "ja": "矩形",
+   "ko": "직사각형"
+  },
+  "tq17KindLine": {
+   "zh-CN": "直线",
+   "zh-TW": "直線",
+   "en": "Line",
+   "ja": "直線",
+   "ko": "직선"
+  },
+  "tq17KindVbar": {
+   "zh-CN": "竖条",
+   "zh-TW": "豎條",
+   "en": "Vertical bar",
+   "ja": "縦バー",
+   "ko": "세로 막대"
+  },
+  "tq17KindCircle": {
+   "zh-CN": "圆",
+   "zh-TW": "圓",
+   "en": "Circle",
+   "ja": "円",
+   "ko": "원"
+  },
+  "tq17KindDiamond": {
+   "zh-CN": "菱形",
+   "zh-TW": "菱形",
+   "en": "Diamond",
+   "ja": "菱形",
+   "ko": "마름모"
+  },
+  "tq17KindFrame": {
+   "zh-CN": "框",
+   "zh-TW": "框",
+   "en": "Frame",
+   "ja": "フレーム",
+   "ko": "프레임"
+  },
+  "tq17DragHint": {
+   "zh-CN": "拖动文本框可改位置，松手即保存",
+   "zh-TW": "拖曳文字框可改位置，放開即儲存",
+   "en": "Drag a text box to move it; position saves on release",
+   "ja": "テキストボックスをドラッグで移動、離すと保存",
+   "ko": "텍스트 상자를 드래그해 이동하면 놓을 때 저장"
+  },
+  "tq17LayoutSaved": {
+   "zh-CN": "版式已保存",
+   "zh-TW": "版式已儲存",
+   "en": "Layout saved",
+   "ja": "レイアウトを保存しました",
+   "ko": "레이아웃 저장됨"
+  },
+  "tq17NoLayout": {
+   "zh-CN": "这一页没有可导入的版式（无形状或多文本框）",
+   "zh-TW": "這一頁沒有可匯入的版式（無形狀或多文字框）",
+   "en": "This slide has no layout to import (no shapes or multiple text boxes)",
+   "ja": "このスライドには読み込むレイアウトがありません（図形や複数テキストボックスなし）",
+   "ko": "이 슬라이드에는 가져올 레이아웃이 없습니다(도형이나 복수 텍스트 상자 없음)"
+  },
+  "tq17ImportLayout": {
+   "zh-CN": "导入所选页的版式",
+   "zh-TW": "匯入所選頁的版式",
+   "en": "Import selected slide layout",
+   "ja": "選択スライドのレイアウトを読み込む",
+   "ko": "선택한 슬라이드 레이아웃 가져오기"
+  },
+  "tq17ImportLayoutHint": {
+   "zh-CN": "版式按所选 slide 保存：形状与多文本框位置随导入主题选用；背景与媒体元素不导入",
+   "zh-TW": "版式按所選投影片儲存：形狀與多文字框位置隨匯入主題選用；背景與媒體元素不匯入",
+   "en": "Layout is saved for the selected slide: shapes and multi-box positions follow the imported theme; background and media elements are not imported",
+   "ja": "レイアウトは選択スライド用に保存されます。図形と複数テキストボックスの位置は取り込んだテーマとともに使われます。背景とメディアは取り込みません",
+   "ko": "레이아웃은 선택한 슬라이드용으로 저장됩니다. 도형과 복수 텍스트 상자 위치는 가져온 테마와 함께 사용됩니다. 배경과 미디어는 가져오지 않습니다"
+  },
+  "tq17SizeFloorNote": {
+   "zh-CN": "提醒：预设要求原文不低于48pt、译文36pt、拼音24pt，原文行距不低于1.0；当前值仅作提醒，不会强制改回",
+   "zh-TW": "提醒：預設要求原文不低於48pt、譯文36pt、拼音24pt，原文行距不低於1.0；目前值僅作提醒，不會強制改回",
+   "en": "Note: presets require original 48pt+, translation 36pt+, pinyin 24pt+, original line spacing 1.0+; this is a reminder only and will not force your value back",
+   "ja": "注意：プリセットは原文48pt以上、訳文36pt以上、ピンイン24pt以上、原文行間1.0以上を要求します。これは注意のみで、値を強制的に戻しません",
+   "ko": "알림: 프리셋은 원문 48pt 이상, 번역문 36pt 이상, 병음 24pt 이상, 원문 줄 간격 1.0 이상을 요구합니다. 알림일 뿐 값을 강제로 되돌리지 않습니다"
+  },
+  "tq17FillScreen": {
+   "zh-CN": "按框高铺满",
+   "zh-TW": "按框高鋪滿",
+   "en": "Fill by box height",
+   "ja": "枠の高さでいっぱいにする",
+   "ko": "상자 높이로 채우기"
+  },
+  "tq17FldRole": {
+   "zh-CN": "语行",
+   "zh-TW": "語行",
+   "en": "Lines",
+   "ja": "行",
+   "ko": "행"
+  },
+  "tq17FldName": {
+   "zh-CN": "名字",
+   "zh-TW": "名字",
+   "en": "Name",
+   "ja": "名前",
+   "ko": "이름"
+  },
+  "tq17FldX": {
+   "zh-CN": "X",
+   "zh-TW": "X",
+   "en": "X",
+   "ja": "X",
+   "ko": "X"
+  },
+  "tq17FldY": {
+   "zh-CN": "Y",
+   "zh-TW": "Y",
+   "en": "Y",
+   "ja": "Y",
+   "ko": "Y"
+  },
+  "tq17FldW": {
+   "zh-CN": "W",
+   "zh-TW": "W",
+   "en": "W",
+   "ja": "W",
+   "ko": "W"
+  },
+  "tq17FldH": {
+   "zh-CN": "H",
+   "zh-TW": "H",
+   "en": "H",
+   "ja": "H",
+   "ko": "H"
+  },
+  "tq17FldRot": {
+   "zh-CN": "旋转角",
+   "zh-TW": "旋轉角",
+   "en": "Rotation",
+   "ja": "回転角",
+   "ko": "회전각"
+  },
+  "tq17FldFill": {
+   "zh-CN": "填充色",
+   "zh-TW": "填滿色",
+   "en": "Fill color",
+   "ja": "塗り色",
+   "ko": "채우기 색"
+  },
+  "tq17FldAlpha": {
+   "zh-CN": "不透明度",
+   "zh-TW": "不透明度",
+   "en": "Opacity",
+   "ja": "不透明度",
+   "ko": "불투명도"
+  },
+  "tq17FldFillOn": {
+   "zh-CN": "填充开关",
+   "zh-TW": "填滿開關",
+   "en": "Fill on",
+   "ja": "塗り有効",
+   "ko": "채우기 켜기"
+  },
+  "tq17FldStrokeOn": {
+   "zh-CN": "框边开关",
+   "zh-TW": "框邊開關",
+   "en": "Border on",
+   "ja": "枠線有効",
+   "ko": "테두리 켜기"
+  },
+  "tq17FldStrokeW": {
+   "zh-CN": "描边宽",
+   "zh-TW": "描邊寬",
+   "en": "Border width",
+   "ja": "枠線幅",
+   "ko": "테두리 너비"
+  },
+  "tq17FldStrokeColor": {
+   "zh-CN": "描边色",
+   "zh-TW": "描邊色",
+   "en": "Border color",
+   "ja": "枠線色",
+   "ko": "테두리 색"
+  },
+  "tq17FldCorner": {
+   "zh-CN": "圆角",
+   "zh-TW": "圓角",
+   "en": "Corner radius",
+   "ja": "角丸",
+   "ko": "모서리 반경"
+  },
+  "tq17FldSize": {
+   "zh-CN": "字号",
+   "zh-TW": "字號",
+   "en": "Font size",
+   "ja": "フォントサイズ",
+   "ko": "글자 크기"
+  },
+  "tq17FldLh": {
+   "zh-CN": "行距",
+   "zh-TW": "行距",
+   "en": "Line spacing",
+   "ja": "行間",
+   "ko": "줄 간격"
+  },
+  "tq17FldAlign": {
+   "zh-CN": "对齐",
+   "zh-TW": "對齊",
+   "en": "Alignment",
+   "ja": "揃え",
+   "ko": "정렬"
+  },
+  "tq17FldPad": {
+   "zh-CN": "内边距",
+   "zh-TW": "內邊距",
+   "en": "Padding",
+   "ja": "内側余白",
+   "ko": "안쪽 여백"
+  },
+  "tq17FldSep": {
+   "zh-CN": "行分隔符",
+   "zh-TW": "行分隔符",
+   "en": "Line separator",
+   "ja": "行区切り",
+   "ko": "행 구분자"
+  },
+  "tq17FldSecond": {
+   "zh-CN": "第二色",
+   "zh-TW": "第二色",
+   "en": "Second color",
+   "ja": "第二色",
+   "ko": "두 번째 색"
+  },
+  "tq17AlignLeft": {
+   "zh-CN": "左对齐",
+   "zh-TW": "靠左對齊",
+   "en": "Left",
+   "ja": "左揃え",
+   "ko": "왼쪽 정렬"
+  },
+  "tq17AlignCenter": {
+   "zh-CN": "居中",
+   "zh-TW": "置中",
+   "en": "Center",
+   "ja": "中央揃え",
+   "ko": "가운데 정렬"
+  },
+  "tq17AlignRight": {
+   "zh-CN": "右对齐",
+   "zh-TW": "靠右對齊",
+   "en": "Right",
+   "ja": "右揃え",
+   "ko": "오른쪽 정렬"
+  },
+  "tq17AlignJustify": {
+   "zh-CN": "两端对齐",
+   "zh-TW": "兩端對齊",
+   "en": "Justify",
+   "ja": "両端揃え",
+   "ko": "양쪽 정렬"
+  },
+  "dlgRenameTitle": {
+   "zh-CN": "分类改名",
+   "zh-TW": "分類改名",
+   "en": "Rename category",
+   "ja": "カテゴリ名を変更",
+   "ko": "분류 이름 바꾸기"
+  },
+  "dlgAddChildPre": {
+   "zh-CN": "在“",
+   "zh-TW": "在「",
+   "en": "New child category under “",
+   "ja": "「",
+   "ko": "「"
+  },
+  "dlgAddChildPost": {
+   "zh-CN": "”下新建子分类",
+   "zh-TW": "」下新建子分類",
+   "en": "”",
+   "ja": "」の下に子カテゴリを追加",
+   "ko": "」 아래에 하위 분류 추가"
+  },
+  "dlgCatName": {
+   "zh-CN": "分类名",
+   "zh-TW": "分類名",
+   "en": "Category name",
+   "ja": "カテゴリ名",
+   "ko": "분류 이름"
+  },
+  "dlgOk": {
+   "zh-CN": "确定",
+   "zh-TW": "確定",
+   "en": "OK",
+   "ja": "OK",
+   "ko": "확인"
+  },
+  "dlgCancel": {
+   "zh-CN": "取消",
+   "zh-TW": "取消",
+   "en": "Cancel",
+   "ja": "キャンセル",
+   "ko": "취소"
+  },
+  "aiMatchDlgTitle": {
+   "zh-CN": "暂存候选译文",
+   "zh-TW": "暫存候選譯文",
+   "en": "Stage candidate translation",
+   "ja": "候補訳文を一時保存",
+   "ko": "후보 번역 임시 저장"
+  },
+  "aiMatchDlgPre": {
+   "zh-CN": "将这条候选（",
+   "zh-TW": "將這條候選（",
+   "en": "Stage this candidate (",
+   "ja": "この候補（",
+   "ko": "이 후보("
+  },
+  "aiMatchDlgMid": {
+   "zh-CN": " 行）作为“",
+   "zh-TW": " 行）作為「",
+   "en": " lines) as the “",
+   "ja": " 行）を「",
+   "ko": "줄)를 “"
+  },
+  "aiMatchDlgPost": {
+   "zh-CN": "”译文暂存吗？点“生成对照版”后才会套用，不会立即覆盖已有译文。",
+   "zh-TW": "」譯文暫存嗎？點「生成對照版」後才會套用，不會立即覆蓋已有譯文。",
+   "en": "” translation? It will only apply when you tap “Generate comparison” and will not overwrite existing translations immediately.",
+   "ja": "」訳文として一時保存しますか？「対照版を生成」を押したときにのみ適用され、既存の訳文はすぐには上書きされません。",
+   "ko": "” 번역으로 임시 저장할까요? “대조판 생성”을 눌렀을 때만 적용되며 기존 번역을 즉시 덮어쓰지 않습니다."
+  },
+  "libNoCat": {
+   "zh-CN": "还没有分类。",
+   "zh-TW": "還沒有分類。",
+   "en": "No categories yet.",
+   "ja": "カテゴリはまだありません。",
+   "ko": "아직 분류가 없습니다."
+  },
+  "libCatParentAria": {
+   "zh-CN": "新建分类的父分类",
+   "zh-TW": "新增分類的父分類",
+   "en": "Parent category for the new category",
+   "ja": "新規カテゴリの親カテゴリ",
+   "ko": "새 분류의 상위 분류"
+  },
+  "libNoLabel": {
+   "zh-CN": "还没有段落名，加上后可改标签颜色。",
+   "zh-TW": "還沒有段落名，加上後可改標籤顏色。",
+   "en": "No section names yet. Add one to change label colors.",
+   "ja": "段落名はまだありません。追加するとラベル色を変更できます。",
+   "ko": "아직 단락 이름이 없습니다. 추가하면 라벨 색상을 바꿀 수 있습니다."
+  },
+  "libNoTpl": {
+   "zh-CN": "还没有模板。在第 8 步点段落第一页右上角的 ¶，可把段落样式存为模板。",
+   "zh-TW": "還沒有範本。在第 8 步點段落第一頁右上角的 ¶，可把段落樣式存為範本。",
+   "en": "No templates yet. In step 8, tap ¶ at the top right of a section’s first page to save its paragraph style as a template.",
+   "ja": "テンプレートはまだありません。第8歩で段落の最初のページの右上にある ¶ を押すと、段落スタイルをテンプレートとして保存できます。",
+   "ko": "아직 템플릿이 없습니다. 8단계에서 단락 첫 페이지 오른쪽 위의 ¶를 누르면 단락 스타일을 템플릿으로 저장할 수 있습니다."
+  },
+  "sylEditHint": {
+   "zh-CN": "点按修改这个音节",
+   "zh-TW": "點按修改這個音節",
+   "en": "Tap to edit this syllable",
+   "ja": "タップしてこの音節を編集",
+   "ko": "탭하여 이 음절 편집"
+  },
+  "libMetaLine": {
+   "zh-CN": "行",
+   "zh-TW": "行",
+   "en": "lines",
+   "ja": "行",
+   "ko": "줄"
+  },
+  "libMetaUpdated": {
+   "zh-CN": "更新于",
+   "zh-TW": "更新於",
+   "en": "Updated",
+   "ja": "更新",
+   "ko": "업데이트"
+  },
+  "libEmptyHint": {
+   "zh-CN": "歌库还是空的。在第 2 步填好歌名和歌词，点「保存当前歌曲」存第一首。",
+   "zh-TW": "歌庫還是空的。在第 2 步填好歌名和歌詞，點「儲存目前歌曲」存第一首。",
+   "en": "Your library is empty. Fill in the title and lyrics in step 2, then tap “Save current song” to save the first one.",
+   "ja": "ライブラリはまだ空です。第2歩で曲名と歌詞を入力し、「現在の曲を保存」を押して最初の1曲を保存してください。",
+   "ko": "보관함이 비어 있습니다. 2단계에서 곡명과 가사를 입력한 뒤 “현재 곡 저장”을 눌러 첫 곡을 저장하세요."
+  },
+  "libEmptyNoMatch": {
+   "zh-CN": "没有符合条件的歌曲，换个关键词或分类试试。",
+   "zh-TW": "沒有符合條件的歌曲，換個關鍵詞或分類試試。",
+   "en": "No matching songs. Try a different keyword or category.",
+   "ja": "条件に合う曲がありません。キーワードやカテゴリを変えて試してください。",
+   "ko": "조건에 맞는 곡이 없습니다. 다른 키워드나 분류로 시도해 보세요."
+  },
+  "libDelConfirm": {
+   "zh-CN": "确认删除？",
+   "zh-TW": "確認刪除？",
+   "en": "Confirm delete?",
+   "ja": "削除しますか？",
+   "ko": "삭제하시겠습니까?"
+  },
+  "ssConflictSuffix": {
+   "zh-CN": "（冲突副本）",
+   "zh-TW": "（衝突副本）",
+   "en": " (conflict copy)",
+   "ja": "（競合コピー）",
+   "ko": "（충돌 복사본）"
+  },
+  "ssImpDone": {
+   "zh-CN": "导入完成：新增 {a} 首，处理同名 {b} 首",
+   "zh-TW": "匯入完成：新增 {a} 首，處理同名 {b} 首",
+   "en": "Import done: {a} new, {b} same-name handled",
+   "ja": "読み込み完了：新規 {a} 曲、同名処理 {b} 曲",
+   "ko": "가져오기 완료: 신규 {a}곡, 동명 처리 {b}곡"
+  },
+  "ssImpDupBody": {
+   "zh-CN": "导入文件里有与本机同名的歌，请选择处理方式：",
+   "zh-TW": "匯入檔案裡有與本機同名的歌，請選擇處理方式：",
+   "en": "The import contains songs with the same name as local ones. Choose how to handle them:",
+   "ja": "読み込みファイルにローカルと同じ名前の曲があります。処理方法を選んでください：",
+   "ko": "가져오기 파일에 로컬과 동명인 곡이 있습니다. 처리 방법을 선택하세요:"
+  },
+  "ssImpDupCount": {
+   "zh-CN": "同名 {n} 首",
+   "zh-TW": "同名 {n} 首",
+   "en": "{n} same-name songs",
+   "ja": "同名 {n} 曲",
+   "ko": "동명 {n}곡"
+  },
+  "ssImpDupKeepBoth": {
+   "zh-CN": "并存",
+   "zh-TW": "並存",
+   "en": "Keep both",
+   "ja": "両方残す",
+   "ko": "둘 다 유지"
+  },
+  "ssImpDupOverwrite": {
+   "zh-CN": "覆盖",
+   "zh-TW": "覆蓋",
+   "en": "Overwrite",
+   "ja": "上書き",
+   "ko": "덮어쓰기"
+  },
+  "ssImpDupTitle": {
+   "zh-CN": "同名歌曲已存在",
+   "zh-TW": "同名歌曲已存在",
+   "en": "Same-name songs already exist",
+   "ja": "同名の曲が既に存在します",
+   "ko": "동명 곡이 이미 있습니다"
+  },
+  "ssImpInvalid": {
+   "zh-CN": "另有 {n} 条无效已忽略",
+   "zh-TW": "另有 {n} 條無效已忽略",
+   "en": "{n} invalid entries ignored",
+   "ja": "無効な {n} 件は無視しました",
+   "ko": "유효하지 않은 {n}건은 무시했습니다"
+  },
+  "ssImpMore": {
+   "zh-CN": "还有 {n} 首未列出",
+   "zh-TW": "還有 {n} 首未列出",
+   "en": "{n} more songs not listed",
+   "ja": "ほか {n} 曲は表示していません",
+   "ko": "나머지 {n}곡은 표시되지 않았습니다"
+  },
+  "ssImpSummary": {
+   "zh-CN": "本次将导入 {n} 首，其中 {d} 首已存在",
+   "zh-TW": "本次將匯入 {n} 首，其中 {d} 首已存在",
+   "en": "This import has {n} songs, {d} already exist",
+   "ja": "今回の読み込みは {n} 曲で、そのうち {d} 曲は既に存在します",
+   "ko": "이번 가져오기에는 {n}곡이 있으며 그중 {d}곡은 이미 있습니다"
+  },
+  "ssShareCopyright1": {
+   "zh-CN": "请确认你有权分享这首歌词。",
+   "zh-TW": "請確認你有權分享這首歌詞。",
+   "en": "Please confirm you have the right to share these lyrics.",
+   "ja": "これらの歌詞を共有する権利があることを確認してください。",
+   "ko": "이 가사를 공유할 권리가 있음을 확인하세요."
+  },
+  "ssShareCopyright2": {
+   "zh-CN": "已发表商业歌词未获授权请勿公开分享，建议只在已获授权的范围内使用。",
+   "zh-TW": "已發表商業歌詞未獲授權請勿公開分享，建議只在已獲授權的範圍內使用。",
+   "en": "Do not publicly share published commercial lyrics without permission; use them only within the scope you are authorized for.",
+   "ja": "公表済みの商用歌詞は許諾なしに公開共有しないでください。許諾された範囲内でのみご利用ください。",
+   "ko": "발표된 상업 가사는 허가 없이 공개 공유하지 말고, 허가된 범위 내에서만 사용하세요."
+  },
+  "ssShareCopyright3": {
+   "zh-CN": "公开链接一经转发即难以收回。",
+   "zh-TW": "公開連結一經轉發即難以收回。",
+   "en": "A public link is hard to take back once forwarded.",
+   "ja": "公開リンクは転送されると回収が困難です。",
+   "ko": "공개 링크는 한 번 전달되면 회수하기 어렵습니다."
+  },
+  "ssShareCopyrightConfirm": {
+   "zh-CN": "我已确认，继续导出",
+   "zh-TW": "我已確認，繼續匯出",
+   "en": "I confirm — continue export",
+   "ja": "確認しました。書き出しを続ける",
+   "ko": "확인했습니다. 내보내기 계속"
+  },
+  "ssShareCopyrightTitle": {
+   "zh-CN": "分享前请确认",
+   "zh-TW": "分享前請確認",
+   "en": "Confirm before sharing",
+   "ja": "共有前の確認",
+   "ko": "공유 전 확인"
+  },
+  "ssShareListTitle": {
+   "zh-CN": "本次分享共 {n} 首歌：",
+   "zh-TW": "本次分享共 {n} 首歌：",
+   "en": "Sharing {n} songs:",
+   "ja": "共有する曲は {n} 曲です：",
+   "ko": "공유할 곡은 {n}곡입니다:"
+  },
+  "ssShareRevoke": {
+   "zh-CN": "如需作废，请删除分享链接；已被转发的副本难以收回。",
+   "zh-TW": "如需作廢，請刪除分享連結；已被轉發的副本難以收回。",
+   "en": "To revoke, delete the share link; copies already forwarded are hard to take back.",
+   "ja": "取り消すには共有リンクを削除してください。既に転送されたコピーは回収が困難です。",
+   "ko": "폐기하려면 공유 링크를 삭제하세요. 이미 전달된 복사본은 회수하기 어렵습니다."
+  },
+  "ssShareSkipSame": {
+   "zh-CN": "与本机《{t}》歌词相同，将跳过",
+   "zh-TW": "與本機《{t}》歌詞相同，將跳過",
+   "en": "Same lyrics as local “{t}” — will skip",
+   "ja": "ローカルの「{t}」と同じ歌詞のため、スキップします",
+   "ko": "로컬 “{t}”와 가사가 같아 건너뜁니다"
+  },
+  "ssShareSkipSameDiff": {
+   "zh-CN": "与本机《{t}》歌词相同，将跳过（对方歌名《{i}》）",
+   "zh-TW": "與本機《{t}》歌詞相同，將跳過（對方歌名《{i}》）",
+   "en": "Same lyrics as local “{t}” — will skip (incoming title “{i}”)",
+   "ja": "ローカルの「{t}」と同じ歌詞のため、スキップします（相手の曲名「{i}」）",
+   "ko": "로컬 “{t}”와 가사가 같아 건너뜁니다(상대 곡명 “{i}”)"
+  },
+  "ssShareSkipSameDiffArtist": {
+   "zh-CN": "与本机《{t}》歌词相同，将跳过（对方歌手《{i}》）",
+   "zh-TW": "與本機《{t}》歌詞相同，將跳過（對方歌手《{i}》）",
+   "en": "Same lyrics as local “{t}” — will skip (incoming artist “{i}”)",
+   "ja": "ローカルの「{t}」と同じ歌詞のため、スキップします（相手の歌手「{i}」）",
+   "ko": "로컬 “{t}”와 가사가 같아 건너뜁니다(상대 가수 “{i}”)"
+  },
+  "ssShareSkipLine": {
+   "zh-CN": "其中 {n} 首与本机歌词相同，将跳过",
+   "zh-TW": "其中 {n} 首與本機歌詞相同，將跳過",
+   "en": "{n} have the same lyrics as local songs and will be skipped",
+   "ja": "そのうち {n} 曲はローカルと同じ歌詞のためスキップします",
+   "ko": "그중 {n}곡은 로컬과 가사가 같아 건너뜁니다"
+  },
+  "ssShareAllSkipped": {
+   "zh-CN": "导入完成：{n} 首与本机歌词相同，已全部跳过，未写入新歌",
+   "zh-TW": "匯入完成：{n} 首與本機歌詞相同，已全部跳過，未寫入新歌",
+   "en": "Import done: {n} songs had the same lyrics as local songs, all skipped, nothing written",
+   "ja": "読み込み完了：{n} 曲はローカルと同じ歌詞のためすべてスキップし、何も書き込みませんでした",
+   "ko": "가져오기 완료: {n}곡은 로컬과 가사가 같아 모두 건너뛰었고, 새로 쓴 곡이 없습니다"
+  },
+  "ssSyncAuthBad": {
+   "zh-CN": "GitHub 令牌无效或无权访问该仓库，请检查 PAT",
+   "zh-TW": "GitHub 權杖無效或無權存取該倉庫，請檢查 PAT",
+   "en": "GitHub token is invalid or cannot access this repo. Check the PAT.",
+   "ja": "GitHub トークンが無効か、このリポジトリにアクセスできません。PAT を確認してください。",
+   "ko": "GitHub 토큰이 유효하지 않거나 이 저장소에 접근할 수 없습니다. PAT를 확인하세요."
+  },
+  "ssSyncConflictKept": {
+   "zh-CN": "有冲突的歌已两边保留，旧的存为冲突副本",
+   "zh-TW": "有衝突的歌已兩邊保留，舊的存為衝突副本",
+   "en": "Conflicting songs were kept on both sides; the older copy was saved as a conflict copy",
+   "ja": "競合した曲は両方残し、古い方を競合コピーとして保存しました",
+   "ko": "충돌한 곡은 양쪽에 모두 남기고, 오래된 쪽을 충돌 복사본으로 저장했습니다"
+  },
+  "ssSyncConsentBody1": {
+   "zh-CN": "同步会把歌库上传到你自己的私有仓库。",
+   "zh-TW": "同步會把歌庫上傳到你自己的私人倉庫。",
+   "en": "Syncing uploads your library to your own private repo.",
+   "ja": "同期すると、ライブラリがあなた自身のプライベートリポジトリにアップロードされます。",
+   "ko": "동기화하면 라이브러리가 본인의 비공개 저장소에 업로드됩니다."
+  },
+  "ssSyncConsentBody2": {
+   "zh-CN": "令牌（PAT）只存本机，可随时在 GitHub 吊销令牌停止同步。",
+   "zh-TW": "權杖（PAT）只存本機，可隨時在 GitHub 撤銷權杖停止同步。",
+   "en": "The PAT stays on this device, and you can revoke it on GitHub at any time to stop syncing.",
+   "ja": "PAT はこの端末のみに保存され、GitHub でいつでも取り消して同期を止められます。",
+   "ko": "PAT는 이 기기에만 저장되며 GitHub에서 언제든 취소해 동기화를 중단할 수 있습니다."
+  },
+  "ssSyncConsentBody3": {
+   "zh-CN": "删除默认不同步，本机删歌不会删仓库里的歌。",
+   "zh-TW": "刪除預設不同步，本機刪歌不會刪倉庫裡的歌。",
+   "en": "Deleting locally does not delete from the repo by default.",
+   "ja": "ローカルでの削除は、既定ではリポジトリに反映されません。",
+   "ko": "로컬 삭제는 기본적으로 저장소에 반영되지 않습니다."
+  },
+  "ssSyncConsentBody4": {
+   "zh-CN": "请确认你有权上传这些歌词。",
+   "zh-TW": "請確認你有權上傳這些歌詞。",
+   "en": "Please confirm you have the right to upload these lyrics.",
+   "ja": "これらの歌詞をアップロードする権利があることを確認してください。",
+   "ko": "이 가사를 업로드할 권리가 있음을 확인하세요."
+  },
+  "ssSyncConsentConfirm": {
+   "zh-CN": "我已确认，开始同步",
+   "zh-TW": "我已確認，開始同步",
+   "en": "I confirm — start sync",
+   "ja": "確認しました。同期を開始",
+   "ko": "확인했습니다. 동기화 시작"
+  },
+  "ssSyncConsentTarget": {
+   "zh-CN": "同步目标：",
+   "zh-TW": "同步目標：",
+   "en": "Sync target: ",
+   "ja": "同期先：",
+   "ko": "동기화 대상: "
+  },
+  "ssSyncConsentTitle": {
+   "zh-CN": "同步知情同意",
+   "zh-TW": "同步知情同意",
+   "en": "Sync consent",
+   "ja": "同期に関する同意",
+   "ko": "동기화 동의"
+  },
+  "ssCentralTitle": {
+   "zh-CN": "共享歌库",
+   "zh-TW": "共享歌庫",
+   "en": "Shared song library",
+   "ja": "共有楽曲ライブラリ",
+   "ko": "공유 곡 라이브러리"
+  },
+  "ssCentralBoxHint": {
+   "zh-CN": "共享歌库与个人私有仓库同步并存、互不干扰；共享歌库无需任何密钥。",
+   "zh-TW": "共享歌庫與個人私人倉庫同步並存、互不干擾；共享歌库無需任何金鑰。",
+   "en": "The shared song library coexists with your private-repo sync without interfering; sharing to it needs no key.",
+   "ja": "共有楽曲ライブラリは個人のプライベートリポジトリ同期と干渉せず併存します。共有楽曲ライブラリにキーは不要です。",
+   "ko": "공유 곡 라이브러리는 개인 비공개 저장소 동기화와 간섭 없이 공존합니다. 공유 곡 라이브러리에는 키가 필요하지 않습니다."
+  },
+  "ssCentralConsentTitle": {
+   "zh-CN": "共享歌库知情同意",
+   "zh-TW": "共享歌库知情同意",
+   "en": "Shared song library consent",
+   "ja": "共有楽曲ライブラリに関する同意",
+   "ko": "공유 곡 라이브러리 동의"
+  },
+  "ssCentralConsentTarget": {
+   "zh-CN": "共享目标：",
+   "zh-TW": "共享目標：",
+   "en": "Sharing target: ",
+   "ja": "共有先：",
+   "ko": "공유 대상: "
+  },
+  "ssCentralConsentNote": {
+   "zh-CN": "提交即表示你同意把这首歌词共享到共享歌库，供工具用户搜索使用。撤回仅停止今后共享，已提交内容不受影响。",
+   "zh-TW": "提交即表示你同意把這首歌詞共享到共享歌庫，供工具用戶搜尋使用。撤回僅停止今後共享，已提交內容不受影響。",
+   "en": "Submitting means you agree to share these lyrics to the shared song library for tool users to search. Revoking only stops future sharing; already submitted content is unaffected.",
+   "ja": "送信すると、これらの歌詞を共有楽曲ライブラリに共有し、ツール利用者が検索できることに同意したことになります。撤回は今後の共有のみを停止し、送信済みの内容には影響しません。",
+   "ko": "제출하면 이 가사를 공유 곡 라이브러리에 공유하여 도구 사용자가 검색할 수 있도록 하는 데 동의한 것입니다. 철회는 향후 공유만 중단하며, 이미 제출된 내용에는 영향을 주지 않습니다."
+  },
+  "ssCentralConsentConfirm": {
+   "zh-CN": "我已确认，同意共享",
+   "zh-TW": "我已確認，同意共享",
+   "en": "I confirm — agree to share",
+   "ja": "確認しました。共有に同意します",
+   "ko": "확인했습니다. 공유에 동의합니다"
+  },
+  "ssCentralConsented": {
+   "zh-CN": "已同意共享到共享歌库",
+   "zh-TW": "已同意共享到共享歌庫",
+   "en": "Agreed to share to the shared song library",
+   "ja": "共有楽曲ライブラリへの共有に同意済みです",
+   "ko": "공유 곡 라이브러리에 공유하기로 동의했습니다"
+  },
+  "ssCentralNotConsented": {
+   "zh-CN": "未同意共享歌库",
+   "zh-TW": "未同意共享歌库",
+   "en": "Not agreed to share to the shared song library",
+   "ja": "共有楽曲ライブラリに未同意です",
+   "ko": "공유 곡 라이브러리에 동의하지 않았습니다"
+  },
+  "ssCentralRevoke": {
+   "zh-CN": "撤回共享歌库同意",
+   "zh-TW": "撤回共享歌库同意",
+   "en": "Withdraw shared song library consent",
+   "ja": "共有楽曲ライブラリの同意を撤回",
+   "ko": "공유 곡 라이브러리 동의 철회"
+  },
+  "ssCentralRevoked": {
+   "zh-CN": "已撤回共享歌库同意。撤回仅停止今后共享，已提交内容不受影响。",
+   "zh-TW": "已撤回共享歌库同意。撤回僅停止今後共享，已提交內容不受影響。",
+   "en": "Shared song library consent withdrawn. Revoking only stops future sharing; already submitted content is unaffected.",
+   "ja": "共有楽曲ライブラリの同意を撤回しました。撤回は今後の共有のみを停止し、送信済みの内容には影響しません。",
+   "ko": "공유 곡 라이브러리 동의를 철회했습니다. 철회는 향후 공유만 중단하며, 이미 제출된 내용에는 영향을 주지 않습니다."
+  },
+  "ssCentralSearchBtn": {
+   "zh-CN": "搜共享歌库",
+   "zh-TW": "搜共享歌庫",
+   "en": "Search shared song library",
+   "ja": "共有ライブラリを検索",
+   "ko": "공유 라이브러리 검색"
+  },
+  "ssCentralSearchPlaceholder": {
+   "zh-CN": "搜共享歌库：歌名或歌手",
+   "zh-TW": "搜共享歌庫：歌名或歌手",
+   "en": "Search the shared song library: title or artist",
+   "ja": "共有ライブラリを検索：曲名または歌手",
+   "ko": "공유 라이브러리 검색: 곡명 또는 가수"
+  },
+  "ssCentralCatPlaceholder": {
+   "zh-CN": "分类（可空，支持前缀）",
+   "zh-TW": "分類（可空，支援前綴）",
+   "en": "Category (optional, prefix match)",
+   "ja": "カテゴリ（任意、前方一致）",
+   "ko": "분류 (선택, 접두사 일치)"
+  },
+  "ssCentralSubmitBtn": {
+   "zh-CN": "共享当前歌曲到共享歌库",
+   "zh-TW": "共享目前歌曲到共享歌庫",
+   "en": "Share current song to shared song library",
+   "ja": "現在の曲を共有ライブラリに共有",
+   "ko": "현재 곡을 공유 라이브러리에 공유"
+  },
+  "ssCentralSearching": {
+   "zh-CN": "正在搜共享歌库…",
+   "zh-TW": "正在搜共享歌庫…",
+   "en": "Searching the shared song library…",
+   "ja": "共有楽曲ライブラリを検索しています…",
+   "ko": "공유 곡 라이브러리를 검색하고 있습니다…"
+  },
+  "ssCentralFound": {
+   "zh-CN": "共享歌库找到 {n} 首（优先列出）",
+   "zh-TW": "共享歌庫找到 {n} 首（優先列出）",
+   "en": "Shared song library found {n} songs (listed first)",
+   "ja": "共有楽曲ライブラリで {n} 曲見つかりました（優先表示）",
+   "ko": "공유 곡 라이브러리에서 {n}곡을 찾았습니다 (우선 표시)"
+  },
+  "ssCentralNone": {
+   "zh-CN": "共享歌库没有找到相关歌曲",
+   "zh-TW": "共享歌庫沒有找到相關歌曲",
+   "en": "Shared song library found no matching songs",
+   "ja": "共有楽曲ライブラリに該当する曲はありませんでした",
+   "ko": "공유 곡 라이브러리에서 일치하는 곡이 없습니다"
+  },
+  "ssCentralFailed": {
+   "zh-CN": "共享歌库搜索失败（两路都不通），请稍后重试",
+   "zh-TW": "共享歌庫搜尋失敗（兩路都不通），請稍後重試",
+   "en": "Searching the shared song library failed (neither route worked); please retry later",
+   "ja": "共有楽曲ライブラリの検索に失敗しました（どちらの経路も不通）。後でもう一度お試しください",
+   "ko": "공유 곡 라이브러리 검색에 실패했습니다 (두 경로 모두 불통). 나중에 다시 시도해 주세요"
+  },
+  "ssCentralViaRelay": {
+   "zh-CN": "（直连不通，已改走备用线路）",
+   "zh-TW": "（直連不通，已改走備用線路）",
+   "en": "(direct route failed, switched to backup route)",
+   "ja": "（直接経路が不通のため予備回線に切り替えました）",
+   "ko": "(직접 경로 불통으로 예비 회선으로 전환했습니다)"
+  },
+  "ssCentralLegFound": {
+   "zh-CN": "共享歌库：找到 {n} 首",
+   "zh-TW": "共享歌庫：找到 {n} 首",
+   "en": "Shared song library: {n} found",
+   "ja": "共有楽曲ライブラリ：{n} 曲",
+   "ko": "공유 곡 라이브러리: {n}곡"
+  },
+  "ssCentralLegFailed": {
+   "zh-CN": "共享歌库：搜索失败（两路都不通）",
+   "zh-TW": "共享歌庫：搜尋失敗（兩路都不通）",
+   "en": "Shared song library: search failed (neither route worked)",
+   "ja": "共有楽曲ライブラリ：検索失敗（どちらの経路も不通）",
+   "ko": "공유 곡 라이브러리: 검색 실패 (두 경로 모두 불통)"
+  },
+  "ssCentralEmptyLyrics": {
+   "zh-CN": "当前歌词是空的，无法共享到共享歌库",
+   "zh-TW": "目前歌詞是空的，無法共享到共享歌庫",
+   "en": "The current lyrics are empty and cannot be shared to the shared song library",
+   "ja": "現在の歌詞は空のため、共有ライブラリに共有できません",
+   "ko": "현재 가사가 비어 있어 공유 라이브러리에 공유할 수 없습니다"
+  },
+  "ssCentralTooLong": {
+   "zh-CN": "歌词超过 2 万字，无法共享到共享歌库",
+   "zh-TW": "歌詞超過 2 萬字，無法共享到共享歌庫",
+   "en": "The lyrics exceed 20,000 characters and cannot be shared to the shared song library",
+   "ja": "歌詞が 2 万字を超えているため、共有ライブラリに共有できません",
+   "ko": "가사가 2만 자를 초과하여 공유 라이브러리에 공유할 수 없습니다"
+  },
+  "ssCentralTooBig": {
+   "zh-CN": "内容超过单次提交上限，无法共享到共享歌库",
+   "zh-TW": "內容超過單次提交上限，無法共享到共享歌庫",
+   "en": "The content exceeds the single-submit limit and cannot be shared to the shared song library",
+   "ja": "内容が 1 回の送信上限を超えているため、共有ライブラリに共有できません",
+   "ko": "내용이 1회 제출 한도를 초과하여 공유 라이브러리에 공유할 수 없습니다"
+  },
+  "ssCentralAlready": {
+   "zh-CN": "已在共享歌库：这首歌词已在共享歌库中，未重复提交",
+   "zh-TW": "已在共享歌庫：這首歌詞已在共享歌庫中，未重複提交",
+   "en": "Already in the shared song library: these lyrics are already in the shared song library; not submitted again",
+   "ja": "既に共有楽曲ライブラリにあります：この歌詞は共有楽曲ライブラリに既にあり、再送信していません",
+   "ko": "이미 공유 곡 라이브러리에 있습니다: 이 가사는 공유 곡 라이브러리에 이미 있어 다시 제출하지 않았습니다"
+  },
+  "ssCentralSubmitted": {
+   "zh-CN": "已共享到共享歌库",
+   "zh-TW": "已共享到共享歌庫",
+   "en": "Shared to the shared song library",
+   "ja": "共有楽曲ライブラリに共有しました",
+   "ko": "공유 곡 라이브러리에 공유했습니다"
+  },
+  "ssCentralSubmitFailed": {
+   "zh-CN": "共享失败，请稍后重试",
+   "zh-TW": "共享失敗，請稍後重試",
+   "en": "Sharing failed; please retry later",
+   "ja": "共有に失敗しました。後でもう一度お試しください",
+   "ko": "공유에 실패했습니다. 나중에 다시 시도해 주세요"
+  },
+  "ssCentralSubmitting": {
+   "zh-CN": "正在共享到共享歌库…",
+   "zh-TW": "正在共享到共享歌庫…",
+   "en": "Sharing to the shared song library…",
+   "ja": "共有楽曲ライブラリに共有しています…",
+   "ko": "공유 곡 라이브러리에 공유하고 있습니다…"
+  },
+  "ssCentralNeedTitle": {
+   "zh-CN": "请先填写歌名再共享到共享歌库",
+   "zh-TW": "請先填寫歌名再共享到共享歌庫",
+   "en": "Please enter a title before sharing to the shared song library",
+   "ja": "共有ライブラリに共有する前に曲名を入力してください",
+   "ko": "공유 라이브러리에 공유하기 전에 곡명을 입력해 주세요"
+  },
+  "ssCentralNeedQuery": {
+   "zh-CN": "请先输入歌名或歌手再搜共享歌库",
+   "zh-TW": "請先輸入歌名或歌手再搜共享歌庫",
+   "en": "Please enter a title or artist before searching the shared song library",
+   "ja": "共有ライブラリを検索する前に曲名または歌手を入力してください",
+   "ko": "공유 라이브러리를 검색하기 전에 곡명 또는 가수를 입력해 주세요"
+  },
+  "ssCentralLoadBtn": {
+   "zh-CN": "载入本地查看并编辑",
+   "zh-TW": "載入本機查看並編輯",
+   "en": "Load locally to view and edit",
+   "ja": "ローカルに読み込んで確認・編集",
+   "ko": "로컬로 불러와서 확인하고 편집"
+  },
+  "ssCentralLoading": {
+   "zh-CN": "正在从共享歌库取全文…",
+   "zh-TW": "正在從共享歌庫取全文…",
+   "en": "Fetching the full text from the shared song library…",
+   "ja": "共有楽曲ライブラリから全文を取得しています…",
+   "ko": "공유 곡 라이브러리에서 전문을 가져오고 있습니다…"
+  },
+  "ssCentralLoadFailed": {
+   "zh-CN": "取全文失败：这条不是正常歌词文本或网络不通，未载入",
+   "zh-TW": "取全文失敗：這條不是正常歌詞文字或網路不通，未載入",
+   "en": "Failed to fetch the full text: this entry is not normal lyric text or the network failed; nothing was loaded",
+   "ja": "全文の取得に失敗しました：この項目は正常な歌詞テキストではないか、ネットワークが不通です。読み込んでいません",
+   "ko": "전문을 가져오지 못했습니다: 이 항목은 정상적인 가사 텍스트가 아니거나 네트워크가 불통입니다. 불러오지 않았습니다"
+  },
+  "ssCentralEmptySong": {
+   "zh-CN": "共享歌库返回的这首没有全文，未载入",
+   "zh-TW": "共享歌庫回傳的這首沒有全文，未載入",
+   "en": "The shared song library returned no full text for this song; nothing was loaded",
+   "ja": "共有楽曲ライブラリから返されたこの曲には全文がありません。読み込んでいません",
+   "ko": "공유 곡 라이브러리에서 반환된 이 곡에는 전문이 없습니다. 불러오지 않았습니다"
+  },
+  "ssSyncDisconnect": {
+   "zh-CN": "撤回同意并断开",
+   "zh-TW": "撤回同意並斷開",
+   "en": "Withdraw consent and disconnect",
+   "ja": "同意を撤回して切断",
+   "ko": "동의 철회 및 연결 해제"
+  },
+  "ssSyncHint": {
+   "zh-CN": "仅同步歌库，不含样式模板、主题文件与当前未存库文档；删除默认不同步。",
+   "zh-TW": "僅同步歌庫，不含樣式範本、主題檔案與目前未存入歌庫的文件；刪除預設不同步。",
+   "en": "Syncs only the library — no style templates, theme files, or unsaved documents. Deleting locally does not delete from the repo.",
+   "ja": "ライブラリのみを同期します。スタイルテンプレート、テーマファイル、未保存の文書は含みません。ローカルで削除してもリポジトリからは削除されません。",
+   "ko": "라이브러리만 동기화합니다. 스타일 템플릿, 테마 파일, 저장되지 않은 문서는 포함되지 않습니다. 로컬에서 삭제해도 저장소에서 삭제되지 않습니다."
+  },
+  "ssSyncImportPreviewTitle": {
+   "zh-CN": "导入预览",
+   "zh-TW": "匯入預覽",
+   "en": "Import preview",
+   "ja": "読み込みプレビュー",
+   "ko": "가져오기 미리보기"
+  },
+  "ssSyncLastNever": {
+   "zh-CN": "从未同步",
+   "zh-TW": "從未同步",
+   "en": "Never synced",
+   "ja": "未同期",
+   "ko": "동기화한 적 없음"
+  },
+  "ssSyncLastPre": {
+   "zh-CN": "最近同步：",
+   "zh-TW": "最近同步：",
+   "en": "Last sync: ",
+   "ja": "最終同期：",
+   "ko": "최근 동기화: "
+  },
+  "ssSyncNeedPat": {
+   "zh-CN": "请先填写 PAT",
+   "zh-TW": "請先填寫 PAT",
+   "en": "Fill in the PAT first",
+   "ja": "まず PAT を入力してください",
+   "ko": "먼저 PAT를 입력하세요"
+  },
+  "ssSyncNeedRepo": {
+   "zh-CN": "请先填写仓库所有者与仓库名",
+   "zh-TW": "請先填寫倉庫擁有者與倉庫名",
+   "en": "Fill in the repo owner and name first",
+   "ja": "まずリポジトリの所有者と名前を入力してください",
+   "ko": "먼저 저장소 소유자와 이름을 입력하세요"
+  },
+  "ssSyncNetFail": {
+   "zh-CN": "网络问题，同步失败",
+   "zh-TW": "網路問題，同步失敗",
+   "en": "Network problem, sync failed",
+   "ja": "ネットワークの問題で同期に失敗しました",
+   "ko": "네트워크 문제로 동기화에 실패했습니다"
+  },
+  "ssSyncNoIndex": {
+   "zh-CN": "仓库里还没有同步索引，先推送一次",
+   "zh-TW": "倉庫裡還沒有同步索引，先推送一次",
+   "en": "No sync index in the repo yet. Push once first.",
+   "ja": "リポジトリに同期インデックスがまだありません。まず一度プッシュしてください。",
+   "ko": "저장소에 아직 동기화 인덱스가 없습니다. 먼저 한 번 푸시하세요."
+  },
+  "ssSyncNoNew": {
+   "zh-CN": "没有比本机新的歌曲",
+   "zh-TW": "沒有比本機新的歌曲",
+   "en": "No songs newer than local copies",
+   "ja": "ローカルより新しい曲はありません",
+   "ko": "로컬보다 새로운 곡이 없습니다"
+  },
+  "ssSyncOwner": {
+   "zh-CN": "仓库所有者（owner）",
+   "zh-TW": "倉庫擁有者（owner）",
+   "en": "Repo owner",
+   "ja": "リポジトリ所有者",
+   "ko": "저장소 소유자"
+  },
+  "ssSyncPat": {
+   "zh-CN": "个人访问令牌（PAT）",
+   "zh-TW": "個人存取權杖（PAT）",
+   "en": "Personal access token (PAT)",
+   "ja": "個人アクセストークン（PAT）",
+   "ko": "개인 액세스 토큰(PAT)"
+  },
+  "ssSyncPatHint": {
+   "zh-CN": "PAT 只存本机，不进仓库、不写日志、不随导出文件外发；PAT 为空时保存保留已存 PAT。",
+   "zh-TW": "PAT 只存本機，不進倉庫、不寫入紀錄、不隨匯出檔案外發；PAT 為空時儲存保留已存 PAT。",
+   "en": "The PAT stays on this device only. It never enters the repo, logs, or exported files. Leaving PAT empty on save keeps the stored PAT.",
+   "ja": "PAT はこの端末のみに保存され、リポジトリやログ、書き出しファイルには含まれません。保存時に PAT が空の場合は保存済みの PAT を維持します。",
+   "ko": "PAT는 이 기기에만 저장되며 저장소, 로그, 내보낸 파일에 포함되지 않습니다. 저장 시 PAT가 비어 있으면 저장된 PAT를 유지합니다."
+  },
+  "ssSyncPrivateTag": {
+   "zh-CN": "（私有）",
+   "zh-TW": "（私人）",
+   "en": " (private)",
+   "ja": "（プライベート）",
+   "ko": "（비공개）"
+  },
+  "ssSyncPull": {
+   "zh-CN": "拉取整库",
+   "zh-TW": "拉取整庫",
+   "en": "Pull whole library",
+   "ja": "ライブラリ全体をプル",
+   "ko": "전체 라이브러리 가져오기"
+  },
+  "ssSyncPullDone": {
+   "zh-CN": "拉取完成",
+   "zh-TW": "拉取完成",
+   "en": "Pull done",
+   "ja": "プル完了",
+   "ko": "가져오기 완료"
+  },
+  "ssSyncPullDedup": {
+   "zh-CN": "拉取完成：重复歌曲已去重，未新增副本，仅刷新同步信息",
+   "zh-TW": "拉取完成：重複歌曲已去重，未新增副本，僅刷新同步資訊",
+   "en": "Pull done: duplicates were deduped, no new copies added, sync info only refreshed",
+   "ja": "プル完了：重複曲は除外し、新規コピーは追加せず、同期情報のみ更新しました",
+   "ko": "가져오기 완료: 중복 곡은 제거했고, 새 복사본은 추가하지 않았으며, 동기화 정보만 새로고침했습니다"
+  },
+  "ssSyncPullOne": {
+   "zh-CN": "按歌名拉取单首",
+   "zh-TW": "按歌名拉取單首",
+   "en": "Pull one song by title",
+   "ja": "曲名で1曲だけプル",
+   "ko": "곡명으로 한 곡 가져오기"
+  },
+  "ssSyncPullOneHint": {
+   "zh-CN": "输入歌名（与仓库里的歌名一致）",
+   "zh-TW": "輸入歌名（與倉庫裡的歌名一致）",
+   "en": "Enter the song title (as in the repo)",
+   "ja": "曲名を入力（リポジトリ内の曲名と一致）",
+   "ko": "곡명을 입력하세요(저장소 내 곡명과 일치)"
+  },
+  "ssSyncPullOneItem": {
+   "zh-CN": "云端拉取",
+   "zh-TW": "雲端拉取",
+   "en": "Pull from cloud",
+   "ja": "クラウドから取得",
+   "ko": "클라우드에서 가져오기"
+  },
+  "ssSyncPullOneNotFound": {
+   "zh-CN": "仓库里没有这首歌",
+   "zh-TW": "倉庫裡沒有這首歌",
+   "en": "No such song in the repo",
+   "ja": "リポジトリにその曲はありません",
+   "ko": "저장소에 해당 곡이 없습니다"
+  },
+  "ssSyncPullOneTitle": {
+   "zh-CN": "拉取单首",
+   "zh-TW": "拉取單首",
+   "en": "Pull one song",
+   "ja": "1曲だけ取得",
+   "ko": "한 곡 가져오기"
+  },
+  "ssSyncPush": {
+   "zh-CN": "推送整库",
+   "zh-TW": "推送整庫",
+   "en": "Push whole library",
+   "ja": "ライブラリ全体をプッシュ",
+   "ko": "전체 라이브러리 푸시"
+  },
+  "ssSyncPushDone": {
+   "zh-CN": "推送完成",
+   "zh-TW": "推送完成",
+   "en": "Push done",
+   "ja": "プッシュ完了",
+   "ko": "푸시 완료"
+  },
+  "ssSyncPushDedup": {
+   "zh-CN": "有 {n} 首远端已有相同歌词，已跳过推送",
+   "zh-TW": "有 {n} 首遠端已有相同歌詞，已跳過推送",
+   "en": "{n} songs already exist remotely with the same lyrics, push skipped for them",
+   "ja": "リモートに同じ歌詞が既にある {n} 曲はプッシュをスキップしました",
+   "ko": "원격에 같은 가사가 이미 있는 {n}곡은 푸시를 건너뛰었습니다"
+  },
+  "ssSyncPushEmptySkipped": {
+   "zh-CN": "有 {n} 首歌词为空，已跳过推送",
+   "zh-TW": "有 {n} 首歌詞為空，已跳過推送",
+   "en": "{n} songs had empty lyrics, push skipped for them",
+   "ja": "歌詞が空の {n} 曲はプッシュをスキップしました",
+   "ko": "가사가 비어 있는 {n}곡은 푸시를 건너뛰었습니다"
+  },
+  "ssSyncMetaUpdated": {
+   "zh-CN": "另有 {n} 首仅更新了歌名歌手，歌词未变",
+   "zh-TW": "另有 {n} 首僅更新了歌名歌手，歌詞未變",
+   "en": "{n} songs had only their title/artist updated, lyrics unchanged",
+   "ja": "{n} 曲はタイトル／アーティストのみ更新し、歌詞は変更していません",
+   "ko": "{n}곡은 제목/가수만 업데이트했고, 가사는 변경되지 않았습니다"
+  },
+  "ssSyncRelayBadPath": {
+   "zh-CN": "备用线路拒绝：仅支持 contents 接口，同步失败",
+   "zh-TW": "備用線路拒絕：僅支援 contents 介面，同步失敗",
+   "en": "Backup route rejected this request: only the contents API is supported, sync failed",
+   "ja": "予備回線がリクエストを拒否しました：contents API のみ対応しています。同期に失敗しました",
+   "ko": "예비 회선이 요청을 거부했습니다: contents API만 지원합니다. 동기화에 실패했습니다"
+  },
+  "ssSyncRelayNoAuth": {
+   "zh-CN": "备用线路未收到授权，同步失败",
+   "zh-TW": "備用線路未收到授權，同步失敗",
+   "en": "Backup route received no authorization, sync failed",
+   "ja": "予備回線に認証情報が届かず、同期に失敗しました",
+   "ko": "예비 회선에 인증 정보가 전달되지 않아 동기화에 실패했습니다"
+  },
+  "ssSyncRelayNotReady": {
+   "zh-CN": "直连失败，备用线路端点未就绪，请稍后重试",
+   "zh-TW": "直連失敗，備用線路端點未就緒，請稍後再試",
+   "en": "Direct connection failed and the backup route endpoint is not ready yet. Please try again later.",
+   "ja": "直接接続に失敗し、予備回線エンドポイントはまだ準備できていません。後でもう一度お試しください。",
+   "ko": "직접 연결에 실패했고 예비 회선 엔드포인트가 아직 준비되지 않았습니다. 나중에 다시 시도하세요."
+  },
+  "ssSyncRelayRejected": {
+   "zh-CN": "备用线路拒绝请求，同步失败",
+   "zh-TW": "備用線路拒絕請求，同步失敗",
+   "en": "Backup route rejected the request, sync failed",
+   "ja": "予備回線がリクエストを拒否し、同期に失敗しました",
+   "ko": "예비 회선이 요청을 거부해 동기화에 실패했습니다"
+  },
+  "ssSyncRelayTooLarge": {
+   "zh-CN": "备用线路拒绝：请求体超过 1MB，同步失败",
+   "zh-TW": "備用線路拒絕：請求體超過 1MB，同步失敗",
+   "en": "Backup route rejected: request body exceeds 1 MB, sync failed",
+   "ja": "予備回線が拒否しました：リクエスト本文が 1 MB を超えています。同期に失敗しました",
+   "ko": "예비 회선이 거부했습니다: 요청 본문이 1MB를 초과합니다. 동기화에 실패했습니다"
+  },
+  "ssSyncRelayUpstream": {
+   "zh-CN": "备用线路上游不可达，同步失败",
+   "zh-TW": "備用線路上游不可達，同步失敗",
+   "en": "Backup route upstream unreachable, sync failed",
+   "ja": "予備回線に到達できず、同期に失敗しました",
+   "ko": "예비 회선 업스트림에 도달할 수 없어 동기화에 실패했습니다"
+  },
+  "ssSyncRepo": {
+   "zh-CN": "仓库名（repo）",
+   "zh-TW": "倉庫名（repo）",
+   "en": "Repo name",
+   "ja": "リポジトリ名",
+   "ko": "저장소 이름"
+  },
+  "ssSyncRevoked": {
+   "zh-CN": "已撤回同步同意，PAT 已清除",
+   "zh-TW": "已撤回同步同意，PAT 已清除",
+   "en": "Sync consent withdrawn; PAT cleared",
+   "ja": "同期の同意を撤回し、PAT を消去しました",
+   "ko": "동기화 동의를 철회하고 PAT를 지웠습니다"
+  },
+  "ssSyncSave": {
+   "zh-CN": "保存同步设置",
+   "zh-TW": "儲存同步設定",
+   "en": "Save sync settings",
+   "ja": "同期設定を保存",
+   "ko": "동기화 설정 저장"
+  },
+  "ssSyncSaved": {
+   "zh-CN": "同步设置已保存",
+   "zh-TW": "同步設定已儲存",
+   "en": "Sync settings saved",
+   "ja": "同期設定を保存しました",
+   "ko": "동기화 설정을 저장했습니다"
+  },
+  "ssSyncScopeOnly": {
+   "zh-CN": "仅歌库",
+   "zh-TW": "僅歌庫",
+   "en": "library only",
+   "ja": "ライブラリのみ",
+   "ko": "라이브러리만"
+  },
+  "ssSyncTargetLabel": {
+   "zh-CN": "同步目标：",
+   "zh-TW": "同步目標：",
+   "en": "Sync target: ",
+   "ja": "同期先：",
+   "ko": "동기화 대상: "
+  },
+  "ssSyncTargetNone": {
+   "zh-CN": "未连接",
+   "zh-TW": "未連接",
+   "en": "Not connected",
+   "ja": "未接続",
+   "ko": "연결 안 됨"
+  },
+  "ssSyncTitle": {
+   "zh-CN": "歌库同步（GitHub）",
+   "zh-TW": "歌庫同步（GitHub）",
+   "en": "Library sync (GitHub)",
+   "ja": "ライブラリ同期（GitHub）",
+   "ko": "라이브러리 동기화(GitHub)"
+  },
+  "ssExtTitle": {
+   "zh-CN": "扩展分享（文档／模板／主题／设置）",
+   "zh-TW": "擴充分享（文件／範本／主題／設定）",
+   "en": "Extended sharing (document / templates / themes / settings)",
+   "ja": "拡張共有（ドキュメント／テンプレート／テーマ／設定）",
+   "ko": "확장 공유(문서／템플릿／테마／설정)"
+  },
+  "ssExtScopeHint": {
+   "zh-CN": "扩展分享与歌库同步走同一渠道：下载 JSON 文件分享，或推送到你自己的私有仓库；密钥、令牌与同步设置绝不外发。",
+   "zh-TW": "擴充分享與歌庫同步走同一管道：下載 JSON 檔案分享，或推送到你自己的私人倉庫；金鑰、權杖與同步設定絕不外發。",
+   "en": "Extended sharing uses the same channel as library sync: download a JSON file to share, or push to your own private repo. Keys, tokens, and sync settings are never sent out.",
+   "ja": "拡張共有はライブラリ同期と同じ経路を使います。JSON ファイルをダウンロードして共有するか、自分のプライベートリポジトリへプッシュします。キー、トークン、同期設定は決して外部に送られません。",
+   "ko": "확장 공유는 라이브러리 동기화와 같은 경로를 사용합니다. JSON 파일을 다운로드해 공유하거나 본인의 비공개 저장소에 푸시합니다. 키, 토큰, 동기화 설정은 절대 외부로 전송되지 않습니다."
+  },
+  "ssExtShareDoc": {
+   "zh-CN": "分享当前文档",
+   "zh-TW": "分享目前文件",
+   "en": "Share current document",
+   "ja": "現在のドキュメントを共有",
+   "ko": "현재 문서 공유"
+  },
+  "ssExtShareTpl": {
+   "zh-CN": "分享样式模板",
+   "zh-TW": "分享樣式範本",
+   "en": "Share style templates",
+   "ja": "スタイルテンプレートを共有",
+   "ko": "스타일 템플릿 공유"
+  },
+  "ssExtShareTheme": {
+   "zh-CN": "分享主题",
+   "zh-TW": "分享主題",
+   "en": "Share themes",
+   "ja": "テーマを共有",
+   "ko": "테마 공유"
+  },
+  "ssExtShareSettings": {
+   "zh-CN": "分享设置",
+   "zh-TW": "分享設定",
+   "en": "Share settings",
+   "ja": "設定を共有",
+   "ko": "설정 공유"
+  },
+  "ssExtPullCloud": {
+   "zh-CN": "从云端拉取分享",
+   "zh-TW": "從雲端拉取分享",
+   "en": "Pull shared items from cloud",
+   "ja": "クラウドから共有を取得",
+   "ko": "클라우드에서 공유 가져오기"
+  },
+  "ssExtDownloadFile": {
+   "zh-CN": "下载 JSON 文件",
+   "zh-TW": "下載 JSON 檔案",
+   "en": "Download JSON file",
+   "ja": "JSON ファイルをダウンロード",
+   "ko": "JSON 파일 다운로드"
+  },
+  "ssExtPushCloud": {
+   "zh-CN": "推送到云端",
+   "zh-TW": "推送到雲端",
+   "en": "Push to cloud",
+   "ja": "クラウドへプッシュ",
+   "ko": "클라우드로 푸시"
+  },
+  "ssExtDocPreviewTitle": {
+   "zh-CN": "导入文档预览",
+   "zh-TW": "匯入文件預覽",
+   "en": "Import document preview",
+   "ja": "ドキュメント読み込みプレビュー",
+   "ko": "문서 가져오기 미리보기"
+  },
+  "ssExtTplPreviewTitle": {
+   "zh-CN": "导入样式模板预览",
+   "zh-TW": "匯入樣式範本預覽",
+   "en": "Import style templates preview",
+   "ja": "スタイルテンプレート読み込みプレビュー",
+   "ko": "스타일 템플릿 가져오기 미리보기"
+  },
+  "ssExtThemePreviewTitle": {
+   "zh-CN": "导入主题预览",
+   "zh-TW": "匯入主題預覽",
+   "en": "Import themes preview",
+   "ja": "テーマ読み込みプレビュー",
+   "ko": "테마 가져오기 미리보기"
+  },
+  "ssExtSettingsPreviewTitle": {
+   "zh-CN": "导入设置预览",
+   "zh-TW": "匯入設定預覽",
+   "en": "Import settings preview",
+   "ja": "設定読み込みプレビュー",
+   "ko": "설정 가져오기 미리보기"
+  },
+  "ssExtDocSame": {
+   "zh-CN": "与当前文档完全相同，将跳过",
+   "zh-TW": "與目前文件完全相同，將跳過",
+   "en": "Identical to the current document — will skip",
+   "ja": "現在のドキュメントと完全に同じため、スキップします",
+   "ko": "현재 문서와 완전히 같아 건너뜁니다"
+  },
+  "ssExtDocSameTitle": {
+   "zh-CN": "同名文档内容不同，请选择处理方式",
+   "zh-TW": "同名文件內容不同，請選擇處理方式",
+   "en": "A document with the same title has different content. Choose how to handle it:",
+   "ja": "同名のドキュメントの内容が異なります。処理方法を選んでください：",
+   "ko": "같은 제목의 문서 내용이 다릅니다. 처리 방법을 선택하세요:"
+  },
+  "ssExtDocLibSame": {
+   "zh-CN": "与歌库《{t}》歌词相同",
+   "zh-TW": "與歌庫《{t}》歌詞相同",
+   "en": "Same lyrics as library song “{t}”",
+   "ja": "ライブラリの「{t}」と同じ歌詞です",
+   "ko": "라이브러리 곡 “{t}”와 가사가 같습니다"
+  },
+  "ssExtDocEmpty": {
+   "zh-CN": "当前文档歌词为空，无法分享",
+   "zh-TW": "目前文件歌詞為空，無法分享",
+   "en": "The current document has no lyrics, nothing to share",
+   "ja": "現在のドキュメントに歌詞がないため、共有できません",
+   "ko": "현재 문서에 가사가 없어 공유할 수 없습니다"
+  },
+  "ssExtDocOverwritten": {
+   "zh-CN": "当前文档已覆盖",
+   "zh-TW": "目前文件已覆寫",
+   "en": "Current document overwritten",
+   "ja": "現在のドキュメントを上書きしました",
+   "ko": "현재 문서를 덮어썼습니다"
+  },
+  "ssExtDocSavedAsSong": {
+   "zh-CN": "已存为歌库新歌",
+   "zh-TW": "已存為歌庫新歌",
+   "en": "Saved as a new library song",
+   "ja": "ライブラリに新しい曲として保存しました",
+   "ko": "라이브러리 새 곡으로 저장했습니다"
+  },
+  "ssExtTplSameStyle": {
+   "zh-CN": "与模板《{t}》样式相同，将跳过",
+   "zh-TW": "與範本《{t}》樣式相同，將跳過",
+   "en": "Same style as template “{t}” — will skip",
+   "ja": "テンプレート「{t}」と同じスタイルのため、スキップします",
+   "ko": "템플릿 “{t}”와 스타일이 같아 건너뜁니다"
+  },
+  "ssExtTplSameName": {
+   "zh-CN": "同名模板内容不同",
+   "zh-TW": "同名範本內容不同",
+   "en": "Same-name template with different content",
+   "ja": "同名テンプレートの内容が異なります",
+   "ko": "동명 템플릿의 내용이 다릅니다"
+  },
+  "ssExtTplBlocked": {
+   "zh-CN": "模板《{t}》疑似源自第三方导入，已排除",
+   "zh-TW": "範本《{t}》疑似源自第三方匯入，已排除",
+   "en": "Template “{t}” looks derived from a third-party import and was excluded",
+   "ja": "テンプレート「{t}」は第三者からの読み込みに由来する可能性があるため、除外しました",
+   "ko": "템플릿 “{t}”은 타사 가져오기에서 파생된 것으로 보여 제외했습니다"
+  },
+  "ssExtTplWarn": {
+   "zh-CN": "模板样式可能源自第三方 .proTheme 导入：请只分享本人原创或已获授权的模板，第三方衍生内容请勿分享。",
+   "zh-TW": "範本樣式可能源自第三方 .proTheme 匯入：請只分享本人原創或已獲授權的範本，第三方衍生內容請勿分享。",
+   "en": "Template styles may derive from third-party .proTheme imports: share only templates you created yourself or are authorized to share. Do not share third-party derivatives.",
+   "ja": "テンプレートのスタイルは第三者の .proTheme 読み込みに由来する可能性があります。本人が作成したもの、または共有の許諾があるものだけを共有し、第三者の派生物は共有しないでください。",
+   "ko": "템플릿 스타일은 타사 .proTheme 가져오기에서 파생되었을 수 있습니다. 본인이 만들었거나 공유 권한이 있는 템플릿만 공유하고, 타사 파생물은 공유하지 마세요."
+  },
+  "ssExtTplConfirm": {
+   "zh-CN": "我确认所选模板均为本人原创或已获授权",
+   "zh-TW": "我確認所選範本均為本人原創或已獲授權",
+   "en": "I confirm the selected templates are my own work or authorized to share",
+   "ja": "選択したテンプレートは本人の創作または共有許諾のあるものであることを確認します",
+   "ko": "선택한 템플릿은 본인 창작물이거나 공유 권한이 있음을 확인합니다"
+  },
+  "ssExtThemeThird": {
+   "zh-CN": "已导入的第三方主题 {n} 个不可分享，未列出",
+   "zh-TW": "已匯入的第三方主題 {n} 個不可分享，未列出",
+   "en": "{n} imported third-party themes cannot be shared and are not listed",
+   "ja": "読み込み済みの第三者テーマ {n} 件は共有できず、一覧に表示していません",
+   "ko": "가져온 타사 테마 {n}개는 공유할 수 없어 목록에 표시하지 않았습니다"
+  },
+  "ssExtThemeSame": {
+   "zh-CN": "主题《{t}》本机已有，将跳过",
+   "zh-TW": "主題《{t}》本機已有，將跳過",
+   "en": "Theme “{t}” is already on this device — will skip",
+   "ja": "テーマ「{t}」はこの端末に既にあるため、スキップします",
+   "ko": "테마 “{t}”은 이 기기에 이미 있어 건너뜁니다"
+  },
+  "ssExtThemeUnknown": {
+   "zh-CN": "未知主题《{t}》已忽略，未写入",
+   "zh-TW": "未知主題《{t}》已忽略，未寫入",
+   "en": "Unknown theme “{t}” ignored, nothing written",
+   "ja": "不明なテーマ「{t}」は無視し、書き込みませんでした",
+   "ko": "알 수 없는 테마 “{t}”은 무시했고, 쓰지 않았습니다"
+  },
+  "ssExtSetLang": {
+   "zh-CN": "界面语言",
+   "zh-TW": "介面語言",
+   "en": "Interface language",
+   "ja": "表示言語",
+   "ko": "인터페이스 언어"
+  },
+  "ssExtSetTitleSlide": {
+   "zh-CN": "歌名页开关",
+   "zh-TW": "歌名頁開關",
+   "en": "Title slide switch",
+   "ja": "タイトルページの表示",
+   "ko": "제목 페이지 스위치"
+  },
+  "ssExtSetAiFirst": {
+   "zh-CN": "AI 优先",
+   "zh-TW": "AI 優先",
+   "en": "AI first",
+   "ja": "AI 優先",
+   "ko": "AI 우선"
+  },
+  "ssExtUnknownKind": {
+   "zh-CN": "未知的分享类型，已忽略，未写入",
+   "zh-TW": "未知的分享類型，已忽略，未寫入",
+   "en": "Unknown share type ignored, nothing written",
+   "ja": "不明な共有種別は無視し、書き込みませんでした",
+   "ko": "알 수 없는 공유 유형은 무시했고, 쓰지 않았습니다"
+  },
+  "ssExtUnknownVersion": {
+   "zh-CN": "分享文件版本太新，无法导入",
+   "zh-TW": "分享檔案版本太新，無法匯入",
+   "en": "This share file is from a newer version and cannot be imported",
+   "ja": "この共有ファイルは新しいバージョンのもので、読み込めません",
+   "ko": "이 공유 파일은 더 새 버전의 것으로 가져올 수 없습니다"
+  },
+  "ssExtEmpty": {
+   "zh-CN": "没有可分享的内容",
+   "zh-TW": "沒有可分享的內容",
+   "en": "Nothing to share",
+   "ja": "共有できる内容がありません",
+   "ko": "공유할 내용이 없습니다"
+  },
+  "ssExtNoSelection": {
+   "zh-CN": "请至少选择一项",
+   "zh-TW": "請至少選擇一項",
+   "en": "Select at least one item",
+   "ja": "少なくとも1件選択してください",
+   "ko": "하나 이상 선택하세요"
+  },
+  "ssExtImported": {
+   "zh-CN": "扩展分享导入完成",
+   "zh-TW": "擴充分享匯入完成",
+   "en": "Extended share import done",
+   "ja": "拡張共有の読み込みが完了しました",
+   "ko": "확장 공유 가져오기가 완료되었습니다"
+  },
+  "ssExtExported": {
+   "zh-CN": "分享文件已导出",
+   "zh-TW": "分享檔案已匯出",
+   "en": "Share file exported",
+   "ja": "共有ファイルを書き出しました",
+   "ko": "공유 파일을 내보냈습니다"
+  },
+  "ssExtBlocked": {
+   "zh-CN": "分享内容含敏感信息，已拦截，未发出",
+   "zh-TW": "分享內容含敏感資訊，已攔截，未發出",
+   "en": "Share blocked: sensitive information detected, nothing was sent",
+   "ja": "共有内容に機密情報が含まれているためブロックしました。送信していません",
+   "ko": "공유 내용에 민감한 정보가 포함되어 차단했습니다. 전송하지 않았습니다"
+  },
+  "ssExtPushed": {
+   "zh-CN": "扩展分享已推送到云端",
+   "zh-TW": "擴充分享已推送到雲端",
+   "en": "Extended share pushed to cloud",
+   "ja": "拡張共有をクラウドへプッシュしました",
+   "ko": "확장 공유를 클라우드에 푸시했습니다"
+  },
+  "ssExtGhIndexEmpty": {
+   "zh-CN": "云端还没有扩展分享",
+   "zh-TW": "雲端還沒有擴充分享",
+   "en": "No extended shares in the cloud yet",
+   "ja": "クラウドに拡張共有はまだありません",
+   "ko": "클라우드에 아직 확장 공유가 없습니다"
+  },
+  "ssExtOverwriteDoc": {
+   "zh-CN": "覆盖当前文档",
+   "zh-TW": "覆寫目前文件",
+   "en": "Overwrite current document",
+   "ja": "現在のドキュメントを上書き",
+   "ko": "현재 문서 덮어쓰기"
+  },
+  "ssExtSaveAsSong": {
+   "zh-CN": "存为歌库新歌",
+   "zh-TW": "存為歌庫新歌",
+   "en": "Save as new library song",
+   "ja": "ライブラリに新しい曲として保存",
+   "ko": "라이브러리 새 곡으로 저장"
+  },
+  "ssExtDocSections": {
+   "zh-CN": "共 {n} 段",
+   "zh-TW": "共 {n} 段",
+   "en": "Sections: {n}",
+   "ja": "{n} 段",
+   "ko": "{n}개 단락"
+  },
+  "ssExtSetIgnored": {
+   "zh-CN": "设置项《{t}》不在白名单或取值无效，已忽略",
+   "zh-TW": "設定項《{t}》不在白名單或取值無效，已忽略",
+   "en": "Setting “{t}” is not allowlisted or has an invalid value and was ignored",
+   "ja": "設定「{t}」は許可リストにないか値が無効なため、無視しました",
+   "ko": "설정 “{t}”은 허용 목록에 없거나 값이 유효하지 않아 무시했습니다"
+  },
+  "s2tFallbackNote": {
+   "zh-CN": "已用内置字表转换，部分多音字可能不准",
+   "zh-TW": "已用內建字表轉換，部分多音字可能不準",
+   "en": "Converted with the built-in table; some polyphonic characters may be off",
+   "ja": "内蔵の字表で変換しました。一部の多音字は不正確な場合があります",
+   "ko": "내장 문자표로 변환했습니다. 일부 다음자는 부정확할 수 있습니다"
+  },
+  "nettestBtn": {
+   "zh-CN": "网络连接测试",
+   "zh-TW": "網路連線測試",
+   "en": "Network Test",
+   "ja": "ネットワーク接続テスト",
+   "ko": "네트워크 연결 테스트"
+  },
+  "nettestTitle": {
+   "zh-CN": "网络连接测试",
+   "zh-TW": "網路連線測試",
+   "en": "Network Connection Test",
+   "ja": "ネットワーク接続テスト",
+   "ko": "네트워크 연결 테스트"
+  },
+  "nettestRun": {
+   "zh-CN": "开始测试",
+   "zh-TW": "開始測試",
+   "en": "Run Test",
+   "ja": "テスト開始",
+   "ko": "테스트 시작"
+  },
+  "nettestRunning": {
+   "zh-CN": "测试中…",
+   "zh-TW": "測試中…",
+   "en": "Testing…",
+   "ja": "テスト中…",
+   "ko": "테스트 중…"
+  },
+  "nettestCopy": {
+   "zh-CN": "复制报告",
+   "zh-TW": "複製報告",
+   "en": "Copy Report",
+   "ja": "レポートをコピー",
+   "ko": "보고서 복사"
+  },
+  "nettestCopied": {
+   "zh-CN": "已复制",
+   "zh-TW": "已複製",
+   "en": "Copied",
+   "ja": "コピーしました",
+   "ko": "복사됨"
+  },
+  "nettestOk": {
+   "zh-CN": "成功",
+   "zh-TW": "成功",
+   "en": "OK",
+   "ja": "成功",
+   "ko": "성공"
+  },
+  "nettestFail": {
+   "zh-CN": "失败",
+   "zh-TW": "失敗",
+   "en": "Failed",
+   "ja": "失敗",
+   "ko": "실패"
+  },
+  "nettestUnset": {
+   "zh-CN": "未配置",
+   "zh-TW": "未設定",
+   "en": "Not configured",
+   "ja": "未設定",
+   "ko": "구성 안 됨"
+  },
+  "nettestLimited": {
+   "zh-CN": "受限",
+   "zh-TW": "受限",
+   "en": "Limited",
+   "ja": "制限あり",
+   "ko": "제한됨"
+  },
+  "nettestColRoute": {
+   "zh-CN": "路由",
+   "zh-TW": "路由",
+   "en": "Route",
+   "ja": "ルート",
+   "ko": "경로"
+  },
+  "nettestColResult": {
+   "zh-CN": "结果",
+   "zh-TW": "結果",
+   "en": "Result",
+   "ja": "結果",
+   "ko": "결과"
+  },
+  "nettestColStatus": {
+   "zh-CN": "状态",
+   "zh-TW": "狀態",
+   "en": "Status",
+   "ja": "ステータス",
+   "ko": "상태"
+  },
+  "nettestColTtfb": {
+   "zh-CN": "首字节",
+   "zh-TW": "首字節",
+   "en": "First byte",
+   "ja": "初回バイト",
+   "ko": "첫 바이트"
+  },
+  "nettestColTotal": {
+   "zh-CN": "总耗时",
+   "zh-TW": "總耗時",
+   "en": "Total",
+   "ja": "合計",
+   "ko": "총 소요 시간"
+  },
+  "nettestColSpeed": {
+   "zh-CN": "网速",
+   "zh-TW": "網速",
+   "en": "Speed",
+   "ja": "速度",
+   "ko": "속도"
+  },
+  "nettestColNote": {
+   "zh-CN": "说明",
+   "zh-TW": "說明",
+   "en": "Note",
+   "ja": "備考",
+   "ko": "비고"
+  },
+  "nettestEnvLabel": {
+   "zh-CN": "环境",
+   "zh-TW": "環境",
+   "en": "Environment",
+   "ja": "環境",
+   "ko": "환경"
+  },
+  "nettestEnvWeb": {
+   "zh-CN": "网页版",
+   "zh-TW": "網頁版",
+   "en": "Web",
+   "ja": "ウェブ版",
+   "ko": "웹"
+  },
+  "nettestEnvDesktop": {
+   "zh-CN": "桌面版",
+   "zh-TW": "桌面版",
+   "en": "Desktop",
+   "ja": "デスクトップ版",
+   "ko": "데스크톱"
+  },
+  "nettestDirect": {
+   "zh-CN": "直连",
+   "zh-TW": "直連",
+   "en": "Direct",
+   "ja": "直接",
+   "ko": "직접"
+  },
+  "nettestRelay": {
+   "zh-CN": "备用线路",
+   "zh-TW": "備用線路",
+   "en": "Backup route",
+   "ja": "予備回線",
+   "ko": "예비 회선"
+  },
+  "nettestProxy": {
+   "zh-CN": "免费代理",
+   "zh-TW": "免費代理",
+   "en": "Free proxy",
+   "ja": "無料プロキシ",
+   "ko": "무료 프록시"
+  },
+  "nettestSecRelay": {
+   "zh-CN": "备用线路健康",
+   "zh-TW": "備用線路健康",
+   "en": "Backup route health",
+   "ja": "予備回線状態",
+   "ko": "예비 회선 상태"
+  },
+  "nettestSecSearch": {
+   "zh-CN": "搜索",
+   "zh-TW": "搜尋",
+   "en": "Search",
+   "ja": "検索",
+   "ko": "검색"
+  },
+  "nettestSecFetch": {
+   "zh-CN": "抓取",
+   "zh-TW": "抓取",
+   "en": "Fetch",
+   "ja": "取得",
+   "ko": "가져오기"
+  },
+  "nettestSecLrclib": {
+   "zh-CN": "歌词库",
+   "zh-TW": "歌詞庫",
+   "en": "Lyrics library",
+   "ja": "歌詞ライブラリ",
+   "ko": "가사 라이브러리"
+  },
+  "nettestSecGh": {
+   "zh-CN": "GitHub 同步",
+   "zh-TW": "GitHub 同步",
+   "en": "GitHub sync",
+   "ja": "GitHub 同期",
+   "ko": "GitHub 동기화"
+  },
+  "nettestErrTimeout": {
+   "zh-CN": "超时",
+   "zh-TW": "超時",
+   "en": "Timeout",
+   "ja": "タイムアウト",
+   "ko": "시간 초과"
+  },
+  "nettestErrCors": {
+   "zh-CN": "跨域拦截或网络不通",
+   "zh-TW": "跨域攔截或網路不通",
+   "en": "CORS blocked or network error",
+   "ja": "CORS ブロックまたはネットワークエラー",
+   "ko": "CORS 차단 또는 네트워크 오류"
+  },
+  "nettestErrNet": {
+   "zh-CN": "网络不通",
+   "zh-TW": "網路不通",
+   "en": "Network error",
+   "ja": "ネットワークエラー",
+   "ko": "네트워크 오류"
+  },
+  "nettestErrHttp": {
+   "zh-CN": "HTTP 错误",
+   "zh-TW": "HTTP 錯誤",
+   "en": "HTTP error",
+   "ja": "HTTP エラー",
+   "ko": "HTTP 오류"
+  },
+  "nettestErrPage": {
+   "zh-CN": "错误页正文",
+   "zh-TW": "錯誤頁正文",
+   "en": "Error page body",
+   "ja": "エラーページ本文",
+   "ko": "오류 페이지 본문"
+  },
+  "nettestErrEmpty": {
+   "zh-CN": "空响应",
+   "zh-TW": "空回應",
+   "en": "Empty response",
+   "ja": "空の応答",
+   "ko": "빈 응답"
+  },
+  "nettestErrKey": {
+   "zh-CN": "密钥无效",
+   "zh-TW": "金鑰無效",
+   "en": "Invalid key",
+   "ja": "キーが無効",
+   "ko": "키 무효"
+  },
+  "nettestErrPageStatus": {
+   "zh-CN": "抓到的是错误页（如被拒绝访问），不是歌词。点「查看来源」打开，复制回来粘到下方框里编辑生成预览。",
+   "zh-TW": "抓到的是錯誤頁（如被拒絕存取），不是歌詞。點「查看來源」打開，複製回來貼到下方框裡編輯產生預覽。",
+   "en": "The fetched page is an error page (e.g. access denied), not lyrics. Open the source, copy it back into the box below, and edit it to generate the preview.",
+   "ja": "取得したのは歌詞ではなくエラーページ（アクセス拒否など）です。ソースを開いて下の欄に貼り付け、編集してプレビューを生成してください。",
+   "ko": "가져온 것은 가사가 아니라 오류 페이지(접근 거부 등)입니다. 원본을 열어 아래 상자에 붙여넣고 편집하여 미리보기를 생성하세요."
+  },
+  "ytNoDescStatus": {
+   "zh-CN": "这个 YouTube 视频的说明栏里没有可用的歌词（可能为空、只有简介／链接，或需登录／年龄验证）。点「查看来源」打开，复制回来粘到下方框里编辑生成预览。",
+   "zh-TW": "這個 YouTube 影片的說明欄裡沒有可用的歌詞（可能為空、只有簡介／連結，或需登入／年齡驗證）。點「查看來源」打開，複製回來貼到下方框裡編輯產生預覽。",
+   "en": "This YouTube video’s description has no usable lyrics (it may be empty, intro/links only, or require sign-in/age verification). Open the source, copy it back into the box below, and edit it to generate the preview.",
+   "ja": "この YouTube 動画の説明欄に利用可能な歌詞がありません（空欄、紹介・リンクのみ、またはログイン／年齢確認が必要な場合があります）。ソースを開いて下の欄に貼り付け、編集してプレビューを生成してください。",
+   "ko": "이 YouTube 동영상 설명란에 사용할 수 있는 가사가 없습니다(비어 있거나 소개·링크만 있거나 로그인·연령 확인이 필요할 수 있습니다). 원본을 열어 아래 상자에 붙여넣고 편집하여 미리보기를 생성하세요。"
+  },
+  "ytOpenPageHint": {
+   "zh-CN": "该 YouTube 页面需要手动通过验证，已为你打开视频页面；处理完点「确定」重新抓取说明栏，点「取消」跳过该候选。",
+   "zh-TW": "該 YouTube 頁面需要手動通過驗證，已為你開啟影片頁面；處理完點「確定」重新抓取說明欄，點「取消」跳過該候選。",
+   "en": "This YouTube page needs manual verification. It is open in a new tab; after handling it, choose OK to fetch the description again, or Cancel to skip this result.",
+   "ja": "この YouTube ページは手動での確認が必要です。動画ページを開きました。処理が終わったら「OK」で説明欄を再取得、「キャンセル」でこの候補をスキップします。",
+   "ko": "이 YouTube 페이지는 수동 확인이 필요합니다. 동영상 페이지를 열었습니다. 처리한 뒤 「확인」을 눌러 설명란을 다시 가져오거나 「취소」를 눌러 이 후보를 건너뛰세요."
+  },
+  "wmBlockedManual": {
+   "zh-CN": "该页面需要手动处理（拦截、同意、验证或登录），已为你打开页面；处理完点「确定」重新抓取，点「取消」跳过该候选：",
+   "zh-TW": "該頁面需要手動處理（攔截、同意、驗證或登入），已為你開啟頁面；處理完點「確定」重新抓取，點「取消」跳過該候選：",
+   "en": "This page needs manual handling (block, consent, verification or sign-in). It is open in a new tab; after handling it, choose OK to fetch again, or Cancel to skip this result:",
+   "ja": "このページは手動での対応が必要です（ブロック、同意、確認、ログイン）。ページを開きました。処理が終わったら「OK」で再取得、「キャンセル」でこの候補をスキップ：",
+   "ko": "이 페이지는 수동 처리가 필요합니다(차단, 동의, 확인 또는 로그인). 페이지를 열었습니다. 처리한 뒤 「확인」을 눌러 다시 가져오거나 「취소」를 눌러 이 후보를 건너뛰세요:"
+  },
+  "wmBlockedKindConsent": {
+   "zh-CN": "需要同意",
+   "zh-TW": "需要同意",
+   "en": "consent required",
+   "ja": "同意が必要です",
+   "ko": "동의 필요"
+  },
+  "wmBlockedKindCaptcha": {
+   "zh-CN": "验证码／机器人验证",
+   "zh-TW": "驗證碼／機器人驗證",
+   "en": "captcha / bot check",
+   "ja": "CAPTCHA・ロボット確認",
+   "ko": "캡차·로봇 확인"
+  },
+  "wmBlockedKindEnableJs": {
+   "zh-CN": "需要启用 JavaScript",
+   "zh-TW": "需要啟用 JavaScript",
+   "en": "JavaScript required",
+   "ja": "JavaScript が必要です",
+   "ko": "JavaScript 필요"
+  },
+  "wmBlockedKindLogin": {
+   "zh-CN": "需要登录",
+   "zh-TW": "需要登入",
+   "en": "sign-in required",
+   "ja": "ログインが必要です",
+   "ko": "로그인 필요"
+  },
+  "wmBlockedKindAttention": {
+   "zh-CN": "访问受限",
+   "zh-TW": "存取受限",
+   "en": "access restricted",
+   "ja": "アクセスが制限されています",
+   "ko": "접근 제한됨"
+  },
+  "wmBlockedRetryAsk": {
+   "zh-CN": "已为你打开该页面，请在页面里完成同意、验证或登录；处理完点「确定」重新抓取，点「取消」跳过该候选。",
+   "zh-TW": "已為你開啟該頁面，請在頁面裡完成同意、驗證或登入；處理完點「確定」重新抓取，點「取消」跳過該候選。",
+   "en": "The page is open. Finish the consent, verification or sign-in there, then choose OK to fetch again, or Cancel to skip this result.",
+   "ja": "ページを開きました。同意・確認・ログインを済ませてから「OK」で再取得、「キャンセル」でこの候補をスキップします。",
+   "ko": "페이지를 열었습니다. 동의·확인·로그인을 마친 뒤 「확인」을 눌러 다시 가져오거나 「취소」를 눌러 이 후보를 건너뛰세요."
+  },
+  "wmBlockedStopped": {
+   "zh-CN": "未处理，已停止抓取。",
+   "zh-TW": "未處理，已停止抓取。",
+   "en": "Not handled. Fetching stopped.",
+   "ja": "処理されませんでした。取得を停止しました。",
+   "ko": "처리하지 않았습니다. 가져오기를 중지했습니다."
+  },
+  "wmBlockedSkippedList": {
+   "zh-CN": "已跳过该候选，回到候选列表。",
+   "zh-TW": "已跳過該候選，回到候選清單。",
+   "en": "Skipped this result. Back to the results list.",
+   "ja": "この候補をスキップしました。候補一覧に戻ります。",
+   "ko": "이 후보를 건너뛰었습니다. 후보 목록으로 돌아갑니다."
+  },
+  "wmBlockedSkippedNext": {
+   "zh-CN": "已跳过该候选，正在抓下一个候选…",
+   "zh-TW": "已跳過該候選，正在抓下一個候選…",
+   "en": "Skipped this result. Fetching the next one…",
+   "ja": "この候補をスキップしました。次の候補を取得中…",
+   "ko": "이 후보를 건너뛰었습니다. 다음 후보를 가져오는 중…"
+  },
+  "wmBlockedSkipLabel": {
+   "zh-CN": "拦截页跳过后",
+   "zh-TW": "攔截頁跳過後",
+   "en": "After skipping a blocked page",
+   "ja": "ブロックページをスキップした後",
+   "ko": "차단된 페이지를 건너뛴 뒤"
+  },
+  "wmBlockedSkipList": {
+   "zh-CN": "回到候选列表",
+   "zh-TW": "回到候選清單",
+   "en": "Back to the results list",
+   "ja": "候補一覧に戻る",
+   "ko": "후보 목록으로 돌아가기"
+  },
+  "wmBlockedSkipAuto": {
+   "zh-CN": "自动抓下一个候选",
+   "zh-TW": "自動抓下一個候選",
+   "en": "Auto-fetch the next result",
+   "ja": "次の候補を自動取得",
+   "ko": "다음 후보 자동 가져오기"
+  },
+  "cdnAllFailed": {
+   "zh-CN": "组件加载失败：直连与备用镜像都取不到，请检查网络后重试。",
+   "zh-TW": "元件載入失敗：直連與備用鏡像都取不到，請檢查網路後重試。",
+   "en": "Component failed to load: neither the direct link nor the backup mirror worked. Check the network and try again.",
+   "ja": "コンポーネントの読み込みに失敗しました。直接リンクも予備ミラーも取得できませんでした。ネットワークを確認して再度お試しください。",
+   "ko": "구성 요소를 불러오지 못했습니다. 직접 링크와 예비 미러 모두 가져오지 못했습니다. 네트워크를 확인한 뒤 다시 시도하세요."
+  },
+  "streamDeniedStatus": {
+   "zh-CN": "该源拒绝访问（常见于备用线路 IP 被该源挡住）。换直连或网络工具再试，或点「查看来源」打开，复制回来粘到下方框里编辑生成预览。",
+   "zh-TW": "該來源拒絕存取（常見於備用線路 IP 被該來源擋住）。換直連或網路工具再試，或點「查看來源」打開，複製回來貼到下方框裡編輯產生預覽。",
+   "en": "This source refused access (often because the backup route IP is blocked by the source). Retry over a direct connection or a network tool, or open the source, copy the lyrics back into the box below, and edit them to generate the preview.",
+   "ja": "この提供元はアクセスを拒否しました（予備回線 IP がブロックされていることが多いです）。直接接続やネットワークツールで再試行するか、ソースを開いて下の欄に貼り付け、編集してプレビューを生成してください。",
+   "ko": "이 출처에서 접근을 거부했습니다(예비 회선 IP가 차단된 경우가 많습니다). 직접 연결이나 네트워크 도구로 다시 시도하거나 원본을 열어 아래 상자에 붙여넣고 편집하여 미리보기를 생성하세요。"
+  },
+  "streamMetaNoMatchStatus": {
+   "zh-CN": "已从该链接读到歌名与歌手，但歌词库里没匹配到这首（不编造）。点「查看来源」打开，复制回来粘到下方框里编辑生成预览，或改歌名、歌手再搜。",
+   "zh-TW": "已從該連結讀到歌名與歌手，但歌詞庫裡沒配對到這首（不編造）。點「查看來源」打開，複製回來貼到下方框裡編輯產生預覽，或改歌名、歌手再搜。",
+   "en": "The title and artist were read from this link, but no matching lyrics were found in the lyrics library (nothing is made up). Open the source, copy the lyrics back into the box below, and edit them to generate the preview, or retry with a different title or artist.",
+   "ja": "このリンクから曲名と歌手は読み取れましたが、歌詞ライブラリに一致する歌詞が見つかりませんでした（でっち上げはしません）。ソースを開いて下の欄に貼り付け、編集してプレビューを生成するか、曲名・歌手を変えて再検索してください。",
+   "ko": "이 링크에서 곡명과 가수를 읽었지만 가사 라이브러리에서 일치하는 가사를 찾지 못했습니다(지어내지 않습니다). 원본을 열어 아래 상자에 붙여넣고 편집하여 미리보기를 생성하거나 곡명·가수를 바꿔 다시 검색하세요。"
+  },
+  "tier2LoginBtn": {
+   "zh-CN": "官网首页登录",
+   "zh-TW": "官網首頁登入",
+   "en": "Sign in on the official homepage",
+   "ja": "公式ホームページでログイン",
+   "ko": "공식 홈페이지에서 로그인"
+  },
+  "tier2WebNote": {
+   "zh-CN": "需登录的来源：请在桌面版登录后使用",
+   "zh-TW": "需登入的來源：請在桌面版登入後使用",
+   "en": "This source needs sign-in: use the desktop app after signing in",
+   "ja": "ログインが必要な提供元です。デスクトップ版でログインしてからご利用ください",
+   "ko": "로그인이 필요한 출처입니다. 데스크톱 앱에서 로그인한 뒤 이용해 주세요"
+  },
+  "tier2NoPopupNote": {
+   "zh-CN": "当前桌面壳不支持应用内登录弹窗，请更新桌面版后重试",
+   "zh-TW": "目前桌面殼不支援應用內登入彈窗，請更新桌面版後重試",
+   "en": "This desktop build does not support in-app sign-in popups. Update the desktop app and retry",
+   "ja": "このデスクトップ版はアプリ内ログインポップアップに対応していません。デスクトップ版を更新して再試行してください",
+   "ko": "이 데스크톱 빌드는 앱 내 로그인 팝업을 지원하지 않습니다. 데스크톱 앱을 업데이트한 뒤 다시 시도해 주세요"
+  },
+  "tier2PromptTitle": {
+   "zh-CN": "登录提示",
+   "zh-TW": "登入提示",
+   "en": "Before you sign in",
+   "ja": "ログイン前の確認",
+   "ko": "로그인 전 확인"
+  },
+  "tier2PromptWhy": {
+   "zh-CN": "该来源的歌词需要登录后才能看，正在打开{name}的官网首页，请在首页登录。",
+   "zh-TW": "該來源的歌詞需要登入後才能看，正在打開{name}的官網首頁，請在首頁登入。",
+   "en": "Lyrics from this source are only visible after sign-in. Opening the {name} official homepage — please sign in there.",
+   "ja": "この提供元の歌詞はログイン後にのみ表示されます。{name}の公式ホームページを開きます。ホームページでログインしてください。",
+   "ko": "이 출처의 가사는 로그인한 뒤에만 볼 수 있습니다. {name} 공식 홈페이지를 엽니다. 홈페이지에서 로그인하세요."
+  },
+  "tier2PromptDomain": {
+   "zh-CN": "请确认地址栏是{name}官方域名（{domain}）再输入账号密码。",
+   "zh-TW": "請確認網址列是{name}官方網域（{domain}）再輸入帳號密碼。",
+   "en": "Check the address bar shows the official {name} domain ({domain}) before entering your account and password.",
+   "ja": "アカウントとパスワードを入力する前に、アドレスバーが{name}の公式ドメイン（{domain}）であることを確認してください。",
+   "ko": "계정과 비밀번호를 입력하기 전에 주소창이 {name} 공식 도메인({domain})인지 확인하세요."
+  },
+  "tier2PromptPassword": {
+   "zh-CN": "账号密码只填在提供方自己的页面里，工具看不到、不保存密码；工具只复用登录后的会话来抓歌词。",
+   "zh-TW": "帳號密碼只填在提供方自己的頁面裡，工具看不到、不儲存密碼；工具只重用登入後的連線來抓歌詞。",
+   "en": "Enter your account and password only on the provider's own page. The tool cannot see or save your password; it only reuses the signed-in session to fetch lyrics.",
+   "ja": "アカウントとパスワードは提供元自身のページにのみ入力してください。ツールはパスワードを見たり保存したりしません。ログイン後のセッションだけを再利用して歌詞を取得します。",
+   "ko": "계정과 비밀번호는 제공업체 자체 페이지에만 입력하세요. 도구는 비밀번호를 보거나 저장하지 않으며, 로그인 후 세션만 재사용해 가사를 가져옵니다."
+  },
+  "tier2PromptAfter": {
+   "zh-CN": "登录完成后关闭弹窗，工具会自动重试抓取。",
+   "zh-TW": "登入完成後關閉彈窗，工具會自動重試抓取。",
+   "en": "After signing in, close the popup and the tool will automatically retry.",
+   "ja": "ログインが完了したらポップアップを閉じてください。ツールが自動的に再試行します。",
+   "ko": "로그인한 뒤 팝업을 닫으면 도구가 자동으로 다시 시도합니다."
+  },
+  "tier2PromptSession": {
+   "zh-CN": "登录会话保留在工具内，下次不用重登；要退出时在提供方页面点退出登录即可。",
+   "zh-TW": "登入連線保留在工具內，下次不用重登；要登出時在提供方頁面點登出即可。",
+   "en": "The signed-in session stays in the tool, so you do not need to sign in again next time. To sign out, use the sign-out control on the provider's page.",
+   "ja": "ログインセッションはツール内に保持されるため、次回は再ログイン不要です。ログアウトする場合は提供元のページでログアウトしてください。",
+   "ko": "로그인 세션은 도구 안에 유지되므로 다음에는 다시 로그인할 필요가 없습니다. 로그아웃하려면 제공업체 페이지에서 로그아웃하세요."
+  },
+  "tier2AcctCcli": {
+   "zh-CN": "需要 CCLI 授权账号（已接教会 SongSelect 订阅的 CCLI 账号）；没有这类账号就不用登，登了也抓不到；登录后仍抓不到时工具如实报，不用假歌词顶替。",
+   "zh-TW": "需要 CCLI 授權帳號（已接教會 SongSelect 訂閱的 CCLI 帳號）；沒有這類帳號就不用登，登了也抓不到；登入後仍抓不到時工具如實回報，不用假歌詞頂替。",
+   "en": "You need an authorized CCLI account (a CCLI account connected to your church's SongSelect subscription). Without one, do not sign in: it still cannot fetch. If it still fails after sign-in, the tool reports it honestly and never substitutes made-up lyrics.",
+   "ja": "CCLI の承認済みアカウント（教会の SongSelect 契約に接続された CCLI アカウント）が必要です。アカウントがなければログインしても取得できません。ログイン後も取得できない場合、ツールは正直に報告し、でっち上げの歌詞で代用しません。",
+   "ko": "교회 SongSelect 구독에 연결된 승인된 CCLI 계정이 필요합니다. 계정이 없으면 로그인해도 가져올 수 없습니다. 로그인 후에도 가져오지 못하면 도구는 정직하게 보고하며 가짜 가사로 대체하지 않습니다."
+  },
+  "tier2AcctYtmusic": {
+   "zh-CN": "需要 Google 账号（YouTube Music 登录用）；没有这类账号就不用登，登了也抓不到；登录后仍抓不到时工具如实报，不用假歌词顶替。",
+   "zh-TW": "需要 Google 帳號（YouTube Music 登入用）；沒有這類帳號就不用登，登了也抓不到；登入後仍抓不到時工具如實回報，不用假歌詞頂替。",
+   "en": "You need a Google account (for YouTube Music sign-in). Without one, do not sign in: it still cannot fetch. If it still fails after sign-in, the tool reports it honestly and never substitutes made-up lyrics.",
+   "ja": "Google アカウント（YouTube Music のログイン用）が必要です。アカウントがなければログインしても取得できません。ログイン後も取得できない場合、ツールは正直に報告し、でっち上げの歌詞で代用しません。",
+   "ko": "Google 계정(YouTube Music 로그인용)이 필요합니다. 계정이 없으면 로그인해도 가져올 수 없습니다. 로그인 후에도 가져오지 못하면 도구는 정직하게 보고하며 가짜 가사로 대체하지 않습니다."
+  },
+  "tier2AcctMelon": {
+   "zh-CN": "需要 Melon 账号（Melon ID 或 Kakao 账号登录）；没有这类账号就不用登，登了也抓不到；登录后仍抓不到时工具如实报，不用假歌词顶替。",
+   "zh-TW": "需要 Melon 帳號（Melon ID 或 Kakao 帳號登入）；沒有這類帳號就不用登，登了也抓不到；登入後仍抓不到時工具如實回報，不用假歌詞頂替。",
+   "en": "You need a Melon account (sign in with a Melon ID or a Kakao account). Without one, do not sign in: it still cannot fetch. If it still fails after sign-in, the tool reports it honestly and never substitutes made-up lyrics.",
+   "ja": "Melon アカウント（Melon ID または Kakao アカウントでのログイン）が必要です。アカウントがなければログインしても取得できません。ログイン後も取得できない場合、ツールは正直に報告し、でっち上げの歌詞で代用しません。",
+   "ko": "Melon 계정(Melon ID 또는 Kakao 계정 로그인)이 필요합니다. 계정이 없으면 로그인해도 가져올 수 없습니다. 로그인 후에도 가져오지 못하면 도구는 정직하게 보고하며 가짜 가사로 대체하지 않습니다."
+  },
+  "tier2AcctBugs": {
+   "zh-CN": "需要 Bugs 账号（邮箱 ID、PAYCO 或 Facebook 登录）；没有这类账号就不用登，登了也抓不到；登录后仍抓不到时工具如实报，不用假歌词顶替。",
+   "zh-TW": "需要 Bugs 帳號（信箱 ID、PAYCO 或 Facebook 登入）；沒有這類帳號就不用登，登了也抓不到；登入後仍抓不到時工具如實回報，不用假歌詞頂替。",
+   "en": "You need a Bugs account (sign in with an email ID, PAYCO, or Facebook). Without one, do not sign in: it still cannot fetch. If it still fails after sign-in, the tool reports it honestly and never substitutes made-up lyrics.",
+   "ja": "Bugs アカウント（メールアドレス ID、PAYCO、または Facebook でのログイン）が必要です。アカウントがなければログインしても取得できません。ログイン後も取得できない場合、ツールは正直に報告し、でっち上げの歌詞で代用しません。",
+   "ko": "Bugs 계정(이메일 ID, PAYCO 또는 Facebook 로그인)이 필요합니다. 계정이 없으면 로그인해도 가져올 수 없습니다. 로그인 후에도 가져오지 못하면 도구는 정직하게 보고하며 가짜 가사로 대체하지 않습니다."
+  },
+  "tier2AcctGenie": {
+   "zh-CN": "需要 Genie 账号（Genie ID、手机号、Kakao、Naver、Facebook 或 Apple 登录）；没有这类账号就不用登，登了也抓不到；登录后仍抓不到时工具如实报，不用假歌词顶替。",
+   "zh-TW": "需要 Genie 帳號（Genie ID、手機號碼、Kakao、Naver、Facebook 或 Apple 登入）；沒有這類帳號就不用登，登了也抓不到；登入後仍抓不到時工具如實回報，不用假歌詞頂替。",
+   "en": "You need a Genie account (sign in with a Genie ID, phone number, Kakao, Naver, Facebook, or Apple). Without one, do not sign in: it still cannot fetch. If it still fails after sign-in, the tool reports it honestly and never substitutes made-up lyrics.",
+   "ja": "Genie アカウント（Genie ID、電話番号、Kakao、Naver、Facebook、または Apple でのログイン）が必要です。アカウントがなければログインしても取得できません。ログイン後も取得できない場合、ツールは正直に報告し、でっち上げの歌詞で代用しません。",
+   "ko": "Genie 계정(Genie ID, 휴대전화번호, Kakao, Naver, Facebook 또는 Apple 로그인)이 필요합니다. 계정이 없으면 로그인해도 가져올 수 없습니다. 로그인 후에도 가져오지 못하면 도구는 정직하게 보고하며 가짜 가사로 대체하지 않습니다."
+  },
+  "tier2AcctUtanet": {
+   "zh-CN": "需要 Uta-Net 账号（マイ歌ネット邮箱＋密码登录，免费）；没有这类账号就不用登，登了也抓不到；登录后仍抓不到时工具如实报，不用假歌词顶替。",
+   "zh-TW": "需要 Uta-Net 帳號（マイ歌ネット信箱＋密碼登入，免費）；沒有這類帳號就不用登，登了也抓不到；登入後仍抓不到時工具如實回報，不用假歌詞頂替。",
+   "en": "You need a Uta-Net account (マイ歌ネット, sign in with email and password, free). Without one, do not sign in: it still cannot fetch. If it still fails after sign-in, the tool reports it honestly and never substitutes made-up lyrics.",
+   "ja": "Uta-Net アカウント（マイ歌ネット、メールアドレス＋パスワードでのログイン、無料）が必要です。アカウントがなければログインしても取得できません。ログイン後も取得できない場合、ツールは正直に報告し、でっち上げの歌詞で代用しません。",
+   "ko": "Uta-Net 계정(마이歌ネット 이메일+비밀번호 로그인, 무료)이 필요합니다. 계정이 없으면 로그인해도 가져올 수 없습니다. 로그인 후에도 가져오지 못하면 도구는 정직하게 보고하며 가짜 가사로 대체하지 않습니다."
+  },
+  "mxKeyLabel": {
+   "zh-CN": "Musixmatch API 密钥",
+   "zh-TW": "Musixmatch API 金鑰",
+   "en": "Musixmatch API key",
+   "ja": "Musixmatch API キー",
+   "ko": "Musixmatch API 키"
+  },
+  "mxKeyHint": {
+   "zh-CN": "填了密钥后搜索时多一路 Musixmatch 匹配；密钥只存本机，不进导出、不写日志，免费版密钥返回的歌词为片段预览。",
+   "zh-TW": "填入金鑰後搜尋時多一路 Musixmatch 匹配；金鑰只存本機，不進匯出、不寫日誌，免費版金鑰回傳的歌詞為片段預覽。",
+   "en": "With a key saved, search adds a Musixmatch match leg. The key stays on this device only — never in exports or logs. A free-plan key returns a lyrics preview excerpt.",
+   "ja": "キーを保存すると、検索に Musixmatch の照合が1経路追加されます。キーはこの端末にのみ保存され、書き出しやログには含まれません。無料プランのキーでは歌詞はプレビュー抜粋のみ返されます。",
+   "ko": "키를 저장하면 검색에 Musixmatch 일치 경로가 하나 추가됩니다. 키는 이 기기에만 저장되며 내보내기나 로그에 포함되지 않습니다. 무료 플랜 키는 가사 미리보기 발췌만 반환합니다."
+  },
+  "mxKeySave": {
+   "zh-CN": "保存密钥",
+   "zh-TW": "儲存金鑰",
+   "en": "Save key",
+   "ja": "キーを保存",
+   "ko": "키 저장"
+  },
+  "mxKeySaved": {
+   "zh-CN": "已保存 Musixmatch 密钥（只存本机）",
+   "zh-TW": "已儲存 Musixmatch 金鑰（只存本機）",
+   "en": "Musixmatch key saved (stored on this device only)",
+   "ja": "Musixmatch キーを保存しました（この端末のみに保存）",
+   "ko": "Musixmatch 키를 저장했습니다(이 기기에만 저장)"
+  },
+  "mxKeyInvalid": {
+   "zh-CN": "Musixmatch 密钥无效，请检查密钥；密钥不对时各线路都不会再试。",
+   "zh-TW": "Musixmatch 金鑰無效，請檢查金鑰；金鑰不對時各線路都不會再試。",
+   "en": "Musixmatch key is invalid. Check the key; no leg retries with a bad key.",
+   "ja": "Musixmatch キーが無効です。キーを確認してください。キーが誤っている場合、どの経路も再試行しません。",
+   "ko": "Musixmatch 키가 유효하지 않습니다. 키를 확인하세요. 키가 잘못된 경우 어떤 경로도 다시 시도하지 않습니다。"
+  },
+  "mxKeyNeeded": {
+   "zh-CN": "公开页没能直接拉到歌词，请填 Musixmatch 密钥后再试（只存本机）。",
+   "zh-TW": "公開頁未能直接取得歌詞，請填寫 Musixmatch 金鑰後再試（只存本機）。",
+   "en": "The public page did not give lyrics directly. Enter your Musixmatch key and try again (stored on this device only).",
+   "ja": "公開ページから歌詞を直接取得できませんでした。Musixmatch キーを入力して再度お試しください（この端末のみに保存）。",
+   "ko": "공개 페이지에서 가사를 직접 가져오지 못했습니다. Musixmatch 키를 입력한 뒤 다시 시도하세요(이 기기에만 저장)."
+  },
+  "mxTestDirectOk": {
+   "zh-CN": "直连通",
+   "zh-TW": "直連通",
+   "en": "Direct route OK",
+   "ja": "直接接続OK",
+   "ko": "직접 연결됨"
+  },
+  "mxTestDirectFail": {
+   "zh-CN": "直连不通",
+   "zh-TW": "直連不通",
+   "en": "Direct route failed",
+   "ja": "直接接続に失敗",
+   "ko": "직접 연결 실패"
+  },
+  "mxTestRelayOk": {
+   "zh-CN": "备用线路通",
+   "zh-TW": "備用線路通",
+   "en": "Backup route OK",
+   "ja": "予備回線OK",
+   "ko": "예비 회선 연결됨"
+  },
+  "mxTestRelayFail": {
+   "zh-CN": "备用线路不通",
+   "zh-TW": "備用線路不通",
+   "en": "Backup route failed",
+   "ja": "予備回線に失敗",
+   "ko": "예비 회선 실패"
+  },
+  "mxTestAuthFail": {
+   "zh-CN": "密钥无效（401）",
+   "zh-TW": "金鑰無效（401）",
+   "en": "Key invalid (401)",
+   "ja": "キーが無効です（401）",
+   "ko": "키가 유효하지 않음(401)"
+  },
+  "mxTestTimeout": {
+   "zh-CN": "超时",
+   "zh-TW": "逾時",
+   "en": "Timed out",
+   "ja": "タイムアウト",
+   "ko": "시간 초과"
+  },
+  "mxTestOk": {
+   "zh-CN": "Musixmatch 连通性正常",
+   "zh-TW": "Musixmatch 連通性正常",
+   "en": "Musixmatch connectivity OK",
+   "ja": "Musixmatch の接続は正常です",
+   "ko": "Musixmatch 연결 정상"
+  },
+  "mxTestFail": {
+   "zh-CN": "Musixmatch 连通性测试失败",
+   "zh-TW": "Musixmatch 連通性測試失敗",
+   "en": "Musixmatch connectivity test failed",
+   "ja": "Musixmatch の接続テストに失敗しました",
+   "ko": "Musixmatch 연결 테스트 실패"
+  },
+  "mxSearching": {
+   "zh-CN": "正在试 Musixmatch 匹配…",
+   "zh-TW": "正在試 Musixmatch 匹配…",
+   "en": "Trying Musixmatch match…",
+   "ja": "Musixmatch の照合を試しています…",
+   "ko": "Musixmatch 일치를 시도하고 있습니다…"
+  },
+  "mxSkip": {
+   "zh-CN": "跳过这一步",
+   "zh-TW": "跳過這一步",
+   "en": "Skip this step",
+   "ja": "このステップをスキップ",
+   "ko": "이 단계 건너뛰기"
+  },
+  "mxSkipped": {
+   "zh-CN": "已跳过 Musixmatch，正在搜网页…",
+   "zh-TW": "已跳過 Musixmatch，正在搜網頁…",
+   "en": "Skipped Musixmatch, searching the web…",
+   "ja": "Musixmatch をスキップし、ウェブ検索中…",
+   "ko": "Musixmatch를 건너뛰고 웹 검색 중…"
+  },
+  "wmSearchStop": {
+   "zh-CN": "停止",
+   "zh-TW": "停止",
+   "en": "Stop",
+   "ja": "停止",
+   "ko": "중지"
+  },
+  "wmSearchPause": {
+   "zh-CN": "暂停",
+   "zh-TW": "暫停",
+   "en": "Pause",
+   "ja": "一時停止",
+   "ko": "일시 정지"
+  },
+  "wmSearchResume": {
+   "zh-CN": "继续",
+   "zh-TW": "繼續",
+   "en": "Resume",
+   "ja": "再開",
+   "ko": "계속"
+  },
+  "wmSearchPaused": {
+   "zh-CN": "已暂停，点“继续”恢复搜索。",
+   "zh-TW": "已暫停，點「繼續」恢復搜尋。",
+   "en": "Paused. Tap “Resume” to continue searching.",
+   "ja": "一時停止しました。「再開」をタップして検索を続けます。",
+   "ko": "일시 정지됨. “계속”을 눌러 검색을 계속하세요."
+  },
+  "wmSearchStopped": {
+   "zh-CN": "已停止搜索。",
+   "zh-TW": "已停止搜尋。",
+   "en": "Search stopped.",
+   "ja": "検索を停止しました。",
+   "ko": "검색을 중지했습니다."
+  },
+  "wmSearchStopping": {
+   "zh-CN": "正在停止…",
+   "zh-TW": "正在停止…",
+   "en": "Stopping…",
+   "ja": "停止中…",
+   "ko": "중지 중…"
+  },
+  "wmEngineHintOverall": {
+   "zh-CN": "当前网络下部分搜索引擎受限，可尝试开启网络工具后重试，或改用百度。",
+   "zh-TW": "目前網路下部分搜尋引擎受限，可嘗試開啟網路工具後重試，或改用百度。",
+   "en": "Some search engines are limited on the current network. Try turning on your network tool and retrying, or use Baidu instead.",
+   "ja": "現在のネットワークでは一部の検索エンジンが制限されています。ネットワークツールを開いて再試行するか、百度をお試しください。",
+   "ko": "현재 네트워크에서는 일부 검색 엔진이 제한됩니다. 네트워크 도구를 켠 뒤 다시 시도하거나 바이두를 이용해 보세요."
+  },
+  "wmEngineTimeout": {
+   "zh-CN": "超时",
+   "zh-TW": "逾時",
+   "en": "timed out",
+   "ja": "タイムアウト",
+   "ko": "시간 초과"
+  },
+  "wmEngineBlocked": {
+   "zh-CN": "被拦",
+   "zh-TW": "被攔",
+   "en": "blocked",
+   "ja": "ブロックされました",
+   "ko": "차단됨"
+  },
+  "wmEngineUnavailable": {
+   "zh-CN": "暂不可用",
+   "zh-TW": "暫時無法使用",
+   "en": "temporarily unavailable",
+   "ja": "一時的に利用できません",
+   "ko": "일시적으로 사용할 수 없음"
+  },
+  "tier2PromptOpen": {
+   "zh-CN": "打开官网首页",
+   "zh-TW": "打開官網首頁",
+   "en": "Open official homepage",
+   "ja": "公式ホームページを開く",
+   "ko": "공식 홈페이지 열기"
+  },
+  "tier2PromptCancel": {
+   "zh-CN": "取消",
+   "zh-TW": "取消",
+   "en": "Cancel",
+   "ja": "キャンセル",
+   "ko": "취소"
+  },
+  "tier2PopupOpened": {
+   "zh-CN": "已在应用内打开{name}官网首页：请在首页登录，登录完成后关闭弹窗，工具会自动重试一次。",
+   "zh-TW": "已在應用內打開{name}官網首頁：請在首頁登入，登入完成後關閉彈窗，工具會自動重試一次。",
+   "en": "Opened the {name} official homepage in the app. Please sign in on the homepage; after signing in, close the popup and the tool will retry once.",
+   "ja": "アプリ内で{name}の公式ホームページを開きました。ホームページでログインし、ログインが完了したらポップアップを閉じてください。ツールが1回再試行します。",
+   "ko": "앱 안에서 {name} 공식 홈페이지를 열었습니다. 홈페이지에서 로그인한 뒤 팝업을 닫으면 도구가 한 번 다시 시도합니다."
+  },
+  "tier2PopupClosedRetry": {
+   "zh-CN": "弹窗已关闭，正在重试一次。",
+   "zh-TW": "彈窗已關閉，正在重試一次。",
+   "en": "Popup closed. Retrying once.",
+   "ja": "ポップアップを閉じました。1回再試行します。",
+   "ko": "팝업을 닫았습니다. 한 번 다시 시도합니다."
+  },
+  "tier2Skipped": {
+   "zh-CN": "已跳过{name}，继续看下一个来源…",
+   "zh-TW": "已跳過{name}，繼續看下一個來源…",
+   "en": "Skipped {name}. Moving on to the next source…",
+   "ja": "{name}をスキップしました。次の提供元を確認します…",
+   "ko": "{name}를 건너뛰었습니다. 다음 출처를 확인합니다…"
+  },
+  "tier2LoginWallHint": {
+   "zh-CN": "这页要登录后才能看歌词：点候选卡上的「登录该源」，在应用内弹窗登录后工具会自动重试。",
+   "zh-TW": "這頁要登入後才能看歌詞：點候選卡上的「登入該來源」，在應用內彈窗登入後工具會自動重試。",
+   "en": "This page shows lyrics only after sign-in. Use the sign-in button on the result card; the tool retries automatically after you sign in in the app popup.",
+   "ja": "このページの歌詞はログイン後にのみ表示されます。結果カードのログインボタンを使い、アプリ内ポップアップでログインするとツールが自動的に再試行します。",
+   "ko": "이 페이지는 로그인한 뒤에만 가사를 볼 수 있습니다. 결과 카드의 로그인 버튼을 사용하세요. 앱 내 팝업에서 로그인하면 도구가 자동으로 다시 시도합니다."
+  },
+  "tier2BlockedApple": {
+   "zh-CN": "Apple Music 歌词要开发者注册后才能用接口拉取，弹页面登录解决不了，本工具不抓取。",
+   "zh-TW": "Apple Music 歌詞要開發者註冊後才能用介面拉取，彈頁面登入解決不了，本工具不抓取。",
+   "en": "Apple Music lyrics need a registered developer token to fetch through its API. Signing in through a popup cannot solve this, so the tool does not fetch it.",
+   "ja": "Apple Music の歌詞は、開発者登録後のトークンがないと API 経由で取得できません。ポップアップでのログインでは解決できないため、ツールは取得しません。",
+   "ko": "Apple Music 가사는 개발자 등록 후 토큰이 있어야 API로 가져올 수 있습니다. 팝업 로그인으로는 해결되지 않으므로 도구는 가져오지 않습니다."
+  },
+  "tier2BlockedLyricFind": {
+   "zh-CN": "LyricFind 歌词是商业授权数据，弹页面登录解决不了，本工具不抓取。",
+   "zh-TW": "LyricFind 歌詞是商業授權資料，彈頁面登入解決不了，本工具不抓取。",
+   "en": "LyricFind lyrics are commercially licensed data. Signing in through a popup cannot solve this, so the tool does not fetch it.",
+   "ja": "LyricFind の歌詞は商用ライセンスのデータです。ポップアップでのログインでは解決できないため、ツールは取得しません。",
+   "ko": "LyricFind 가사는 상용 라이선스 데이터입니다. 팝업 로그인으로는 해결되지 않으므로 도구는 가져오지 않습니다."
+  },
+  "tier2GoOfficial": {
+   "zh-CN": "去官方页",
+   "zh-TW": "去官方頁",
+   "en": "Go to the official page",
+   "ja": "公式ページへ",
+   "ko": "공식 페이지로"
+  },
+  "nettestDirectNote": {
+   "zh-CN": "网页版直连受 CORS 限制，桌面版走主进程通道。",
+   "zh-TW": "網頁版直連受 CORS 限制，桌面版走主進程通道。",
+   "en": "Web direct requests are CORS-limited; desktop uses the main-process channel.",
+   "ja": "ウェブ版の直接接続は CORS 制限を受けます。デスクトップ版はメインプロセス経由です。",
+   "ko": "웹 직접 연결은 CORS 제한을 받으며, 데스크톱은 메인 프로세스 채널을 사용합니다."
+  },
+  "nettestDesktopHint": {
+   "zh-CN": "桌面版直连走主进程通道，鉴权 GET 行见行内说明。",
+   "zh-TW": "桌面版直連走主進程通道，鑑權 GET 行見行內說明。",
+   "en": "On desktop, direct requests use the main-process channel; see the row note for authenticated GET rows.",
+   "ja": "デスクトップ版の直接接続はメインプロセス経由です。認証付き GET 行は行内メモを参照してください。",
+   "ko": "데스크톱 직접 연결은 메인 프로세스 채널을 사용하며, 인증 GET 행은 행 내 설명을 참조하세요."
+  },
+  "nettestDesktopAuthNote": {
+   "zh-CN": "桌面鉴权 GET 无主进程通道（fetch-page 不带头、fetch-post 只发 POST），本行走页内 fetch。",
+   "zh-TW": "桌面鑑權 GET 無主進程通道（fetch-page 不帶頭、fetch-post 只發 POST），本行走頁內 fetch。",
+   "en": "Desktop has no main-process channel for authenticated GET (fetch-page sends no headers, fetch-post only POSTs); this row uses in-page fetch.",
+   "ja": "デスクトップには認証付き GET 用のメインプロセス経路がありません（fetch-page はヘッダーなし、fetch-post は POST のみ）。この行はページ内 fetch を使用します。",
+   "ko": "데스크톱에는 인증 GET용 메인 프로세스 채널이 없습니다(fetch-page는 헤더 없음, fetch-post는 POST 전용). 이 행은 페이지 내 fetch를 사용합니다."
+  },
+  "nettestSkippedAuth": {
+   "zh-CN": "直连已报密钥无效，按规则不进备用线路。",
+   "zh-TW": "直連已報金鑰無效，按規則不進備用線路。",
+   "en": "Direct returned invalid key, so the backup route was not tried, per the rule.",
+   "ja": "直接接続でキーが無効と返されたため、規則に従い予備回線は試していません。",
+   "ko": "직접 연결에서 키 무효가 반환되어 규칙에 따라 예비 회선을 시도하지 않았습니다."
+  },
+  "nettestNoConsent": {
+   "zh-CN": "未同意 GitHub 同步，不测 contents。",
+   "zh-TW": "未同意 GitHub 同步，不測 contents。",
+   "en": "GitHub sync not consented, so contents was not probed.",
+   "ja": "GitHub 同期に同意していないため contents は測定していません。",
+   "ko": "GitHub 동기화에 동의하지 않아 contents를 측정하지 않았습니다."
+  },
+  "nettestNoGhSync": {
+   "zh-CN": "本版本未含 GitHub 同步。",
+   "zh-TW": "此版本未含 GitHub 同步。",
+   "en": "This build has no GitHub sync.",
+   "ja": "この版には GitHub 同期がありません。",
+   "ko": "이 버전에는 GitHub 동기화가 없습니다."
+  },
+  "nettestModels": {
+   "zh-CN": "个模型",
+   "zh-TW": "個模型",
+   "en": "models",
+   "ja": "モデル",
+   "ko": "개 모델"
+  },
+  "nettestResults": {
+   "zh-CN": "条",
+   "zh-TW": "條",
+   "en": "results",
+   "ja": "件",
+   "ko": "개 결과"
+  },
+  "nettestReachOnly": {
+   "zh-CN": "仅可达性",
+   "zh-TW": "僅可達性",
+   "en": "Reachability only",
+   "ja": "到達確認のみ",
+   "ko": "도달 확인만"
+  },
+  "nettestReportTitle": {
+   "zh-CN": "网络连接测试报告",
+   "zh-TW": "網路連線測試報告",
+   "en": "Network Test Report",
+   "ja": "ネットワークテスト報告",
+   "ko": "네트워크 테스트 보고서"
+  },
+  "nettestFooterNote": {
+   "zh-CN": "桌面主进程更新通道不在本面板内（已有下载实测覆盖）。本测试只在点测时跑，打开面板不自动跑。",
+   "zh-TW": "桌面主進程更新通道不在本面板內（已有下載實測覆蓋）。本測試只在點測時跑，開啟面板不自動跑。",
+   "en": "The desktop main-process update channel is not in this panel (already covered by download tests). Tests run only when you tap Run, never on open.",
+   "ja": "デスクトップのメインプロセス更新チャネルは本パネル対象外です（ダウンロード実測済み）。テストは実行ボタンを押したときのみ行われ、開いただけでは実行されません。",
+   "ko": "데스크톱 메인 프로세스 업데이트 채널은 이 패널에 포함되지 않습니다(다운로드 실측으로 이미 검증됨). 테스트는 실행 버튼을 눌렀을 때만 실행되며, 패널을 열기만 해서는 실행되지 않습니다."
+  },
+  "tq17bGroupFilter": {
+   "zh-CN": "按组筛选",
+   "zh-TW": "按組篩選",
+   "en": "Filter by group",
+   "ja": "グループで絞り込む",
+   "ko": "그룹별 필터"
+  },
+  "tq17bGroupAll": {
+   "zh-CN": "全部",
+   "zh-TW": "全部",
+   "en": "All groups",
+   "ja": "すべて",
+   "ko": "전체 그룹"
+  },
+  "tq17bGroupNote": {
+   "zh-CN": "适用于：",
+   "zh-TW": "適用於：",
+   "en": "For: ",
+   "ja": "用途：",
+   "ko": "용도: "
+  },
+  "tq17bShapeLabel": {
+   "zh-CN": "形状：",
+   "zh-TW": "形狀：",
+   "en": "Shapes: ",
+   "ja": "図形：",
+   "ko": "도형: "
+  },
+  "tq17ThemeGenBottomBar": {
+   "zh-CN": "下方半透明条",
+   "zh-TW": "下方半透明條",
+   "en": "Translucent Bottom Bar",
+   "ja": "半透明ボトムバー",
+   "ko": "반투명 하단 바"
+  },
+  "tq17ThemeGenFrameLine": {
+   "zh-CN": "线框全幅",
+   "zh-TW": "線框全幅",
+   "en": "Full Line Frame",
+   "ja": "フルラインフレーム",
+   "ko": "전체 라인 프레임"
+  },
+  "tq17ThemeGenSideBars": {
+   "zh-CN": "侧边竖条",
+   "zh-TW": "側邊豎條",
+   "en": "Side Bars",
+   "ja": "サイドバー",
+   "ko": "사이드 바"
+  },
+  "tq17ThemeGenCircle": {
+   "zh-CN": "中央圆",
+   "zh-TW": "中央圓",
+   "en": "Center Circle",
+   "ja": "中央サークル",
+   "ko": "중앙 원"
+  },
+  "tq17ThemeGenDiamond": {
+   "zh-CN": "中央菱形",
+   "zh-TW": "中央菱形",
+   "en": "Center Diamond",
+   "ja": "中央ダイヤモンド",
+   "ko": "중앙 다이아몬드"
+  },
+  "tq17ThemeGenDoubleBars": {
+   "zh-CN": "上下双杠",
+   "zh-TW": "上下雙槓",
+   "en": "Double Bars",
+   "ja": "ダブルバー",
+   "ko": "이중 바"
+  },
+  "tq17ThemeGenTransBox": {
+   "zh-CN": "半透明框",
+   "zh-TW": "半透明框",
+   "en": "Translucent Box",
+   "ja": "半透明ボックス",
+   "ko": "반투명 상자"
+  },
+  "tq17ThemeGenTopBar": {
+   "zh-CN": "上方半透明条",
+   "zh-TW": "上方半透明條",
+   "en": "Translucent Top Bar",
+   "ja": "半透明トップバー",
+   "ko": "반투명 상단 바"
+  },
+  "tq17ThemeGenTitleFrame": {
+   "zh-CN": "歌名页线框",
+   "zh-TW": "歌名頁線框",
+   "en": "Title Frame",
+   "ja": "タイトルフレーム",
+   "ko": "제목 프레임"
+  },
+  "tq17ThemeGenTitleLines": {
+   "zh-CN": "歌名页双线",
+   "zh-TW": "歌名頁雙線",
+   "en": "Title Lines",
+   "ja": "タイトルライン",
+   "ko": "제목 라인"
+  },
+  "tqThemeTopograph": {
+   "zh-CN": "地形图",
+   "zh-TW": "地形圖",
+   "en": "Topograph",
+   "ja": "地形図",
+   "ko": "지형도"
+  },
+  "tqThemeDigitalGrid": {
+   "zh-CN": "数字网格",
+   "zh-TW": "數字網格",
+   "en": "DigitalGrid",
+   "ja": "デジタルグリッド",
+   "ko": "디지털 그리드"
+  },
+  "tqThemeFamily": {
+   "zh-CN": "家庭",
+   "zh-TW": "家庭",
+   "en": "Family",
+   "ja": "家族",
+   "ko": "가족"
+  },
+  "tqThemeTheCove": {
+   "zh-CN": "海湾",
+   "zh-TW": "海灣",
+   "en": "TheCove",
+   "ja": "入り江",
+   "ko": "작은 만"
+  },
+  "tqThemeSearch": {
+   "zh-CN": "搜索",
+   "zh-TW": "搜尋",
+   "en": "Search",
+   "ja": "検索",
+   "ko": "검색"
+  },
+  "tqThemeChristmasLights": {
+   "zh-CN": "圣诞灯光",
+   "zh-TW": "聖誕燈光",
+   "en": "Christmas in Lights",
+   "ja": "クリスマスの灯り",
+   "ko": "크리스마스 조명"
+  },
+  "tqThemeClarityChaos": {
+   "zh-CN": "混沌中的清晰",
+   "zh-TW": "混沌中的清晰",
+   "en": "Clarity in the Chaos",
+   "ja": "混沌の中の明瞭さ",
+   "ko": "혼돈 속의 명료함"
+  },
+  "tqThemeDarkDistortion": {
+   "zh-CN": "黑暗失真",
+   "zh-TW": "黑暗失真",
+   "en": "Dark Distortion",
+   "ja": "暗闇の歪み",
+   "ko": "어둠의 왜곡"
+  },
+  "tqThemeGoAndTell": {
+   "zh-CN": "去传扬",
+   "zh-TW": "去傳揚",
+   "en": "Go and Tell",
+   "ja": "行って伝えよう",
+   "ko": "가서 전하라"
+  },
+  "tqThemeGradientMoves": {
+   "zh-CN": "渐变律动",
+   "zh-TW": "漸變律動",
+   "en": "Gradient Moves",
+   "ja": "グラデーションムーブ",
+   "ko": "그라데이션 무브"
+  },
+  "tqThemeGradientWaves": {
+   "zh-CN": "渐变波浪",
+   "zh-TW": "漸變波浪",
+   "en": "Gradient Waves",
+   "ja": "グラデーションウェーブ",
+   "ko": "그라데이션 웨이브"
+  },
+  "tqThemeGrainyentsLight": {
+   "zh-CN": "颗粒浅色",
+   "zh-TW": "顆粒淺色",
+   "en": "Grainyents Light",
+   "ja": "粒状ライト",
+   "ko": "입자감 라이트"
+  },
+  "tqThemeFaithIrl": {
+   "zh-CN": "信仰在现实中",
+   "zh-TW": "信仰在現實中",
+   "en": "Faith IRL",
+   "ja": "現実の信仰",
+   "ko": "현실 속의 믿음"
+  },
+  "tqThemeWatercolorSeasons": {
+   "zh-CN": "水彩四季",
+   "zh-TW": "水彩四季",
+   "en": "Watercolor Seasons",
+   "ja": "水彩の四季",
+   "ko": "수채화 사계절"
+  },
+  "tqThemeWeAreTheChurch": {
+   "zh-CN": "我们就是教会",
+   "zh-TW": "我們就是教會",
+   "en": "We Are The Church",
+   "ja": "私たちは教会",
+   "ko": "우리는 교회"
+  },
+  "tqThemeNpcc": {
+   "zh-CN": "NPCC 样式",
+   "zh-TW": "NPCC 樣式",
+   "en": "NPCC Styles",
+   "ja": "NPCCスタイル",
+   "ko": "NPCC 스타일"
+  },
+  "tqThemeCmgW1Medium": {
+   "zh-CN": "CMG 敬拜 1 常规",
+   "zh-TW": "CMG 敬拜 1 常規",
+   "en": "CMG Worship 1 Medium",
+   "ja": "CMGワーシップ1 ミディアム",
+   "ko": "CMG 워십 1 미디엄"
+  },
+  "tqThemeCmgW1Bold": {
+   "zh-CN": "CMG 敬拜 1 粗体",
+   "zh-TW": "CMG 敬拜 1 粗體",
+   "en": "CMG Worship 1 Bold",
+   "ja": "CMGワーシップ1 ボールド",
+   "ko": "CMG 워십 1 볼드"
+  },
+  "tqThemeCmgW1Heavy": {
+   "zh-CN": "CMG 敬拜 1 特粗",
+   "zh-TW": "CMG 敬拜 1 特粗",
+   "en": "CMG Worship 1 Heavy",
+   "ja": "CMGワーシップ1 ヘビー",
+   "ko": "CMG 워십 1 헤비"
+  },
+  "tqThemeCmgStreamBold": {
+   "zh-CN": "CMG 直播粗体",
+   "zh-TW": "CMG 直播粗體",
+   "en": "CMG Streaming Bold",
+   "ja": "CMGストリーミング ボールド",
+   "ko": "CMG 스트리밍 볼드"
+  },
+  "tqThemeCmgStreamCaps": {
+   "zh-CN": "CMG 直播粗体大写",
+   "zh-TW": "CMG 直播粗體大寫",
+   "en": "CMG Streaming Bold CAPS",
+   "ja": "CMGストリーミング ボールド 全大文字",
+   "ko": "CMG 스트리밍 볼드 대문자"
+  },
+  "tqThemeCmgW2Bar": {
+   "zh-CN": "CMG 敬拜 2 半透明条",
+   "zh-TW": "CMG 敬拜 2 半透明條",
+   "en": "CMG Worship 2 Translucent Bar",
+   "ja": "CMGワーシップ2 半透明バー",
+   "ko": "CMG 워십 2 반투명 바"
+  },
+  "tqThemeCmgW2Frame": {
+   "zh-CN": "CMG 敬拜 2 线框",
+   "zh-TW": "CMG 敬拜 2 線框",
+   "en": "CMG Worship 2 Line Frame",
+   "ja": "CMGワーシップ2 ラインフレーム",
+   "ko": "CMG 워십 2 라인 프레임"
+  },
+  "tqThemeCmgW2Top": {
+   "zh-CN": "CMG 敬拜 2 顶栏",
+   "zh-TW": "CMG 敬拜 2 頂欄",
+   "en": "CMG Worship 2 Top Bar",
+   "ja": "CMGワーシップ2 トップバー",
+   "ko": "CMG 워십 2 상단 바"
+  },
+  "livelyDemoPlay": {
+   "zh-CN": "▶ 歌词演示",
+   "zh-TW": "▶ 歌詞演示",
+   "en": "▶ Lyric demo",
+   "ja": "▶ 歌詞デモ",
+   "ko": "▶ 가사 데모"
+  },
+  "livelyDemoStop": {
+   "zh-CN": "■ 停止演示",
+   "zh-TW": "■ 停止演示",
+   "en": "■ Stop demo",
+   "ja": "■ デモ停止",
+   "ko": "■ 데모 중지"
+  },
+  "livelyOver": {
+   "zh-CN": "超出主题上限",
+   "zh-TW": "超出主題上限",
+   "en": "Over theme limit",
+   "ja": "テーマ上限超過",
+   "ko": "테마 한도 초과"
+  },
+  "livelyLineOver": {
+   "zh-CN": "第{page}页第{line}行超出约{chars}字，建议减字号／拆行／换主题",
+   "zh-TW": "第{page}頁第{line}行超出約{chars}字，建議減字號／拆行／換主題",
+   "en": "Page {page}, line {line} overflows by about {chars} chars — try a smaller size, split the line, or change theme",
+   "ja": "第{page}ページ第{line}行が約{chars}字分はみ出しています。サイズを小さくするか、行を分けるか、テーマを変えてください",
+   "ko": "{page}페이지 {line}번째 행이 약 {chars}자 초과했습니다. 글자 크기를 줄이거나 행을 나누거나 테마를 바꾸세요"
+  },
+  "livelyLineOverSolo": {
+   "zh-CN": "第{page}页只有超长的一行（分页时超长行单独成页是正常行为），如需放下可减字号／拆行",
+   "zh-TW": "第{page}頁只有超長的一行（分頁時超長行單獨成頁是正常行為），如需放下可減字號／拆行",
+   "en": "Page {page} holds a single overlong line (an overlong line taking a page alone is normal pagination). To fit it, use a smaller size or split the line",
+   "ja": "第{page}ページは超長の1行だけです（長すぎる行が単独で1ページになるのは通常の改ページです）。収めるにはサイズを小さくするか、行を分けてください",
+   "ko": "{page}페이지에는 지나치게 긴 한 행만 있습니다(너무 긴 행이 단독으로 한 페이지를 차지하는 것은 정상적인 페이지 나누기입니다). 맞추려면 글자 크기를 줄이거나 행을 나누세요"
+  },
+  "livelyLineOverRows": {
+   "zh-CN": "第{page}页共{lines}行，超过本框可放{cap}行，建议减字号／拆行",
+   "zh-TW": "第{page}頁共{lines}行，超過本框可放{cap}行，建議減字號／拆行",
+   "en": "Page {page} has {lines} lines, over the {cap} this box fits — try a smaller size or split lines",
+   "ja": "第{page}ページは{lines}行あり、この枠に入る{cap}行を超えています。サイズを小さくするか、行を分けてください",
+   "ko": "{page}페이지에 {lines}행이 있어 이 상자에 들어가는 {cap}행을 초과했습니다. 글자 크기를 줄이거나 행을 나누세요"
+  },
+  "livelyStDone": {
+   "zh-CN": "已完成",
+   "zh-TW": "已完成",
+   "en": "Done",
+   "ja": "完了",
+   "ko": "완료"
+  },
+  "livelyStCur": {
+   "zh-CN": "进行中",
+   "zh-TW": "進行中",
+   "en": "In progress",
+   "ja": "進行中",
+   "ko": "진행 중"
+  },
+  "livelyStTodo": {
+   "zh-CN": "未开始",
+   "zh-TW": "未開始",
+   "en": "Not started",
+   "ja": "未開始",
+   "ko": "시작 전"
+  },
+  "livelyStSkip": {
+   "zh-CN": "已跳过",
+   "zh-TW": "已略過",
+   "en": "Skipped",
+   "ja": "スキップ済み",
+   "ko": "건너뜀"
+  },
+  "livelyProgDone": {
+   "zh-CN": "已处理",
+   "zh-TW": "已處理",
+   "en": "Processed",
+   "ja": "処理済み",
+   "ko": "처리됨"
+  },
+  "livelyProgItem": {
+   "zh-CN": "条",
+   "zh-TW": "條",
+   "en": "items",
+   "ja": "件",
+   "ko": "개"
+  },
+  "livelyLbTitle": {
+   "zh-CN": "歌名",
+   "zh-TW": "歌名",
+   "en": "Title",
+   "ja": "曲名",
+   "ko": "곡명"
+  },
+  "livelyLbArtist": {
+   "zh-CN": "歌手",
+   "zh-TW": "歌手",
+   "en": "Artist",
+   "ja": "歌手",
+   "ko": "가수"
+  },
+  "livelyLbCat": {
+   "zh-CN": "分类",
+   "zh-TW": "分類",
+   "en": "Categories",
+   "ja": "カテゴリ",
+   "ko": "분류"
+  },
+  "livelyLbLines": {
+   "zh-CN": "行数",
+   "zh-TW": "行數",
+   "en": "Lines",
+   "ja": "行数",
+   "ko": "행 수"
+  },
+  "livelyLbChars": {
+   "zh-CN": "字数",
+   "zh-TW": "字數",
+   "en": "Characters",
+   "ja": "文字数",
+   "ko": "글자 수"
+  },
+  "livelyLbTransPy": {
+   "zh-CN": "译文／拼音",
+   "zh-TW": "譯文／拼音",
+   "en": "Translation / Pinyin",
+   "ja": "訳文／ピンイン",
+   "ko": "번역／병음"
+  },
+  "livelyLbSync": {
+   "zh-CN": "同步状态",
+   "zh-TW": "同步狀態",
+   "en": "Sync status",
+   "ja": "同期状態",
+   "ko": "동기화 상태"
+  },
+  "livelyLbTheme": {
+   "zh-CN": "主题",
+   "zh-TW": "主題",
+   "en": "Theme",
+   "ja": "テーマ",
+   "ko": "테마"
+  },
+  "livelyLbGroup": {
+   "zh-CN": "适用分组",
+   "zh-TW": "適用分組",
+   "en": "Groups",
+   "ja": "適用グループ",
+   "ko": "적용 그룹"
+  },
+  "livelyLbCap": {
+   "zh-CN": "最多可放",
+   "zh-TW": "最多可放",
+   "en": "Max fits",
+   "ja": "最大収容",
+   "ko": "최대 수용"
+  },
+  "livelyLbSize": {
+   "zh-CN": "字号比例",
+   "zh-TW": "字號比例",
+   "en": "Size ratio",
+   "ja": "サイズ比率",
+   "ko": "크기 비율"
+  },
+  "livelyLbPages": {
+   "zh-CN": "页数",
+   "zh-TW": "頁數",
+   "en": "Pages",
+   "ja": "ページ数",
+   "ko": "페이지 수"
+  },
+  "livelyLbFmt": {
+   "zh-CN": "格式",
+   "zh-TW": "格式",
+   "en": "Format",
+   "ja": "形式",
+   "ko": "형식"
+  },
+  "livelyLbThemes": {
+   "zh-CN": "主题文件",
+   "zh-TW": "主題檔案",
+   "en": "Theme files",
+   "ja": "テーマファイル",
+   "ko": "테마 파일"
+  },
+  "livelyLbTarget": {
+   "zh-CN": "目标仓库",
+   "zh-TW": "目標倉庫",
+   "en": "Target repo",
+   "ja": "同期先",
+   "ko": "대상 저장소"
+  },
+  "livelyLbLast": {
+   "zh-CN": "上次同步",
+   "zh-TW": "上次同步",
+   "en": "Last sync",
+   "ja": "前回同期",
+   "ko": "마지막 동기화"
+  },
+  "livelyLbPend": {
+   "zh-CN": "待推待拉",
+   "zh-TW": "待推待拉",
+   "en": "Pending push/pull",
+   "ja": "未送信・未受信",
+   "ko": "보류 중인 푸시/풀"
+  },
+  "livelyLbConflict": {
+   "zh-CN": "冲突",
+   "zh-TW": "衝突",
+   "en": "Conflicts",
+   "ja": "競合",
+   "ko": "충돌"
+  },
+  "livelyLbOk": {
+   "zh-CN": "未超出",
+   "zh-TW": "未超出",
+   "en": "Within limit",
+   "ja": "上限内",
+   "ko": "한도 내"
+  },
+  "livelyLbPos": {
+   "zh-CN": "位置",
+   "zh-TW": "位置",
+   "en": "Position",
+   "ja": "位置",
+   "ko": "위치"
+  },
+  "livelyLbSizeW": {
+   "zh-CN": "尺寸",
+   "zh-TW": "尺寸",
+   "en": "Size",
+   "ja": "サイズ",
+   "ko": "크기"
+  },
+  "livelyLbEffect": {
+   "zh-CN": "效果说明",
+   "zh-TW": "效果說明",
+   "en": "Effect",
+   "ja": "効果",
+   "ko": "효과"
+  },
+  "livelyLbName": {
+   "zh-CN": "名称",
+   "zh-TW": "名稱",
+   "en": "Name",
+   "ja": "名前",
+   "ko": "이름"
+  },
+  "livelyLbSlide": {
+   "zh-CN": "页",
+   "zh-TW": "頁",
+   "en": "Slide",
+   "ja": "スライド",
+   "ko": "슬라이드"
+  },
+  "livelyLbDefault": {
+   "zh-CN": "默认样式",
+   "zh-TW": "預設樣式",
+   "en": "Default style",
+   "ja": "デフォルトスタイル",
+   "ko": "기본 스타일"
+  },
+  "csRecTitle": {
+   "zh-CN": "推荐复制 · {n} 个独立来源一致（共 {m} 条候选）",
+   "zh-TW": "推薦複製 · {n} 個獨立來源一致（共 {m} 條候選）",
+   "en": "Recommended copy · {n} independent sources agree ({m} candidates)",
+   "ja": "おすすめコピー · {n} の独立した出典が一致（全 {m} 件）",
+   "ko": "추천 복사 · {n}개 독립 출처 일치（총 {m}개 후보）"
+  },
+  "csRecSingle": {
+   "zh-CN": "仅此一源，未经交叉验证",
+   "zh-TW": "僅此一源，未經交叉驗證",
+   "en": "Only one source — not cross-checked",
+   "ja": "出典は1件のみ、未検証です",
+   "ko": "출처 1건뿐이며 교차 검증되지 않음"
+  },
+  "csRecSnippet": {
+   "zh-CN": "该组目前只有片段（{n} 行），可能不全",
+   "zh-TW": "該組目前只有片段（{n} 行），可能不全",
+   "en": "This group currently has only an excerpt ({n} lines) and may be incomplete",
+   "ja": "このグループは現在抜粋のみ（{n} 行）で、不完全な可能性があります",
+   "ko": "이 그룹은 현재 발췌만 있으며（{n}행） 불완전할 수 있음"
+  },
+  "csRecCapped": {
+   "zh-CN": "比对基于前 300 行",
+   "zh-TW": "比對基於前 300 行",
+   "en": "Compared on the first 300 lines",
+   "ja": "最初の300行で比較しています",
+   "ko": "처음 300행 기준으로 비교"
+  },
+  "csRecCopy": {
+   "zh-CN": "复制推荐歌词",
+   "zh-TW": "複製推薦歌詞",
+   "en": "Copy recommended lyrics",
+   "ja": "おすすめ歌詞をコピー",
+   "ko": "추천 가사 복사"
+  },
+  "csRecCopied": {
+   "zh-CN": "推荐歌词已复制",
+   "zh-TW": "推薦歌詞已複製",
+   "en": "Recommended lyrics copied",
+   "ja": "おすすめ歌詞をコピーしました",
+   "ko": "추천 가사가 복사됨"
+  },
+  "csRecCopyFail": {
+   "zh-CN": "复制失败，请手动选取",
+   "zh-TW": "複製失敗，請手動選取",
+   "en": "Copy failed — please select manually",
+   "ja": "コピーに失敗しました、手動で選択してください",
+   "ko": "복사 실패 — 직접 선택해 주세요"
+  },
+  "csRecView": {
+   "zh-CN": "查看并编辑",
+   "zh-TW": "查看並編輯",
+   "en": "View and edit",
+   "ja": "表示して編集",
+   "ko": "보고 편집"
+  },
+  "csRecExpand": {
+   "zh-CN": "展开全文",
+   "zh-TW": "展開全文",
+   "en": "Show full text",
+   "ja": "全文を表示",
+   "ko": "전체 보기"
+  },
+  "csRecCollapse": {
+   "zh-CN": "收起全文",
+   "zh-TW": "收起全文",
+   "en": "Hide full text",
+   "ja": "全文を隠す",
+   "ko": "전체 숨기기"
+  },
+  "csRecOther": {
+   "zh-CN": "另有一组规模相近的共识（{n} 源），点开对比",
+   "zh-TW": "另有一組規模相近的共識（{n} 源），點開對比",
+   "en": "Another similarly-sized consensus group ({n} sources) — tap to compare",
+   "ja": "規模が近い別の一致グループ（{n} 出典）があります、タップして比較",
+   "ko": "규모가 비슷한 다른 합의 그룹（{n}개 출처） — 눌러서 비교"
+  },
+  "csRecInProgress": {
+   "zh-CN": "共识进行中",
+   "zh-TW": "共識進行中",
+   "en": "Consensus in progress",
+   "ja": "一致確認中",
+   "ko": "합의 확인 중"
+  },
+  "csRecDone": {
+   "zh-CN": "已比对全部 {n} 个来源",
+   "zh-TW": "已比對全部 {n} 個來源",
+   "en": "All {n} sources compared",
+   "ja": "全 {n} 出典を比較済み",
+   "ko": "전체 {n}개 출처 비교 완료"
+  },
+  "csRecBasedOn": {
+   "zh-CN": "基于已到正文的 {n} / {m} 个来源",
+   "zh-TW": "基於已到正文的 {n} / {m} 個來源",
+   "en": "Based on {n} of {m} sources with text arrived",
+   "ja": "本文が届いた {n} / {m} 出典に基づく",
+   "ko": "본문이 도착한 {n} / {m}개 출처 기준"
+  },
+  "csRecCompareTrans": {
+   "zh-CN": "比对译文",
+   "zh-TW": "比對譯文",
+   "en": "Compare translation",
+   "ja": "翻訳を比較",
+   "ko": "번역 비교"
+  },
+  "csRecTransVerified": {
+   "zh-CN": "已验证为同一首",
+   "zh-TW": "已驗證為同一首",
+   "en": "Verified as the same song",
+   "ja": "同じ曲と確認済み",
+   "ko": "같은 곡으로 확인됨"
+  },
+  "csRecTransNotVerified": {
+   "zh-CN": "未验证为同一首（相似度低），保持分开",
+   "zh-TW": "未驗證為同一首（相似度低），保持分開",
+   "en": "Not verified as the same song (low similarity) — kept separate",
+   "ja": "同じ曲と確認できませんでした（類似度が低い）ため、分けたままにします",
+   "ko": "같은 곡으로 확인되지 않음（유사도 낮음） — 분리 유지"
+  },
+  "csRecTransUnavailable": {
+   "zh-CN": "译文比对暂不可用",
+   "zh-TW": "譯文比對暫不可用",
+   "en": "Translation comparison unavailable for now",
+   "ja": "翻訳比較は現在利用できません",
+   "ko": "번역 비교를 지금 사용할 수 없음"
+  },
+  "csRecIncludeCentral": {
+   "zh-CN": "纳入比对",
+   "zh-TW": "納入比對",
+   "en": "Include in comparison",
+   "ja": "比較に含める",
+   "ko": "비교에 포함"
+  },
+  "csRecCentralIncluded": {
+   "zh-CN": "共享歌库项已纳入比对",
+   "zh-TW": "共享歌庫項已納入比對",
+   "en": "Shared song library item included in comparison",
+   "ja": "共有楽曲ライブラリの項目を比較に含めました",
+   "ko": "공유 곡 라이브러리 항목이 비교에 포함됨"
+  },
+  "csRecRefresh": {
+   "zh-CN": "重新比对",
+   "zh-TW": "重新比對",
+   "en": "Re-compare",
+   "ja": "再比較",
+   "ko": "다시 비교"
+  },
+  "csRecNoConsensus": {
+   "zh-CN": "各来源文本不一致，未形成共识",
+   "zh-TW": "各來源文本不一致，未形成共識",
+   "en": "Sources disagree — no consensus formed",
+   "ja": "出典間で本文が一致せず、合意は形成されませんでした",
+   "ko": "출처 간 본문이 일치하지 않아 합의가 형성되지 않음"
+  },
+  "csRecMixed": {
+   "zh-CN": "该来源含原文与译文混排",
+   "zh-TW": "該來源含原文與譯文混排",
+   "en": "This source mixes original and translated lines",
+   "ja": "この出典は原文と訳文が混在しています",
+   "ko": "이 출처는 원문과 번역이 섞여 있음"
+  },
+  "csRecSources": {
+   "zh-CN": "来源",
+   "zh-TW": "來源",
+   "en": "Sources",
+   "ja": "出典",
+   "ko": "출처"
+  },
+  "csRecTransPair": {
+   "zh-CN": "疑似译文对：{a} ↔ {b}",
+   "zh-TW": "疑似譯文對：{a} ↔ {b}",
+   "en": "Possible translation pair: {a} ↔ {b}",
+   "ja": "翻訳ペアの可能性：{a} ↔ {b}",
+   "ko": "번역 쌍으로 의심됨：{a} ↔ {b}"
+  },
+  "csRecTransRunning": {
+   "zh-CN": "译文比对中…",
+   "zh-TW": "譯文比對中…",
+   "en": "Comparing translation…",
+   "ja": "翻訳を比較中…",
+   "ko": "번역 비교 중…"
+  },
+  "csRecMerged": {
+   "zh-CN": "译文比对：已验证为同一首，已并入第 {n} 组",
+   "zh-TW": "譯文比對：已驗證為同一首，已併入第 {n} 組",
+   "en": "Translation check: verified as the same song, merged into group {n}",
+   "ja": "翻訳確認：同じ曲と確認され、第 {n} グループに統合しました",
+   "ko": "번역 확인：같은 곡으로 확인되어 제 {n} 그룹에 통합됨"
+  },
+  "csRecTitleLabel": {
+   "zh-CN": "共识比对",
+   "zh-TW": "共識比對",
+   "en": "Consensus check",
+   "ja": "一致確認",
+   "ko": "합의 확인"
+  },
+  "cspCollect": {
+   "zh-CN": "正在收集正文：{x} / {y} 个来源正文已到，{z} 个来源待正文",
+   "zh-TW": "正在收集正文：{x} / {y} 個來源正文已到，{z} 個來源待正文",
+   "en": "Collecting texts: {x} of {y} sources arrived, {z} pending",
+   "ja": "本文を収集中：{x} / {y} 出典が到着、{z} 出典が未到着",
+   "ko": "본문 수집 중：{x} / {y}개 출처 도착, {z}개 출처 대기 중"
+  },
+  "cspS2tOk": {
+   "zh-CN": "繁简转换：OpenCC 已就绪",
+   "zh-TW": "繁簡轉換：OpenCC 已就緒",
+   "en": "Traditional/Simplified conversion: OpenCC ready",
+   "ja": "繁簡体変換：OpenCC の準備完了",
+   "ko": "번체/간체 변환：OpenCC 준비 완료"
+  },
+  "cspS2tPhrase": {
+   "zh-CN": "繁简转换：短语表已就绪",
+   "zh-TW": "繁簡轉換：短語表已就緒",
+   "en": "Traditional/Simplified conversion: phrase table ready",
+   "ja": "繁簡体変換：フレーズ表の準備完了",
+   "ko": "번체/간체 변환：구 표 준비 완료"
+  },
+  "cspS2tFallback": {
+   "zh-CN": "繁简转换：改用内置字表",
+   "zh-TW": "繁簡轉換：改用內置字表",
+   "en": "Traditional/Simplified conversion: using built-in character table",
+   "ja": "繁簡体変換：内蔵の文字表を使用",
+   "ko": "번체/간체 변환：내장 문자표 사용"
+  },
+  "cspCluster": {
+   "zh-CN": "正在比对同语：第 {x} / {y} 个来源（{s}）→ 命中第 {n} 组",
+   "zh-TW": "正在比對同語：第 {x} / {y} 個來源（{s}）→ 命中第 {n} 組",
+   "en": "Comparing same-language texts: source {x} of {y} ({s}) → joined group {n}",
+   "ja": "同言語を比較中：第 {x} / {y} 出典（{s}）→ 第 {n} グループに参加",
+   "ko": "동일 언어 비교 중：제 {x} / {y} 출처（{s}）→ 제 {n} 그룹에 합류"
+  },
+  "cspProcessing": {
+   "zh-CN": "正在比对同语：第 {x} / {y} 个来源",
+   "zh-TW": "正在比對同語：第 {x} / {y} 個來源",
+   "en": "Comparing same-language texts: source {x} of {y}",
+   "ja": "同言語を比較中：第 {x} / {y} 出典",
+   "ko": "동일 언어 비교 중：제 {x} / {y} 출처"
+  },
+  "cspCount": {
+   "zh-CN": "已确认相同 {a} 组 · 相近 {b} 组 · 待正文 {c} 个来源",
+   "zh-TW": "已確認相同 {a} 組 · 相近 {b} 組 · 待正文 {c} 個來源",
+   "en": "Confirmed: {a} identical groups · {b} similar groups · {c} sources pending text",
+   "ja": "確認済み：同一 {a} グループ · 類似 {b} グループ · 本文待ち {c} 出典",
+   "ko": "확인됨：동일 {a} 그룹 · 유사 {b} 그룹 · 본문 대기 {c}개 출처"
+  },
+  "cspDone": {
+   "zh-CN": "比对完成：共 {n} 个来源，{a} 组共识，推荐第 {m} 组（{k} 个独立来源）",
+   "zh-TW": "比對完成：共 {n} 個來源，{a} 組共識，推薦第 {m} 組（{k} 個獨立來源）",
+   "en": "Comparison done: {n} sources, {a} consensus groups, recommending group {m} ({k} independent sources)",
+   "ja": "比較完了：全 {n} 出典、{a} グループが一致、グループ {m} を推奨（{k} の独立した出典）",
+   "ko": "비교 완료：총 {n}개 출처, {a}개 합의 그룹, 제 {m} 그룹 추천（{k}개 독립 출처）"
+  },
+  "cspFail": {
+   "zh-CN": "来源 {s} 正文未到（拉取失败），未纳入比对，可点卡片重试",
+   "zh-TW": "來源 {s} 正文未到（拉取失敗），未納入比對，可點卡片重試",
+   "en": "Source {s} text did not arrive (fetch failed) — excluded; tap its card to retry",
+   "ja": "出典 {s} の本文が届きませんでした（取得失敗）ため対象外です、カードをタップして再試行できます",
+   "ko": "출처 {s} 본문이 도착하지 않음（가져오기 실패） — 제외됨, 카드를 눌러 다시 시도"
+  },
+  "cspEmpty": {
+   "zh-CN": "暂无可比对正文（候选只有标题／摘要），点「查看并编辑」拉取正文后自动比对",
+   "zh-TW": "暫無可比對正文（候選只有標題／摘要），點「查看並編輯」拉取正文後自動比對",
+   "en": "No comparable text yet (candidates have titles/summaries only) — tap “View and edit” to fetch a text and comparison will run automatically",
+   "ja": "比較できる本文がまだありません（候補はタイトル／要約のみ）—「表示して編集」で本文を取得すると自動で比較します",
+   "ko": "비교할 본문이 아직 없음（후보는 제목/요약만 있음） — “보고 편집”으로 본문을 가져오면 자동으로 비교됨"
+  },
+  "cspOnlyOne": {
+   "zh-CN": "仅 {n} 个来源有正文，无法交叉验证",
+   "zh-TW": "僅 {n} 個來源有正文，無法交叉驗證",
+   "en": "Only {n} source(s) have text — cross-check not possible",
+   "ja": "本文がある出典は {n} 件のみで、照合できません",
+   "ko": "본문이 있는 출처가 {n}건뿐이라 교차 검증 불가"
+  },
+  "cspExcludedShort": {
+   "zh-CN": "行数不足，未纳入共识",
+   "zh-TW": "行數不足，未納入共識",
+   "en": "Too few lines — excluded from consensus",
+   "ja": "行数が不足しているため合意対象外です",
+   "ko": "행 수 부족 — 합의에서 제외됨"
+  },
+  "cspExcludedCap": {
+   "zh-CN": "未纳入比对（超出上限）",
+   "zh-TW": "未納入比對（超出上限）",
+   "en": "Excluded from comparison (over the limit)",
+   "ja": "比較対象外です（上限超過）",
+   "ko": "비교에서 제외됨（상한 초과）"
+  },
+  "cspUpdated": {
+   "zh-CN": "推荐已更新：第 {a} 组并入第 {b} 组",
+   "zh-TW": "推薦已更新：第 {a} 組併入第 {b} 組",
+   "en": "Recommendation updated: group {a} merged into group {b}",
+   "ja": "おすすめを更新：第 {a} グループを第 {b} グループに統合しました",
+   "ko": "추천 업데이트：제 {a} 그룹이 제 {b} 그룹에 통합됨"
+  },
+  "cspBatch": {
+   "zh-CN": "第 {n} 批：新增 {m} 个来源",
+   "zh-TW": "第 {n} 批：新增 {m} 個來源",
+   "en": "Batch {n}: {m} new sources added",
+   "ja": "第 {n} バッチ：{m} 出典を追加",
+   "ko": "{n}번째 배치：{m}개 출처 추가"
+  },
+  "cspGroupSources": {
+   "zh-CN": "第 {n} 组来源",
+   "zh-TW": "第 {n} 組來源",
+   "en": "Group {n} sources",
+   "ja": "第 {n} グループの出典",
+   "ko": "제 {n} 그룹 출처"
+  },
+  "cspGroupLabel": {
+   "zh-CN": "第 {n} 组",
+   "zh-TW": "第 {n} 組",
+   "en": "Group {n}",
+   "ja": "第 {n} グループ",
+   "ko": "제 {n} 그룹"
+  },
+  "cspSim": {
+   "zh-CN": "相似度 {n}%",
+   "zh-TW": "相似度 {n}%",
+   "en": "Similarity {n}%",
+   "ja": "類似度 {n}%",
+   "ko": "유사도 {n}%"
+  },
+  "cspRows": {
+   "zh-CN": "{n} 行",
+   "zh-TW": "{n} 行",
+   "en": "{n} lines",
+   "ja": "{n} 行",
+   "ko": "{n}행"
+  },
+  "cspTextArrived": {
+   "zh-CN": "来源 {s} 正文已到，纳入比对",
+   "zh-TW": "來源 {s} 正文已到，納入比對",
+   "en": "Source {s} text arrived — included in comparison",
+   "ja": "出典 {s} の本文が到着、比較に含めました",
+   "ko": "출처 {s} 본문 도착 — 비교에 포함됨"
+  },
+  "cspKindSame": {
+   "zh-CN": "相同",
+   "zh-TW": "相同",
+   "en": "Identical",
+   "ja": "同一",
+   "ko": "동일"
+  },
+  "cspKindSim": {
+   "zh-CN": "相近",
+   "zh-TW": "相近",
+   "en": "Similar",
+   "ja": "類似",
+   "ko": "유사"
+  },
+  "cspNotGrouped": {
+   "zh-CN": "未成组",
+   "zh-TW": "未成組",
+   "en": "Not grouped",
+   "ja": "グループ未形成",
+   "ko": "그룹 미형성"
+  },
+  "cspArrivedLabel": {
+   "zh-CN": "已到正文",
+   "zh-TW": "已到正文",
+   "en": "Text arrived",
+   "ja": "本文到着",
+   "ko": "본문 도착"
+  },
+  "cspPendingLabel": {
+   "zh-CN": "待正文",
+   "zh-TW": "待正文",
+   "en": "Text pending",
+   "ja": "本文待ち",
+   "ko": "본문 대기"
+  },
+  "cspSubSim": {
+   "zh-CN": "子集相近",
+   "zh-TW": "子集相近",
+   "en": "Subset-similar",
+   "ja": "部分集合として類似",
+   "ko": "부분집합 유사"
+  },
+  "cspNone": {
+   "zh-CN": "无",
+   "zh-TW": "無",
+   "en": "None",
+   "ja": "なし",
+   "ko": "없음"
+  },
+  "nxToggle": {
+   "zh-CN": "显示下一句",
+   "zh-TW": "顯示下一句",
+   "en": "Show next line",
+   "ja": "次の行を表示",
+   "ko": "다음 줄 표시"
+  },
+  "nxNextLabel": {
+   "zh-CN": "下一句",
+   "zh-TW": "下一句",
+   "en": "Next line",
+   "ja": "次の行",
+   "ko": "다음 줄"
+  },
+  "nxAddNext": {
+   "zh-CN": "＋下一句",
+   "zh-TW": "＋下一句",
+   "en": "+ Next line",
+   "ja": "＋次の行",
+   "ko": "+ 다음 줄"
+  },
+  "nxEditText": {
+   "zh-CN": "改下一句文字",
+   "zh-TW": "改下一句文字",
+   "en": "Edit next-line text",
+   "ja": "次の行のテキストを編集",
+   "ko": "다음 줄 텍스트 편집"
+  },
+  "nxEditStyle": {
+   "zh-CN": "下一句样式",
+   "zh-TW": "下一句樣式",
+   "en": "Next-line style",
+   "ja": "次の行のスタイル",
+   "ko": "다음 줄 스타일"
+  },
+  "nxStyleTitle": {
+   "zh-CN": "设置下一句样式",
+   "zh-TW": "設定下一句樣式",
+   "en": "Set next-line style",
+   "ja": "次の行スタイル設定",
+   "ko": "다음 줄 스타일 설정"
+  },
+  "nxCustomHint": {
+   "zh-CN": "输入段落最后一句的下一句，留空则不显示",
+   "zh-TW": "輸入段落最後一句的下一句，留空則不顯示",
+   "en": "Enter the line after the last line of the section; leave empty to hide",
+   "ja": "段落の最終行の次の行を入力してください。空欄の場合は表示されません",
+   "ko": "단락 마지막 줄의 다음 줄을 입력하세요. 비워 두면 표시되지 않습니다"
+  },
+  "nxSaved": {
+   "zh-CN": "下一句已保存",
+   "zh-TW": "下一句已儲存",
+   "en": "Next line saved",
+   "ja": "次の行を保存しました",
+   "ko": "다음 줄이 저장되었습니다"
+  },
+  "nxStyleSaved": {
+   "zh-CN": "下一句样式已保存",
+   "zh-TW": "下一句樣式已儲存",
+   "en": "Next-line style saved",
+   "ja": "次の行スタイルを保存しました",
+   "ko": "다음 줄 스타일이 저장되었습니다"
+  },
+  "nxFont": {
+   "zh-CN": "字体",
+   "zh-TW": "字體",
+   "en": "Font",
+   "ja": "フォント",
+   "ko": "글꼴"
+  },
+  "nxSize": {
+   "zh-CN": "字号",
+   "zh-TW": "字號",
+   "en": "Size",
+   "ja": "サイズ",
+   "ko": "크기"
+  },
+  "nxSizeMode": {
+   "zh-CN": "字号方式",
+   "zh-TW": "字號方式",
+   "en": "Size mode",
+   "ja": "サイズ方式",
+   "ko": "크기 방식"
+  },
+  "nxSizeModeRatio": {
+   "zh-CN": "按比例",
+   "zh-TW": "按比例",
+   "en": "By ratio",
+   "ja": "比率で",
+   "ko": "비율로"
+  },
+  "nxSizeModePt": {
+   "zh-CN": "直接磅数",
+   "zh-TW": "直接磅數",
+   "en": "Direct pt",
+   "ja": "直接ポイント",
+   "ko": "직접 포인트"
+  },
+  "nxRatio": {
+   "zh-CN": "比例",
+   "zh-TW": "比例",
+   "en": "Ratio",
+   "ja": "比率",
+   "ko": "비율"
+  },
+  "nxRatioA": {
+   "zh-CN": "分子",
+   "zh-TW": "分子",
+   "en": "Numerator",
+   "ja": "分子",
+   "ko": "분자"
+  },
+  "nxRatioB": {
+   "zh-CN": "分母",
+   "zh-TW": "分母",
+   "en": "Denominator",
+   "ja": "分母",
+   "ko": "분모"
+  },
+  "nxColor": {
+   "zh-CN": "颜色",
+   "zh-TW": "顏色",
+   "en": "Color",
+   "ja": "色",
+   "ko": "색상"
+  },
+  "nxBold": {
+   "zh-CN": "加粗",
+   "zh-TW": "粗體",
+   "en": "Bold",
+   "ja": "太字",
+   "ko": "굵게"
+  },
+  "nxItalic": {
+   "zh-CN": "斜体",
+   "zh-TW": "斜體",
+   "en": "Italic",
+   "ja": "斜体",
+   "ko": "기울임"
+  },
+  "nxAlign": {
+   "zh-CN": "对齐",
+   "zh-TW": "對齊",
+   "en": "Alignment",
+   "ja": "配置",
+   "ko": "정렬"
+  },
+  "nxAlignLeft": {
+   "zh-CN": "左对齐",
+   "zh-TW": "左對齊",
+   "en": "Left",
+   "ja": "左揃え",
+   "ko": "왼쪽"
+  },
+  "nxAlignCenter": {
+   "zh-CN": "居中",
+   "zh-TW": "置中",
+   "en": "Center",
+   "ja": "中央揃え",
+   "ko": "가운데"
+  },
+  "nxAlignRight": {
+   "zh-CN": "右对齐",
+   "zh-TW": "右對齊",
+   "en": "Right",
+   "ja": "右揃え",
+   "ko": "오른쪽"
+  },
+  "nxSave": {
+   "zh-CN": "保存",
+   "zh-TW": "儲存",
+   "en": "Save",
+   "ja": "保存",
+   "ko": "저장"
+  },
+  "nxCancel": {
+   "zh-CN": "取消",
+   "zh-TW": "取消",
+   "en": "Cancel",
+   "ja": "キャンセル",
+   "ko": "취소"
+  },
+  "nxClose": {
+   "zh-CN": "关闭",
+   "zh-TW": "關閉",
+   "en": "Close",
+   "ja": "閉じる",
+   "ko": "닫기"
+  },
+  "fbFailTitle": {
+   "zh-CN": "操作失败",
+   "zh-TW": "操作失敗",
+   "en": "Operation failed",
+   "ja": "操作に失敗しました",
+   "ko": "작업에 실패했습니다"
+  },
+  "fbStagePush": {
+   "zh-CN": "推送",
+   "zh-TW": "推送",
+   "en": "Push",
+   "ja": "プッシュ",
+   "ko": "푸시"
+  },
+  "fbStagePull": {
+   "zh-CN": "拉取",
+   "zh-TW": "拉取",
+   "en": "Pull",
+   "ja": "プル",
+   "ko": "가져오기"
+  },
+  "fbStageWrite": {
+   "zh-CN": "写入",
+   "zh-TW": "寫入",
+   "en": "Write",
+   "ja": "書き込み",
+   "ko": "쓰기"
+  },
+  "fbStageRead": {
+   "zh-CN": "读取",
+   "zh-TW": "讀取",
+   "en": "Read",
+   "ja": "読み取り",
+   "ko": "읽기"
+  },
+  "fbStageParse": {
+   "zh-CN": "解析",
+   "zh-TW": "解析",
+   "en": "Parse",
+   "ja": "解析",
+   "ko": "파싱"
+  },
+  "fbStageMerge": {
+   "zh-CN": "合并",
+   "zh-TW": "合併",
+   "en": "Merge",
+   "ja": "結合",
+   "ko": "병합"
+  },
+  "fbStageDownload": {
+   "zh-CN": "下载",
+   "zh-TW": "下載",
+   "en": "Download",
+   "ja": "ダウンロード",
+   "ko": "다운로드"
+  },
+  "fbStageSubmit": {
+   "zh-CN": "提交",
+   "zh-TW": "提交",
+   "en": "Submit",
+   "ja": "送信",
+   "ko": "제출"
+  },
+  "fbStageGenerate": {
+   "zh-CN": "生成",
+   "zh-TW": "生成",
+   "en": "Generate",
+   "ja": "生成",
+   "ko": "생성"
+  },
+  "fbStagePreview": {
+   "zh-CN": "预览",
+   "zh-TW": "預覽",
+   "en": "Preview",
+   "ja": "プレビュー",
+   "ko": "미리 보기"
+  },
+  "fbkBtn": {
+   "zh-CN": "反馈",
+   "zh-TW": "反饋",
+   "en": "Feedback",
+   "ja": "フィードバック",
+   "ko": "피드백"
+  },
+  "logTitle": {
+   "zh-CN": "运行日志",
+   "zh-TW": "運行日誌",
+   "en": "Run Log",
+   "ja": "実行ログ",
+   "ko": "실행 로그"
+  },
+  "logFilterAll": {
+   "zh-CN": "全部操作",
+   "zh-TW": "全部操作",
+   "en": "All operations",
+   "ja": "すべての操作",
+   "ko": "모든 작업"
+  },
+  "logFilterAllStatus": {
+   "zh-CN": "全部状态",
+   "zh-TW": "全部狀態",
+   "en": "All statuses",
+   "ja": "すべての状態",
+   "ko": "모든 상태"
+  },
+  "logStatusOk": {
+   "zh-CN": "成功",
+   "zh-TW": "成功",
+   "en": "Success",
+   "ja": "成功",
+   "ko": "성공"
+  },
+  "logStatusFail": {
+   "zh-CN": "失败",
+   "zh-TW": "失敗",
+   "en": "Failed",
+   "ja": "失敗",
+   "ko": "실패"
+  },
+  "logStatusInfo": {
+   "zh-CN": "提示",
+   "zh-TW": "提示",
+   "en": "Info",
+   "ja": "情報",
+   "ko": "정보"
+  },
+  "logExportJson": {
+   "zh-CN": "导出 JSON",
+   "zh-TW": "匯出 JSON",
+   "en": "Export JSON",
+   "ja": "JSON を書き出し",
+   "ko": "JSON 내보내기"
+  },
+  "logExportTxt": {
+   "zh-CN": "导出文本",
+   "zh-TW": "匯出文字",
+   "en": "Export text",
+   "ja": "テキストを書き出し",
+   "ko": "텍스트 내보내기"
+  },
+  "logClear": {
+   "zh-CN": "清空",
+   "zh-TW": "清空",
+   "en": "Clear",
+   "ja": "クリア",
+   "ko": "지우기"
+  },
+  "logClearConfirm": {
+   "zh-CN": "确定清空全部运行日志吗？",
+   "zh-TW": "確定清空全部運行日誌嗎？",
+   "en": "Clear all run logs?",
+   "ja": "実行ログをすべて削除しますか？",
+   "ko": "실행 로그를 모두 지우겠습니까?"
+  },
+  "logEmpty": {
+   "zh-CN": "暂无日志。",
+   "zh-TW": "暫無日誌。",
+   "en": "No logs yet.",
+   "ja": "ログはまだありません。",
+   "ko": "아직 로그가 없습니다."
+  },
+  "logStats": {
+   "zh-CN": "共 {total} 条，失败 {fails} 条",
+   "zh-TW": "共 {total} 條，失敗 {fails} 條",
+   "en": "{total} entries, {fails} failed",
+   "ja": "合計 {total} 件、失敗 {fails} 件",
+   "ko": "총 {total}개, 실패 {fails}개"
+  },
+  "logMore": {
+   "zh-CN": "仅显示最新 200 条，共 {n} 条",
+   "zh-TW": "僅顯示最新 200 條，共 {n} 條",
+   "en": "Showing latest 200 of {n}",
+   "ja": "最新 200 件のみ表示（全 {n} 件）",
+   "ko": "최신 200개만 표시 (총 {n}개)"
+  },
+  "fbkLogAttachLabel": {
+   "zh-CN": "附上运行日志（可选）：勾选要一并提交的问题条目",
+   "zh-TW": "附上運行日誌（可選）：勾選要一併提交的問題條目",
+   "en": "Attach run logs (optional): check the issues to include",
+   "ja": "実行ログを添付（任意）：一緒に送る問題にチェック",
+   "ko": "실행 로그 첨부(선택): 함께 보낼 문제 항목 선택"
+  },
+  "fbkLogAttachEmpty": {
+   "zh-CN": "最近没有失败记录。",
+   "zh-TW": "最近沒有失敗記錄。",
+   "en": "No recent failures.",
+   "ja": "最近の失敗はありません。",
+   "ko": "최근 실패 기록이 없습니다."
+  },
+  "fbkPendingTitle": {
+   "zh-CN": "待反馈",
+   "zh-TW": "待反饋",
+   "en": "Pending feedback",
+   "ja": "未送信のフィードバック",
+   "ko": "보류 중인 피드백"
+  },
+  "fbkPendingGo": {
+   "zh-CN": "去反馈",
+   "zh-TW": "去反饋",
+   "en": "Write feedback",
+   "ja": "フィードバックを書く",
+   "ko": "피드백 작성"
+  },
+  "fbkReplyTitle": {
+   "zh-CN": "反馈有新回执",
+   "zh-TW": "反饋有新回覆",
+   "en": "New reply to your feedback",
+   "ja": "フィードバックに新しい返信があります",
+   "ko": "피드백에 새 답변이 있습니다"
+  },
+  "fbkReplyView": {
+   "zh-CN": "查看反馈",
+   "zh-TW": "查看反饋",
+   "en": "View feedback",
+   "ja": "フィードバックを見る",
+   "ko": "피드백 보기"
+  },
+  "fbkReplyOk": {
+   "zh-CN": "知道了",
+   "zh-TW": "知道了",
+   "en": "Got it",
+   "ja": "了解しました",
+   "ko": "알겠습니다"
+  },
+  "toastFail": {
+   "zh-CN": "失败",
+   "zh-TW": "失敗",
+   "en": "Failed",
+   "ja": "失敗",
+   "ko": "실패"
+  },
+  "toastStage": {
+   "zh-CN": "环节",
+   "zh-TW": "環節",
+   "en": "Stage",
+   "ja": "段階",
+   "ko": "단계"
+  },
+  "toastCode": {
+   "zh-CN": "错误码",
+   "zh-TW": "錯誤碼",
+   "en": "Error code",
+   "ja": "エラーコード",
+   "ko": "오류 코드"
+  },
+  "toastReason": {
+   "zh-CN": "原因",
+   "zh-TW": "原因",
+   "en": "Reason",
+   "ja": "原因",
+   "ko": "원인"
+  },
+  "toastTime": {
+   "zh-CN": "时间",
+   "zh-TW": "時間",
+   "en": "Time",
+   "ja": "時刻",
+   "ko": "시간"
+  },
+  "toastReport": {
+   "zh-CN": "立即反馈",
+   "zh-TW": "立即反饋",
+   "en": "Report now",
+   "ja": "今すぐ報告",
+   "ko": "지금 신고하기"
+  },
+  "toastLater": {
+   "zh-CN": "稍后再说",
+   "zh-TW": "稍後再說",
+   "en": "Later",
+   "ja": "後で",
+   "ko": "나중에"
+  },
+  "toastCancel": {
+   "zh-CN": "取消",
+   "zh-TW": "取消",
+   "en": "Cancel",
+   "ja": "キャンセル",
+   "ko": "취소"
+  },
+  "toastMore": {
+   "zh-CN": "还有 {n} 条",
+   "zh-TW": "還有 {n} 條",
+   "en": "{n} more",
+   "ja": "他 {n} 件",
+   "ko": "{n}개 더 있음"
+  },
+  "fbkContentLabel": {
+   "zh-CN": "反馈内容",
+   "zh-TW": "反饋內容",
+   "en": "Feedback content",
+   "ja": "フィードバック内容",
+   "ko": "피드백 내용"
+  },
+  "fbkContentPh": {
+   "zh-CN": "请写下问题或建议…",
+   "zh-TW": "請寫下問題或建議…",
+   "en": "Describe the issue or suggestion…",
+   "ja": "問題や提案を書いてください…",
+   "ko": "문제나 제안을 적어 주세요…"
+  },
+  "fbkTypeLabel": {
+   "zh-CN": "类型",
+   "zh-TW": "類型",
+   "en": "Type",
+   "ja": "種類",
+   "ko": "유형"
+  },
+  "fbkTypeIssue": {
+   "zh-CN": "问题",
+   "zh-TW": "問題",
+   "en": "Issue",
+   "ja": "問題",
+   "ko": "문제"
+  },
+  "fbkTypeSuggestion": {
+   "zh-CN": "建议",
+   "zh-TW": "建議",
+   "en": "Suggestion",
+   "ja": "提案",
+   "ko": "제안"
+  },
+  "fbkTypeOther": {
+   "zh-CN": "其他",
+   "zh-TW": "其他",
+   "en": "Other",
+   "ja": "その他",
+   "ko": "기타"
+  },
+  "fbkContactLabel": {
+   "zh-CN": "联系方式（选填）",
+   "zh-TW": "聯絡方式（選填）",
+   "en": "Contact (optional)",
+   "ja": "連絡先（任意）",
+   "ko": "연락처 (선택)"
+  },
+  "fbkContactPh": {
+   "zh-CN": "联系方式（可选填邮箱等）",
+   "zh-TW": "聯絡方式（可選填信箱等）",
+   "en": "Contact, e.g. email (optional)",
+   "ja": "連絡先（メールアドレスなど、任意）",
+   "ko": "연락처 (이메일 등, 선택)"
+  },
+  "fbkPrivacy": {
+   "zh-CN": "提交前请检查，不要含密钥、账号等私密信息。",
+   "zh-TW": "提交前請檢查，不要含密鑰、帳號等私密資訊。",
+   "en": "Before submitting, check that it contains no private information such as keys or account details.",
+   "ja": "送信前に、キーやアカウント情報などの私密情報が含まれていないか確認してください。",
+   "ko": "제출 전에 키나 계정 정보 등 비공개 정보가 포함되지 않았는지 확인하세요."
+  },
+  "fbkPublicNote": {
+   "zh-CN": "反馈默认公开镜像。",
+   "zh-TW": "反饋預設公開鏡像。",
+   "en": "Feedback is mirrored publicly by default.",
+   "ja": "フィードバックは既定で公開ミラーされます。",
+   "ko": "피드백은 기본적으로 공개 미러됩니다."
+  },
+  "fbkVersionLabel": {
+   "zh-CN": "版本",
+   "zh-TW": "版本",
+   "en": "Version",
+   "ja": "バージョン",
+   "ko": "버전"
+  },
+  "fbkAttachLabel": {
+   "zh-CN": "截图附件（最多 3 张）",
+   "zh-TW": "截圖附件（最多 3 張）",
+   "en": "Screenshots (up to 3)",
+   "ja": "スクリーンショット（最大3枚）",
+   "ko": "스크린샷 (최대 3장)"
+  },
+  "fbkAttachBtn": {
+   "zh-CN": "选择图片",
+   "zh-TW": "選擇圖片",
+   "en": "Choose images",
+   "ja": "画像を選択",
+   "ko": "이미지 선택"
+  },
+  "fbkAttachHint": {
+   "zh-CN": "拖进来或粘贴截图也行",
+   "zh-TW": "拖進來或貼上截圖也行",
+   "en": "You can also drag in or paste a screenshot",
+   "ja": "ドラッグや貼り付けもできます",
+   "ko": "드래그하거나 붙여넣기도 가능합니다"
+  },
+  "fbkAttachNote": {
+   "zh-CN": "选择图片后可预览，点删除可去掉单张。",
+   "zh-TW": "選擇圖片後可預覽，點刪除可去掉單張。",
+   "en": "Chosen images are previewed here. Use Delete to remove one.",
+   "ja": "選択した画像はここでプレビューできます。削除で1枚ずつ外せます。",
+   "ko": "선택한 이미지는 여기서 미리 볼 수 있습니다. 삭제로 한 장씩 제거할 수 있습니다."
+  },
+  "fbkMyList": {
+   "zh-CN": "我的反馈",
+   "zh-TW": "我的反饋",
+   "en": "My feedback",
+   "ja": "自分のフィードバック",
+   "ko": "내 피드백"
+  },
+  "fbkWriteForm": {
+   "zh-CN": "写反馈",
+   "zh-TW": "寫反饋",
+   "en": "Write feedback",
+   "ja": "フィードバックを書く",
+   "ko": "피드백 쓰기"
+  },
+  "fbkRefresh": {
+   "zh-CN": "刷新状态",
+   "zh-TW": "重新整理狀態",
+   "en": "Refresh status",
+   "ja": "状態を更新",
+   "ko": "상태 새로고침"
+  },
+  "fbkEmptyList": {
+   "zh-CN": "暂无反馈编号",
+   "zh-TW": "暫無反饋編號",
+   "en": "No feedback yet",
+   "ja": "まだフィードバックがありません",
+   "ko": "아직 피드백이 없습니다"
+  },
+  "fbkIdLabel": {
+   "zh-CN": "编号",
+   "zh-TW": "編號",
+   "en": "ID",
+   "ja": "番号",
+   "ko": "번호"
+  },
+  "fbkReplyLabel": {
+   "zh-CN": "回执",
+   "zh-TW": "回執",
+   "en": "Reply",
+   "ja": "回答",
+   "ko": "답변"
+  },
+  "fbkSubmitOk": {
+   "zh-CN": "提交成功",
+   "zh-TW": "提交成功",
+   "en": "Submitted",
+   "ja": "送信しました",
+   "ko": "제출했습니다"
+  },
+  "fbkSubmitFail": {
+   "zh-CN": "提交失败，请稍后重试",
+   "zh-TW": "提交失敗，請稍後再試",
+   "en": "Submission failed. Please try again later.",
+   "ja": "送信に失敗しました。しばらくしてからもう一度お試しください。",
+   "ko": "제출에 실패했습니다. 잠시 후 다시 시도하세요."
+  },
+  "fbkErrEmpty": {
+   "zh-CN": "内容不能为空",
+   "zh-TW": "內容不能為空",
+   "en": "Content is required",
+   "ja": "内容を入力してください",
+   "ko": "내용을 입력하세요"
+  },
+  "fbkErrTooLong": {
+   "zh-CN": "内容超过 1000 字",
+   "zh-TW": "內容超過 1000 字",
+   "en": "Content exceeds 1000 characters",
+   "ja": "内容が1000文字を超えています",
+   "ko": "내용이 1000자를 초과했습니다"
+  },
+  "fbkErrImageOnly": {
+   "zh-CN": "只发截图不行，请写点文字",
+   "zh-TW": "只發截圖不行，請寫點文字",
+   "en": "Screenshots alone are not enough. Please write some text.",
+   "ja": "画像だけでは送信できません。文章も入力してください。",
+   "ko": "이미지만으로는 보낼 수 없습니다. 글을 입력하세요."
+  },
+  "fbkErrTooMany": {
+   "zh-CN": "最多 3 张",
+   "zh-TW": "最多 3 張",
+   "en": "Up to 3 images",
+   "ja": "最大3枚まで",
+   "ko": "최대 3장까지"
+  },
+  "fbkErrFileTooBig": {
+   "zh-CN": "单张图片不能超过 5MB",
+   "zh-TW": "單張圖片不能超過 5MB",
+   "en": "Each image must be 5 MB or less",
+   "ja": "1枚の画像は5MB以下にしてください",
+   "ko": "이미지 1장당 5MB 이하여야 합니다"
+  },
+  "fbkErrBadType": {
+   "zh-CN": "只支持 PNG、JPEG、WebP 图片",
+   "zh-TW": "只支援 PNG、JPEG、WebP 圖片",
+   "en": "Only PNG, JPEG or WebP images are supported",
+   "ja": "PNG、JPEG、WebP画像のみ対応しています",
+   "ko": "PNG, JPEG, WebP 이미지만 지원합니다"
+  },
+  "fbkErrTotalTooBig": {
+   "zh-CN": "附件总包超过 8MB，请重选",
+   "zh-TW": "附件總包超過 8MB，請重選",
+   "en": "Attachments exceed 8 MB in total. Please choose again.",
+   "ja": "添付ファイルの合計が8MBを超えています。選び直してください。",
+   "ko": "첨부파일 합계가 8MB를 초과했습니다. 다시 선택하세요."
+  },
+  "fbkErrStatus": {
+   "zh-CN": "状态拉取失败",
+   "zh-TW": "狀態拉取失敗",
+   "en": "Failed to load status",
+   "ja": "状態の取得に失敗しました",
+   "ko": "상태를 불러오지 못했습니다"
+  },
+  "fbkSending": {
+   "zh-CN": "提交中…",
+   "zh-TW": "提交中…",
+   "en": "Submitting…",
+   "ja": "送信中…",
+   "ko": "제출 중…"
+  },
+  "fbkLoadingStatus": {
+   "zh-CN": "拉取状态中…",
+   "zh-TW": "拉取狀態中…",
+   "en": "Loading status…",
+   "ja": "状態を取得中…",
+   "ko": "상태를 불러오는 중…"
+  },
+  "fbkCount": {
+   "zh-CN": "{n} / 1000 字",
+   "zh-TW": "{n} / 1000 字",
+   "en": "{n} / 1000 characters",
+   "ja": "{n} / 1000 字",
+   "ko": "{n} / 1000자"
+  },
+  "fbkStPending": {
+   "zh-CN": "待处理",
+   "zh-TW": "待處理",
+   "en": "Pending",
+   "ja": "未対応",
+   "ko": "처리 대기"
+  },
+  "fbkStSeen": {
+   "zh-CN": "知悉",
+   "zh-TW": "知悉",
+   "en": "Acknowledged",
+   "ja": "確認済み",
+   "ko": "확인됨"
+  },
+  "fbkStDoing": {
+   "zh-CN": "处理中",
+   "zh-TW": "處理中",
+   "en": "In progress",
+   "ja": "対応中",
+   "ko": "처리 중"
+  },
+  "fbkStWont": {
+   "zh-CN": "不做",
+   "zh-TW": "不做",
+   "en": "Won't do",
+   "ja": "対応しない",
+   "ko": "진행 안 함"
+  },
+  "fbkStDone": {
+   "zh-CN": "已处理",
+   "zh-TW": "已處理",
+   "en": "Handled",
+   "ja": "対応済み",
+   "ko": "처리 완료"
+  },
+  "fbkIssueLink": {
+   "zh-CN": "查看公开记录",
+   "zh-TW": "查看公開記錄",
+   "en": "View public record",
+   "ja": "公開記録を見る",
+   "ko": "공개 기록 보기"
+  },
+  "fwListLabel": {
+   "zh-CN": "教会电脑已装字体",
+   "zh-TW": "教會電腦已裝字體",
+   "en": "Fonts installed on the church computer",
+   "ja": "教会のパソコンにインストール済みのフォント",
+   "ko": "교회 컴퓨터에 설치된 글꼴"
+  },
+  "fwListHint": {
+   "zh-CN": "一行一个字体名，按教会电脑实际已装的字体维护，主题字体也要列进来。变体名按不同名字算，例如 ProximaNova-Regular 与 Proxima Nova 是两个名字。",
+   "zh-TW": "一行一個字體名，按教會電腦實際已裝的字體維護，主題字體也要列進來。變體名按不同名字算，例如 ProximaNova-Regular 與 Proxima Nova 是兩個名字。",
+   "en": "One font name per line. Keep this list matching the fonts actually installed on the church computer, including theme fonts. Variants count as different names: ProximaNova-Regular and Proxima Nova are two names.",
+   "ja": "1行に1つのフォント名。教会のパソコンに実際にインストールされているフォントに合わせて管理し、テーマのフォントも含めてください。異体字名は別名として扱います。例：ProximaNova-Regular と Proxima Nova は2つの名前です。",
+   "ko": "한 줄에 하나의 글꼴 이름. 교회 컴퓨터에 실제로 설치된 글꼴에 맞게 관리하고, 테마 글꼴도 포함하세요. 변형 이름은 다른 이름으로 취급합니다. 예: ProximaNova-Regular와 Proxima Nova는 두 개의 이름입니다."
+  },
+  "fwWarnTitle": {
+   "zh-CN": "字体可能未安装",
+   "zh-TW": "字體可能未安裝",
+   "en": "Fonts may not be installed",
+   "ja": "フォントがインストールされていない可能性があります",
+   "ko": "글꼴이 설치되어 있지 않을 수 있습니다"
+  },
+  "fwWarnBody": {
+   "zh-CN": "以下字体不在教会电脑已装字体清单里，导出后 ProPresenter 可能用其他字体代替显示：",
+   "zh-TW": "以下字體不在教會電腦已裝字體清單裡，匯出後 ProPresenter 可能用其他字體代替顯示：",
+   "en": "These fonts are not in the church computer font list. After export, ProPresenter may substitute other fonts:",
+   "ja": "次のフォントは教会のパソコンのフォント一覧にありません。書き出すと ProPresenter が他のフォントで代用表示する可能性があります：",
+   "ko": "다음 글꼴은 교회 컴퓨터 글꼴 목록에 없습니다. 내보낸 뒤 ProPresenter가 다른 글꼴로 대체 표시할 수 있습니다:"
+  },
+  "fwWarnTip": {
+   "zh-CN": "先在字体设置里把教会电脑实际已装的字体补进清单，或换成清单里的字体后再导出。",
+   "zh-TW": "先在字體設定裡把教會電腦實際已裝的字體補進清單，或換成清單裡的字體後再匯出。",
+   "en": "Add the fonts actually installed on the church computer to the list in Font settings, or switch to a listed font before exporting.",
+   "ja": "フォント設定で教会のパソコンに実際にインストールされているフォントを一覧に追加するか、一覧にあるフォントに変更してから書き出してください。",
+   "ko": "글꼴 설정에서 교회 컴퓨터에 실제로 설치된 글꼴을 목록에 추가하거나, 목록에 있는 글꼴로 바꾼 뒤 내보내세요."
+  },
+  "fwExportAnyway": {
+   "zh-CN": "仍要导出",
+   "zh-TW": "仍要匯出",
+   "en": "Export anyway",
+   "ja": "それでも書き出す",
+   "ko": "그래도 내보내기"
+  },
+  "pvBgLabel": {
+   "zh-CN": "预览背景",
+   "zh-TW": "預覽背景",
+   "en": "Preview background",
+   "ja": "プレビュー背景",
+   "ko": "미리보기 배경"
+  },
+  "pvBgPickImage": {
+   "zh-CN": "选择背景图片",
+   "zh-TW": "選擇背景圖片",
+   "en": "Choose background image",
+   "ja": "背景画像を選択",
+   "ko": "배경 이미지 선택"
+  },
+  "pvBgPickVideo": {
+   "zh-CN": "选择视频背景",
+   "zh-TW": "選擇影片背景",
+   "en": "Choose video background",
+   "ja": "動画背景を選択",
+   "ko": "동영상 배경 선택"
+  },
+  "pvBgClear": {
+   "zh-CN": "清除背景",
+   "zh-TW": "清除背景",
+   "en": "Clear background",
+   "ja": "背景をクリア",
+   "ko": "배경 지우기"
+  },
+  "pvBgNote": {
+   "zh-CN": "视频循环播放并随导出写入；图片只作预览底",
+   "zh-TW": "影片循環播放並隨匯出寫入；圖片只作預覽底",
+   "en": "Video loops in preview and is written on export; images are preview-only",
+   "ja": "動画はプレビューでループ再生され、書き出しにも含まれます。画像はプレビューのみです",
+   "ko": "동영상은 미리보기에서 반복 재생되며 내보내기에도 포함됩니다. 이미지는 미리보기 전용입니다"
+  },
+  "pvBgSetOk": {
+   "zh-CN": "已设为预览背景",
+   "zh-TW": "已設為預覽背景",
+   "en": "Preview background set",
+   "ja": "プレビュー背景を設定しました",
+   "ko": "미리보기 배경을 설정했습니다"
+  },
+  "pvBgCleared": {
+   "zh-CN": "已清除预览背景",
+   "zh-TW": "已清除預覽背景",
+   "en": "Preview background cleared",
+   "ja": "プレビュー背景をクリアしました",
+   "ko": "미리보기 배경을 지웠습니다"
+  },
+  "pvBgErrDecode": {
+   "zh-CN": "图片／视频解码失败，已保留原背景",
+   "zh-TW": "圖片／影片解碼失敗，已保留原背景",
+   "en": "Could not decode the image/video. The previous background was kept.",
+   "ja": "画像／動画を読み込めませんでした。元の背景をそのままにしています。",
+   "ko": "이미지/동영상을 디코딩하지 못했습니다. 기존 배경을 유지합니다."
+  },
+  "pvBgErrTooBig": {
+   "zh-CN": "图片太大，缩小后仍超过 1MB，已保留原背景",
+   "zh-TW": "圖片太大，縮小後仍超過 1MB，已保留原背景",
+   "en": "The image is still over 1 MB after shrinking. The previous background was kept.",
+   "ja": "画像が大きすぎます。縮小しても1MBを超えるため、元の背景をそのままにしています。",
+   "ko": "이미지가 너무 커서 축소해도 1MB를 초과합니다. 기존 배경을 유지합니다."
+  },
+  "pvBgErrSave": {
+   "zh-CN": "预览背景保存失败，已保留原背景",
+   "zh-TW": "預覽背景儲存失敗，已保留原背景",
+   "en": "Could not save the preview background. The previous background was kept.",
+   "ja": "プレビュー背景を保存できませんでした。元の背景をそのままにしています。",
+   "ko": "미리보기 배경을 저장하지 못했습니다. 기존 배경을 유지합니다."
+  },
+  "pvBgErrType": {
+   "zh-CN": "请选择图片或视频文件",
+   "zh-TW": "請選擇圖片或影片檔案",
+   "en": "Please choose an image or video file",
+   "ja": "画像または動画ファイルを選択してください",
+   "ko": "이미지 또는 동영상 파일을 선택하세요"
+  },
+  "pvBgVideoSet": {
+   "zh-CN": "已设为视频背景，预览循环播放",
+   "zh-TW": "已設為影片背景，預覽循環播放",
+   "en": "Video background set - looping in preview",
+   "ja": "動画背景を設定しました。プレビューでループ再生します",
+   "ko": "동영상 배경을 설정했습니다. 미리보기에서 반복 재생합니다"
+  },
+  "pvBgVideoMissing": {
+   "zh-CN": "视频文件找不到了，已用首帧图作预览底",
+   "zh-TW": "找不到影片檔案，已用首幀圖作預覽底",
+   "en": "Video file not found - showing the first frame instead",
+   "ja": "動画ファイルが見つかりません。最初のフレームを表示しています",
+   "ko": "동영상 파일을 찾을 수 없어 첫 프레임을 표시합니다"
+  },
+  "pvBgVideoTooBig": {
+   "zh-CN": "视频超过 100MB，预览可播、导出时不进包",
+   "zh-TW": "影片超過 100MB，預覽可播、匯出時不進包",
+   "en": "Video is over 100 MB - it plays in preview but will not be embedded on export",
+   "ja": "動画が100MBを超えています。プレビューでは再生できますが、書き出しには含まれません",
+   "ko": "동영상이 100MB를 초과합니다. 미리보기에서는 재생되지만 내보내기에는 포함되지 않습니다"
+  },
+  "pvBgVideoTooBigRestore": {
+   "zh-CN": "视频超过 100MB，导出时不进包（预览用首帧图）",
+   "zh-TW": "影片超過 100MB，匯出時不加入（預覽用首幀圖）",
+   "en": "Video exceeds 100 MB and will not be included in export (preview uses the poster frame)",
+   "ja": "動画が100MBを超えているため書き出しには含まれません（プレビューはポスター画像）",
+   "ko": "동영상이 100MB를 초과하여 내보내기에 포함되지 않습니다(미리보기는 포스터 이미지 사용)"
+  },
+  "pvBgVideoNotReady": {
+   "zh-CN": "视频文件未就绪，背景未进导出，已附首帧图",
+   "zh-TW": "影片檔案未就緒，背景未進匯出，已附首幀圖",
+   "en": "Video file was not ready - the background was not exported; the first frame is attached instead",
+   "ja": "動画ファイルの準備ができていないため、背景は書き出されませんでした。最初のフレームを添付しました",
+   "ko": "동영상 파일이 준비되지 않아 배경이 내보내지지 않았습니다. 첫 프레임을 첨부했습니다"
+  },
+  "pvBgVideoExportNote": {
+   "zh-CN": "视频背景已写入（字段未经真机样本确认，请在 ProPresenter 里核对播放与循环）；首帧图已一并附上",
+   "zh-TW": "影片背景已寫入（欄位未經真機樣本確認，請在 ProPresenter 裡核對播放與循環）；首幀圖已一併附上",
+   "en": "Video background written (fields not yet confirmed against a real sample - please check playback and looping in ProPresenter); the first frame is attached",
+   "ja": "動画背景を書き出しました（項目は実機サンプルで未確認のため、ProPresenter で再生とループを確認してください）。最初のフレームも添付しました",
+   "ko": "동영상 배경을 썼습니다(필드는 실제 샘플로 확인되지 않았으니 ProPresenter에서 재생과 반복을 확인해 주세요). 첫 프레임도 함께 첨부했습니다"
+  },
+  "pvBgVideoPptxFormat": {
+   "zh-CN": "该视频格式 PowerPoint 可能无法播放（建议 mp4）",
+   "zh-TW": "此影片格式 PowerPoint 可能無法播放（建議 mp4）",
+   "en": "PowerPoint may not play this video format (mp4 recommended)",
+   "ja": "この動画形式は PowerPoint で再生できない場合があります（mp4推奨）",
+   "ko": "이 동영상 형식은 PowerPoint에서 재생되지 않을 수 있습니다(mp4 권장)"
+  },
+  "pvBgVideoFormatOnly": {
+   "zh-CN": "只支持 MP4 和 MOV 格式的视频",
+   "zh-TW": "僅支援 MP4 和 MOV 格式的影片",
+   "en": "Only MP4 and MOV videos are supported",
+   "ja": "MP4とMOV形式の動画のみ対応しています",
+   "ko": "MP4 및 MOV 형식의 동영상만 지원합니다"
+  },
+  "pvBgPause": {
+   "zh-CN": "暂停",
+   "zh-TW": "暫停",
+   "en": "Pause",
+   "ja": "一時停止",
+   "ko": "일시 정지"
+  },
+  "pvBgPlay": {
+   "zh-CN": "播放",
+   "zh-TW": "播放",
+   "en": "Play",
+   "ja": "再生",
+   "ko": "재생"
+  }
+ },
+ "menu": {
+  "file": {
+   "zh": "文件",
+   "en": "File",
+   "ja": "ファイル",
+   "ko": "파일"
+  },
+  "newClear": {
+   "zh": "新建清空",
+   "en": "New (Clear All)",
+   "ja": "新規作成（すべてクリア）",
+   "ko": "새로 만들기(전체 지우기)"
+  },
+  "pasteClipboard": {
+   "zh": "从剪贴板粘贴",
+   "en": "Paste from Clipboard",
+   "ja": "クリップボードから貼り付け",
+   "ko": "클립보드에서 붙여넣기"
+  },
+  "openTextFile": {
+   "zh": "打开歌词 / 字幕文件",
+   "en": "Open Lyrics / Subtitle File",
+   "ja": "歌詞 / 字幕ファイルを開く",
+   "ko": "가사 / 자막 파일 열기"
+  },
+  "importSheet": {
+   "zh": "导入图片 / PDF 识别",
+   "en": "Import Sheet Image / PDF for Recognition",
+   "ja": "楽譜画像 / PDF を読み取って取り込む",
+   "ko": "악보 이미지 / PDF 가져와 인식"
+  },
+  "importPro": {
+   "zh": "导入 .pro 文件",
+   "en": "Import .pro File",
+   "ja": ".pro ファイルを読み込む",
+   "ko": ".pro 파일 가져오기"
+  },
+  "exportTxt": {
+   "zh": "导出 txt 文本",
+   "en": "Export as txt",
+   "ja": "txt として書き出す",
+   "ko": "txt로 내보내기"
+  },
+  "exportPro": {
+   "zh": "导出 .pro（ProPresenter 7）",
+   "en": "Export .pro (ProPresenter 7)",
+   "ja": ".pro で書き出す（ProPresenter 7）",
+   "ko": ".pro로 내보내기(ProPresenter 7)"
+  },
+  "exportPro6": {
+   "zh": "导出 .pro6（ProPresenter 6）",
+   "en": "Export .pro6 (ProPresenter 6)",
+   "ja": ".pro6 で書き出す（ProPresenter 6）",
+   "ko": ".pro6으로 내보내기(ProPresenter 6)"
+  },
+  "exportProbundle": {
+   "zh": "导出 .proBundle（ProPresenter 打包）",
+   "en": "Export .proBundle (ProPresenter package)",
+   "ja": ".proBundle で書き出す（ProPresenter パッケージ）",
+   "ko": ".proBundle로 내보내기(ProPresenter 패키지)"
+  },
+  "copyPaged": {
+   "zh": "复制分页文本",
+   "en": "Copy Paginated Text",
+   "ja": "ページ分割テキストをコピー",
+   "ko": "페이지 나눈 텍스트 복사"
+  },
+  "edit": {
+   "zh": "编辑",
+   "en": "Edit",
+   "ja": "編集",
+   "ko": "편집"
+  },
+  "undo": {
+   "zh": "撤销",
+   "en": "Undo",
+   "ja": "元に戻す",
+   "ko": "실행 취소"
+  },
+  "redo": {
+   "zh": "重做",
+   "en": "Redo",
+   "ja": "やり直す",
+   "ko": "다시 실행"
+  },
+  "cut": {
+   "zh": "剪切",
+   "en": "Cut",
+   "ja": "切り取り",
+   "ko": "잘라내기"
+  },
+  "copy": {
+   "zh": "复制",
+   "en": "Copy",
+   "ja": "コピー",
+   "ko": "복사"
+  },
+  "paste": {
+   "zh": "粘贴",
+   "en": "Paste",
+   "ja": "貼り付け",
+   "ko": "붙여넣기"
+  },
+  "pasteAndMatchStyle": {
+   "zh": "粘贴并匹配样式",
+   "en": "Paste and Match Style",
+   "ja": "スタイルを合わせて貼り付け",
+   "ko": "스타일 일치시켜 붙여넣기"
+  },
+  "del": {
+   "zh": "删除",
+   "en": "Delete",
+   "ja": "削除",
+   "ko": "삭제"
+  },
+  "selectAll": {
+   "zh": "全选",
+   "en": "Select All",
+   "ja": "すべて選択",
+   "ko": "모두 선택"
+  },
+  "quit": {
+   "zh": "退出",
+   "en": "Quit",
+   "ja": "終了",
+   "ko": "종료"
+  },
+  "lyrics": {
+   "zh": "歌词",
+   "en": "Lyrics",
+   "ja": "歌詞",
+   "ko": "가사"
+  },
+  "loadPaste": {
+   "zh": "载入并拆页",
+   "en": "Load & Paginate",
+   "ja": "読み込んでページ分割",
+   "ko": "불러와 페이지 나누기"
+  },
+  "organize": {
+   "zh": "智能整理结构",
+   "en": "Smart Organize",
+   "ja": "構造を自動整理",
+   "ko": "구조 자동 정리"
+  },
+  "score": {
+   "zh": "歌谱整理",
+   "en": "Organize Sheet Music",
+   "ja": "楽譜整理",
+   "ko": "악보 정리"
+  },
+  "clean": {
+   "zh": "智能清理",
+   "en": "Smart Cleanup",
+   "ja": "自動クリーンアップ",
+   "ko": "스마트 정리"
+  },
+  "toSimplified": {
+   "zh": "转简体",
+   "en": "Convert to Simplified",
+   "ja": "簡体字に変換",
+   "ko": "간체로 변환"
+  },
+  "toTraditional": {
+   "zh": "转繁体",
+   "en": "Convert to Traditional",
+   "ja": "繁体字に変換",
+   "ko": "번체로 변환"
+  },
+  "demo": {
+   "zh": "载入示例",
+   "en": "Load Demo",
+   "ja": "デモを読み込む",
+   "ko": "데모 불러오기"
+  },
+  "translateToggle": {
+   "zh": "多语翻译开关",
+   "en": "Toggle Translation",
+   "ja": "翻訳の切り替え",
+   "ko": "번역 켜기/끄기"
+  },
+  "pinyinToggle": {
+   "zh": "加拼音开关",
+   "en": "Toggle Pinyin",
+   "ja": "ピンインの切り替え",
+   "ko": "병음 켜기/끄기"
+  },
+  "generate": {
+   "zh": "生成对照版",
+   "en": "Generate Parallel Version",
+   "ja": "対照版を生成",
+   "ko": "대조판 생성"
+  },
+  "view": {
+   "zh": "视图",
+   "en": "View",
+   "ja": "表示",
+   "ko": "보기"
+  },
+  "theme": {
+   "zh": "主题",
+   "en": "Theme",
+   "ja": "テーマ",
+   "ko": "테마"
+  },
+  "zoomIn": {
+   "zh": "放大",
+   "en": "Zoom In",
+   "ja": "拡大",
+   "ko": "확대"
+  },
+  "zoomOut": {
+   "zh": "缩小",
+   "en": "Zoom Out",
+   "ja": "縮小",
+   "ko": "축소"
+  },
+  "zoomReset": {
+   "zh": "实际大小",
+   "en": "Actual Size",
+   "ja": "実際のサイズ",
+   "ko": "실제 크기"
+  },
+  "fullscreen": {
+   "zh": "全屏",
+   "en": "Full Screen",
+   "ja": "フルスクリーン",
+   "ko": "전체 화면"
+  },
+  "reload": {
+   "zh": "重新加载",
+   "en": "Reload",
+   "ja": "再読み込み",
+   "ko": "새로 고침"
+  },
+  "language": {
+   "zh": "语言",
+   "en": "Language",
+   "ja": "言語",
+   "ko": "언어"
+  },
+  "help": {
+   "zh": "帮助",
+   "en": "Help",
+   "ja": "ヘルプ",
+   "ko": "도움말"
+  },
+  "usage": {
+   "zh": "使用说明",
+   "en": "How to Use",
+   "ja": "使い方",
+   "ko": "사용 설명"
+  },
+  "feedback": {
+   "zh": "反馈",
+   "en": "Feedback",
+   "ja": "フィードバック",
+   "ko": "피드백"
+  },
+  "runlog": {
+   "zh": "运行日志",
+   "en": "Run Log",
+   "ja": "実行ログ",
+   "ko": "실행 로그"
+  },
+  "checkUpdate": {
+   "zh": "检查更新",
+   "en": "Check for Updates",
+   "ja": "アップデートを確認",
+   "ko": "업데이트 확인"
+  },
+  "about": {
+   "zh": "关于 Pro Pages tool",
+   "en": "About Pro Pages tool",
+   "ja": "Pro Pages tool について",
+   "ko": "Pro Pages tool 정보"
+  }
+ }
+}

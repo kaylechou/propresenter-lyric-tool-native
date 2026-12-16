@@ -1,0 +1,494 @@
+// 前后端连接集成测试（offscreen 无头）：界面输入 → core 清理/分页/拼音 →
+// 预览显示 → 导出 txt/.pro；信号槽与错误回传一并断言。
+#include <QApplication>
+#include <QCheckBox>
+#include <QFile>
+#include <QComboBox>
+#include <QListWidget>
+#include <QMenuBar>
+#include <QAction>
+#include <QFontMetrics>
+#include <QLabel>
+#include <QLineEdit>
+#include <QPlainTextEdit>
+#include <QPushButton>
+#include <QSignalSpy>
+#include <QDir>
+#include <QColor>
+#include <cmath>
+#include <QTest>
+#include <QTemporaryDir>
+#include <cstdio>
+#include "../app/mainwindow.hpp"
+#include "lyriccore/ui_theme.hpp"
+#include "lyriccore/i18n.hpp"
+#include "../app/i18n_bind.hpp"
+static int failures = 0;
+#define CHECK(cond) do { if (!(cond)) { std::printf("FAIL %d %s\n", __LINE__, #cond); ++failures;}} while (0)
+int main(int argc, char** argv) {
+QApplication app(argc, argv);
+MainWindow win;
+win.show();
+QSignalSpy finishedSpy(&win, &MainWindow::pipelineFinished);
+QSignalSpy statusSpy(&win, &MainWindow::statusMessage);
+// 1) 错误链路：空输入 → core 拒绝 → 界面错误提示 + 信号
+win.setInputText(QString());
+CHECK(!win.runPipeline());
+CHECK(!win.lastError().isEmpty());
+CHECK(statusSpy.count() >= 1);
+// 2) 主链路：界面输入（含和弦行/段落标记）→ 清理→分页→拼音→预览
+win.setTitleArtist(QStringLiteral("祢使一切都更新"), QStringLiteral("約書亞樂團"));
+win.setInputText(QStringLiteral(
+"G  Am7\n【主歌一】\n當我睜開我雙眼\n祢的復活盼望在我裡面\n\n"
+"副歌：\n祢使一切都更新\n祢使一切都更新了 是新的\n過去不再限制我\n祢使一切都更新了 是新的\n"));
+auto* runBtn = win.findChild<QPushButton*>("runPipeline");
+CHECK(runBtn!= nullptr);
+runBtn->click(); // 经信号槽触发，不直调函数
+CHECK(finishedSpy.count() == 1);
+CHECK(win.pageCount() == 4); // 歌名页+主歌1页+副歌2页
+const QString preview = win.previewText();
+CHECK(preview.contains(QStringLiteral("祢使一切都更新")));
+CHECK(preview.contains(QStringLiteral("nǐ shǐ yí qiè"))); // 逐字带调拼音进预览
+CHECK(!preview.contains(QStringLiteral("Am7"))); // 和弦行已被 core 清理
+// 3) 带调开关：关掉后预览拼音无音调（逐字仍在）
+auto* tone = win.findChild<QCheckBox*>("toneCheck");
+CHECK(tone!= nullptr);
+tone->setChecked(false);
+CHECK(win.runPipeline());
+CHECK(win.previewText().contains(QStringLiteral("ni shi yi qie")));
+tone->setChecked(true);
+CHECK(win.runPipeline());
+// 4) 导出链路：txt（H7）与.pro 落盘且内容正确
+QTemporaryDir dir;
+CHECK(dir.isValid());
+const QString txtPath = dir.filePath("out.txt");
+CHECK(win.exportTxtTo(txtPath));
+QFile tf(txtPath); CHECK(tf.open(QIODevice::ReadOnly));
+const QString txt = QString::fromUtf8(tf.readAll());
+CHECK(txt.contains(QStringLiteral("主歌一\n當我睜開我雙眼")));
+CHECK(!txt.contains(QStringLiteral("副歌：")));
+const QString proPath = dir.filePath("out.pro");
+CHECK(win.exportProTo(proPath));
+QFile pf(proPath); CHECK(pf.open(QIODevice::ReadOnly));
+const QByteArray pro = pf.readAll();
+CHECK(pro.size() > 1000);
+CHECK(pro.contains("祢使一切都更新"));
+CHECK(pro.contains("\\cb3 n")); // 拼音首字不被吃（RTF 分隔空格）
+// 5) 导出错误回传：坏路径 → false + 界面错误
+CHECK(!win.exportTxtTo(QStringLiteral("/nonexistent-dir-xyz/out.txt")));
+CHECK(!win.lastError().isEmpty());
+// 6) 导入链路：文件 -> 输入框 -> 主链路（对话框与 importFile 共用此路径）
+{
+QTemporaryDir idir; CHECK(idir.isValid());
+const QString inPath = idir.filePath("导入测试歌.txt");
+QFile inf(inPath); CHECK(inf.open(QIODevice::WriteOnly));
+inf.write(QStringLiteral("主歌一\n奇异恩典何等甘甜\n我罪已得赦免\n").toUtf8());
+inf.close();
+win.setTitleArtist(QString(), QString());
+CHECK(win.importFile(inPath));
+CHECK(win.runPipeline());
+CHECK(win.previewText().contains(QStringLiteral("奇异恩典何等甘甜")));
+CHECK(!win.importFile(QStringLiteral("/nonexistent-dir-xyz/nope.txt")));
+CHECK(!win.lastError().isEmpty());
+CHECK(win.findChild<QPushButton*>("importFile") != nullptr);
+CHECK(win.findChild<QPushButton*>("exportTxt") != nullptr);
+CHECK(win.findChild<QPushButton*>("exportPro") != nullptr);
+CHECK(win.findChild<QPushButton*>("exportPptx") != nullptr);
+const QString pptxPath = idir.filePath("out.pptx");
+CHECK(win.exportPptxTo(pptxPath));
+QFile xf(pptxPath); CHECK(xf.open(QIODevice::ReadOnly));
+const QByteArray pptx = xf.readAll();
+CHECK(pptx.size() > 1000);
+CHECK(pptx.startsWith("PK"));
+CHECK(pptx.contains("[Content_Types].xml"));
+}
+// 7) 校对页：六开关默认 + 智能清理入口作用于输入框
+{
+CHECK(win.findChild<QCheckBox*>("optNotation") != nullptr);
+CHECK(win.findChild<QCheckBox*>("optEdges") != nullptr);
+CHECK(!win.findChild<QCheckBox*>("optEdges")->isChecked()); // 默认关
+win.setInputText(QStringLiteral("5 3 2 1 -\n奇（qi）异（yi）恩（en）典（dian），何等甘甜！\n"));
+auto* cleanBtn = win.findChild<QPushButton*>("cleanBtn");
+CHECK(cleanBtn != nullptr);
+cleanBtn->click();
+CHECK(win.runPipeline());
+CHECK(win.previewText().contains(QStringLiteral("奇异恩典何等甘甜")));
+CHECK(!win.previewText().contains(QStringLiteral("5 3 2")));
+}
+// 8) 歌库页：保存当前 -> 导出 JSON -> 导入回读
+{
+win.setTitleArtist(QStringLiteral("奇异恩典"), QStringLiteral(""));
+win.setInputText(QStringLiteral("主歌一\n奇异恩典何等甘甜\n"));
+auto* saveBtn = win.findChild<QPushButton*>("saveToLibrary");
+CHECK(saveBtn != nullptr);
+saveBtn->click();
+CHECK(win.librarySongCount() == 1);
+saveBtn->click();  // 同歌名+歌手更新不新增
+CHECK(win.librarySongCount() == 1);
+QTemporaryDir ldir; CHECK(ldir.isValid());
+const QString libPath = ldir.filePath("歌库.json");
+CHECK(win.exportLibraryTo(libPath));
+QFile lf(libPath); CHECK(lf.open(QIODevice::ReadOnly));
+const QString libJson = QString::fromUtf8(lf.readAll());
+CHECK(libJson.contains(QStringLiteral("shareManifest")));
+CHECK(libJson.contains(QStringLiteral("奇异恩典")));
+CHECK(win.importLibraryFrom(libPath));  // 同 id 合并跳过，仍 1 首
+CHECK(win.librarySongCount() == 1);
+}
+
+// 9) 字体/拆页/段落/分页预览模块连接
+{
+CHECK(win.findChild<QComboBox*>("fontCombo") != nullptr);
+CHECK(!win.systemFontFamilies().isEmpty());
+CHECK(win.isRecommendedFont(QStringLiteral("Microsoft YaHei")));
+CHECK(!win.isRecommendedFont(QStringLiteral("Coolvetica")));
+win.setFontFamily(QStringLiteral("SimHei"));
+CHECK(win.fontFamily() == QStringLiteral("SimHei"));
+win.setZhBaseSize(96);
+CHECK(win.zhBaseSize() == 96);
+win.setTitleArtist(QStringLiteral("奇异恩典"), QString());
+win.setInputText(QStringLiteral(
+"主歌一\n奇异恩典何等甘甜\n我罪已得赦免\n前我失丧今被寻回\n瞎眼今得看见\n\n"
+"副歌\n如此恩典使我敬畏\n使我心得安慰\n"));
+CHECK(win.runPipeline());
+CHECK(win.sectionCount() == 2);
+const int pagesBefore = win.pageCount();
+win.setPaginateOptions(24, 1, true);  // 每页 1 行 -> 页数增加
+CHECK(win.pageCount() > pagesBefore);
+win.setPaginateOptions(24, 2, true);
+CHECK(win.renameSection(0, QStringLiteral("主歌")));
+CHECK(win.previewText().contains(QStringLiteral("主歌")));
+CHECK(win.setSectionFormat(1, 0, 1.2));  // 左对齐+行距
+CHECK(win.moveSection(1, -1));
+CHECK(win.sectionCount() == 2);
+CHECK(win.addSection(QStringLiteral("桥段")));
+CHECK(win.sectionCount() == 3);
+CHECK(win.removeSection(2));
+CHECK(win.sectionCount() == 2);
+win.selectPreviewPage(1);
+CHECK(!win.previewDetailText().isEmpty());
+CHECK(win.previewFitText().contains(QStringLiteral("入画布")));
+CHECK(win.findChild<QListWidget*>("sectionList") != nullptr);
+CHECK(win.findChild<QListWidget*>("themeList") != nullptr);
+}
+
+  // 10) 样式/翻译/装饰/字号贯通
+  CHECK(win.themeCount() == 34);
+  win.setThemeId(QStringLiteral("npcc"));
+  win.setDecorationKind(3);
+  CHECK(win.decorationKind() == 3);
+  win.selectPreviewPage(1);
+  CHECK(win.previewFitText().contains(QStringLiteral("装饰臂长")));
+  QTemporaryDir pdir; CHECK(pdir.isValid());
+  CHECK(win.exportProThemeTo(pdir.path()));
+  CHECK(QDir(pdir.path()).entryList({"*.proTheme"}).size() == win.pageCount());
+  win.setZhBaseSize(56);
+  const QString proSmall = pdir.filePath("small.pro");
+  CHECK(win.exportProTo(proSmall));
+  win.setZhBaseSize(112);
+  const QString proBig = pdir.filePath("big.pro");
+  CHECK(win.exportProTo(proBig));
+  QFile fs(proSmall), fb(proBig);
+  CHECK(fs.open(QIODevice::ReadOnly) && fb.open(QIODevice::ReadOnly));
+  const QByteArray bs = fs.readAll(), bb = fb.readAll();
+  CHECK(bs != bb);
+  CHECK(bb.contains("Proxima"));
+  const QString pptxPath = pdir.filePath("themed.pptx");
+  CHECK(win.exportPptxTo(pptxPath));
+  QFile fx(pptxPath); CHECK(fx.open(QIODevice::ReadOnly));
+  CHECK(fx.readAll().contains("Corner"));
+  CHECK(win.translateCurrent());
+  QTest::qWait(300);
+  CHECK(!win.translateStatus().isEmpty());
+
+  // 11) 歌名页跟随最长行开关 + 五语/界面主题 + 搜索骨架状态
+  CHECK(win.titleFollowsSongRule());
+  auto* tfc = win.findChild<QCheckBox*>("titleFollowCheck");
+  CHECK(tfc != nullptr && tfc->isChecked());
+  win.setTitleFollowsSongRule(false);
+  CHECK(!win.titleFollowsSongRule() && !tfc->isChecked());
+  QTemporaryDir tdir; CHECK(tdir.isValid());
+  CHECK(win.exportProTo(tdir.filePath("off.pro")));
+  CHECK(win.exportPptxTo(tdir.filePath("off.pptx")));
+  win.setTitleFollowsSongRule(true);
+  CHECK(win.exportProTo(tdir.filePath("on.pro")));
+  QFile fo(tdir.filePath("off.pro")), fn(tdir.filePath("on.pro"));
+  CHECK(fo.open(QIODevice::ReadOnly) && fn.open(QIODevice::ReadOnly));
+  CHECK(fo.readAll() != fn.readAll());  // 两档歌名页装饰不同，歌名页保留
+  win.setUiLangCode(QStringLiteral("ja"));
+  CHECK(win.uiLangCode() == QStringLiteral("ja"));
+  win.setUiLangCode(QStringLiteral("xx"));  // 非法回退
+  CHECK(win.uiLangCode() == QStringLiteral("zh-CN"));
+  win.setUiThemeId(QStringLiteral("glass"));
+  CHECK(win.uiThemeId() == QStringLiteral("glass"));
+  CHECK(!win.styleSheet().isEmpty());
+  CHECK(win.searchStatusText().contains(QStringLiteral("备用线路")));
+
+  // 12) 界面主题渲染：5 主题逐个截图留档 + 对比度 + 导航不溢出
+  {
+    auto lum = [](const QColor& c) {
+      auto f = [](double v) { v /= 255.0;
+        return v <= 0.03928 ? v / 12.92 : std::pow((v + 0.055) / 1.055, 2.4); };
+      return 0.2126 * f(c.red()) + 0.7152 * f(c.green()) + 0.0722 * f(c.blue());
+    };
+    auto contrast = [&](const char* fg, const char* bg) {
+      double a = lum(QColor(fg)), b = lum(QColor(bg));
+      if (a < b) std::swap(a, b);
+      return (a + 0.05) / (b + 0.05);
+    };
+    QDir shotDir(QStringLiteral("theme_shots"));
+    shotDir.mkpath(QStringLiteral("."));
+    for (const auto& t : lyriccore::builtinUiThemes()) {
+      win.setUiThemeId(QString::fromUtf8(t.id));
+      QTest::qWait(50);
+      CHECK(win.styleSheet().contains(QStringLiteral("modtab")));
+      CHECK(win.styleSheet().contains(QStringLiteral("primary")));
+      // 正文/背景、胶囊字/胶囊底（glass 半透明底按与背景混合近似）可读
+      CHECK(contrast(t.text.hex.c_str(), t.background.hex.c_str()) >= 4.5);
+      if (t.capsuleSelectedBg.alpha > 0.9)
+        CHECK(contrast(t.capsuleSelectedFg.hex.c_str(),
+                       t.capsuleSelectedBg.hex.c_str()) >= 3.0);
+      QPixmap shot = win.grab();
+      CHECK(!shot.isNull() && shot.width() >= 800);
+      CHECK(shot.save(shotDir.filePath(
+          QString::fromUtf8(t.electronKey) + QStringLiteral(".png"))));
+      for (int i = 0; i < 9; ++i) {
+        auto* nav = win.findChild<QPushButton*>(
+            QStringLiteral("nav%1").arg(i));
+        CHECK(nav != nullptr);
+        CHECK(nav->geometry().right() <= win.width());  // 导航不溢出
+      }
+    }
+    win.setUiThemeId(QStringLiteral("theme-vibrant"));
+  }
+  // 13) OCR 随包状态 + 搜索受限提示接线（离线假服务端注入）
+  CHECK(!win.ocrStatusText().isEmpty());
+  {
+    lyriccore::SearchClient::Config cfg;
+    cfg.engines.push_back({"Bing", "https://example.invalid/search", "", true});
+    win.setSearchConfig(cfg);
+    win.setSearchTransport([](const lyriccore::SearchTransportRequest&) {
+      lyriccore::SearchTransportResponse r;
+      r.statusCode = 429; r.restricted = true;
+      return r;
+    });
+    CHECK(!win.runSearch(QStringLiteral("祢使一切都更新"), QString()));
+    CHECK(win.searchHintText().contains(QStringLiteral("受限")));
+    CHECK(win.searchStatusText().contains(QStringLiteral("受限")));
+    // 候选充足时不误报受限
+    win.setSearchTransport([](const lyriccore::SearchTransportRequest&) {
+      lyriccore::SearchTransportResponse r;
+      r.statusCode = 200;
+      for (int i = 0; i < 4; ++i) {
+        lyriccore::SearchCandidate c;
+        c.title = "候选"; c.source = "Bing";
+        c.text = "第一行歌词\n第二行歌词\n第三行歌词\n第四行歌词";
+        r.candidates.push_back(c);
+      }
+      return r;
+    });
+    CHECK(win.runSearch(QStringLiteral("祢使一切都更新"), QString()));
+    CHECK(!win.searchHintText().contains(QStringLiteral("受限")));
+  }
+// 本阶段：歌库全量/样式模板/逐字格式/设置持久化/模块补控件
+{
+  CHECK(win.findChild<QPushButton*>("fromClipboard") != nullptr);
+  CHECK(win.findChild<QPushButton*>("toSimp") != nullptr);
+  CHECK(win.findChild<QPushButton*>("toTrad") != nullptr);
+  CHECK(win.findChild<QPushButton*>("prevPage") != nullptr);
+  CHECK(win.findChild<QPushButton*>("applyCharFormat") != nullptr);
+  win.setTitleArtist(QStringLiteral("聖靈請祢來"), QStringLiteral("約書亞"));
+  win.setInputText(QStringLiteral("主歌\n圣灵请你来\n充满我心\n"));
+  CHECK(win.runPipeline());
+  CHECK(win.saveCurrentToLibrary());
+  win.refreshLibraryUi();
+  CHECK(win.libraryVisibleCount() >= 1);
+  CHECK(win.addCategory(QStringLiteral("敬拜"), QString()));
+  CHECK(win.libraryCategoryPaths().contains(QStringLiteral("敬拜")));
+  // 搜索含简繁变体：简体搜繁体歌名
+  auto* search = win.findChild<QLineEdit*>("librarySearch");
+  CHECK(search != nullptr);
+  search->setText(QStringLiteral("圣灵"));
+  CHECK(win.libraryVisibleCount() >= 1);
+  search->clear();
+  // 文件夹导出按分类层级（confirmed 跳过版权对话框）
+  QTemporaryDir fdir; CHECK(fdir.isValid());
+  CHECK(win.exportLibraryFolderTo(fdir.path(), QStringLiteral("txt"), true));
+  bool foundTxt = false;
+  for (auto& e : QDir(fdir.path()).entryList(QDir::Files))
+    if (e.endsWith(".txt")) foundTxt = true;
+  CHECK(foundTxt);
+  // 样式模板保存/应用/删除
+  CHECK(win.saveStyleTemplate(QStringLiteral("金色粗体")));
+  CHECK(win.styleTemplateNames().contains(QStringLiteral("金色粗体")));
+  CHECK(win.applyStyleTemplateByName(QStringLiteral("金色粗体")));
+  // 逐字/逐句格式
+  CHECK(win.applyCharFormatUi(0, 0, 0, 2, QStringLiteral("#ffd54f"), true));
+  CHECK(win.charFormatSummary().contains(QStringLiteral("圣灵:#ffd54f")));
+  CHECK(win.applyLineFormatUi(0, 1, QStringLiteral("#aee7ff"), true));
+  // 歌名页逐字格式入口（补丁 B）：按钮在段落页逐字行，应用后
+  // 摘要含歌名/歌手 run，歌名页预览富文本显示逐字颜色
+  CHECK(win.findChild<QPushButton*>("applyTitleCharFormat") != nullptr);
+  CHECK(win.findChild<QPushButton*>("applyArtistCharFormat") != nullptr);
+  CHECK(win.applyTitleCharFormatUi(false, 0, 2, QStringLiteral("#ffd54f"), true));
+  CHECK(win.applyTitleCharFormatUi(true, 0, 1, QStringLiteral("#aee7ff"), true));
+  CHECK(win.charFormatSummary().contains(QStringLiteral("聖靈:#ffd54f")));
+  CHECK(win.charFormatSummary().contains(QStringLiteral("約:#aee7ff")));
+  win.selectPreviewPage(0);
+  CHECK(win.previewDetailText().contains(QStringLiteral("FFD54F")));
+  CHECK(win.previewDetailText().contains(QStringLiteral("聖靈")));
+  CHECK(win.previewFitText().contains(QStringLiteral("入画布")));
+  CHECK(win.deleteStyleTemplate(QStringLiteral("金色粗体")));
+  // 设置持久化往返：保存后新窗口恢复
+  QTemporaryDir sdir; CHECK(sdir.isValid());
+  win.setSettingsDir(sdir.path());
+  win.setUiLangCode(QStringLiteral("en"));
+  win.setTitleFollowsSongRule(false);
+  CHECK(win.saveSettingsNow());
+  CHECK(QFile::exists(sdir.path() + "/settings.ini"));
+  CHECK(QFile::exists(sdir.path() + "/library.json"));
+  MainWindow win2;
+  win2.setSettingsDir(sdir.path());
+  CHECK(win2.loadSettingsNow());
+  CHECK(win2.uiLangCode() == QStringLiteral("en"));
+  CHECK(!win2.titleFollowsSongRule());
+  CHECK(win2.libraryVisibleCount() >= 1);
+  win.setTitleFollowsSongRule(true);
+  win.setUiLangCode(QStringLiteral("zh-CN"));
+}
+
+// 14) i18n 全量绑定：五语切换后 9 模块/菜单/控件/状态实际变化且不残留
+{
+  CHECK(qti18n::supplementCount() >= 100);
+  win.setTitleArtist(QStringLiteral("奇异恩典"), QString());
+  win.setInputText(QStringLiteral("主歌一\n奇异恩典何等甘甜\n我罪已得赦免\n"));
+  CHECK(win.runPipeline());
+  win.selectPreviewPage(1);
+  const QStringList codes = {QStringLiteral("zh-CN"), QStringLiteral("zh-TW"),
+      QStringLiteral("en"), QStringLiteral("ja"), QStringLiteral("ko")};
+  const char* navKeys[9] = {"module.import", "module.proof", "module.split",
+      "module.font", "module.para", "module.style", "module.extra",
+      "module.preview", "module.library"};
+  QDir langDir(QStringLiteral("lang_shots"));
+  langDir.mkpath(QStringLiteral("."));
+  QString prevNav0, prevStatus;
+  for (const QString& code : codes) {
+    win.setUiLangCode(code);
+    QTest::qWait(30);
+    const auto lang = lyriccore::parseUiLang(code.toStdString());
+    // 9 模块胶囊逐个等于 core 文案表，且文字放得进胶囊（不溢出）
+    for (int i = 0; i < 9; ++i) {
+      auto* nav = win.findChild<QPushButton*>(QStringLiteral("nav%1").arg(i));
+      CHECK(nav != nullptr);
+      CHECK(QString(nav->text()).replace(QStringLiteral("&&"),
+                QStringLiteral("&")) ==
+            QString::fromUtf8(lyriccore::uiText(navKeys[i], lang)));
+      CHECK(nav->geometry().right() <= win.width());
+      CHECK(QFontMetrics(nav->font()).horizontalAdvance(nav->text()) <=
+            nav->width() - 12);
+    }
+    // 菜单六项 + 文件/帮助动作
+    const QList<QAction*> top = win.menuBar()->actions();
+    CHECK(top.size() >= 6);
+    const char* menuKeys[6] = {"menu.file", "menu.lyrics", "menu.edit",
+                               "menu.view", "menu.language", "menu.help"};
+    for (int i = 0; i < 6; ++i)
+      CHECK(top[i]->text() ==
+            QString::fromUtf8(lyriccore::uiText(menuKeys[i], lang)));
+    CHECK(top[0]->menu()->actions().at(4)->text() ==
+          QString::fromUtf8(lyriccore::uiText("menu.quit", lang)));
+    CHECK(top[5]->menu()->actions().at(0)->text() ==
+          QString::fromUtf8(lyriccore::uiText("button.checkUpdate", lang)));
+    // 关键控件（core 表 + qt 补充表）
+    CHECK(QString(win.findChild<QPushButton*>("runPipeline")->text())
+                  .replace(QStringLiteral("&&"), QStringLiteral("&")) ==
+              qti18n::text(QStringLiteral("qt.runPipeline"), lang));
+    CHECK(win.findChild<QCheckBox*>("pinyinCheck")->text() ==
+          qti18n::text(QStringLiteral("qt.pinyinPerChar"), lang));
+    CHECK(win.findChild<QPushButton*>("cleanBtn")->text() ==
+          QString::fromUtf8(lyriccore::uiText("smartClean", lang)));
+    CHECK(win.findChild<QPushButton*>("saveToLibrary")->text() ==
+          QString::fromUtf8(lyriccore::uiText("saveCurrent", lang)));
+    CHECK(win.findChild<QLineEdit*>("titleEdit")->placeholderText() ==
+          QString::fromUtf8(lyriccore::uiText("livelyLbTitle", lang)));
+    auto* deco = win.findChild<QComboBox*>("decorationCombo");
+    CHECK(deco != nullptr && deco->count() == 5);
+    CHECK(deco->itemText(3) == qti18n::text(QStringLiteral("qt.decoCorners"), lang));
+    auto* themeList = win.findChild<QListWidget*>("themeList");
+    CHECK(themeList != nullptr && themeList->count() == 34);
+    CHECK(themeList->item(0)->text() ==
+          QString::fromUtf8(lyriccore::uiText("tqThemeTopograph", lang)));
+    // 状态文案（分页完成模板）与预览校验随语言变
+    CHECK(win.statusText() == qti18n::text(QStringLiteral("qt.paginateDone"), lang)
+              .replace(QStringLiteral("%1"), QString::number(win.pageCount())));
+    CHECK(win.previewFitText().contains(
+        qti18n::text(QStringLiteral("qt.previewFitOk"), lang).left(4)));
+    // 实际变化：与上一语言不同（zh-CN->zh-TW 导航/状态均不同）
+    auto* nav0 = win.findChild<QPushButton*>("nav0");
+    if (!prevNav0.isEmpty()) {
+      CHECK(nav0->text() != prevNav0);
+      CHECK(win.statusText() != prevStatus);
+    }
+    prevNav0 = nav0->text();
+    prevStatus = win.statusText();
+    // 非中文界面不残留简体中文关键文案
+    if (code == QStringLiteral("en") || code == QStringLiteral("ja") ||
+        code == QStringLiteral("ko")) {
+      CHECK(!nav0->text().contains(QStringLiteral("导入")));
+      CHECK(!win.statusText().contains(QStringLiteral("分页完成")));
+      CHECK(!win.findChild<QPushButton*>("runPipeline")->text()
+                 .contains(QStringLiteral("清理")));
+      CHECK(!win.previewFitText().contains(QStringLiteral("整块入画布")));
+    }
+    QPixmap shot = win.grab();
+    CHECK(!shot.isNull());
+    CHECK(shot.save(langDir.filePath(code + QStringLiteral(".png"))));
+  }
+  // 动态文案 translateDynamic 接入：文件夹导出中文原句切 en 后译出
+  win.setUiLangCode(QStringLiteral("zh-CN"));
+  QTemporaryDir ddir; CHECK(ddir.isValid());
+  CHECK(win.exportLibraryFolderTo(ddir.path(), QStringLiteral("txt"), true));
+  CHECK(win.statusText().contains(QStringLiteral("已导出到文件夹")));
+  win.setUiLangCode(QStringLiteral("en"));
+  CHECK(!win.statusText().contains(QStringLiteral("已导出到文件夹")));
+  CHECK(win.statusText().contains(QStringLiteral("folder"), Qt::CaseInsensitive));
+  win.setUiLangCode(QStringLiteral("ja"));
+  CHECK(!win.statusText().contains(QStringLiteral("已导出到文件夹")));
+  // 过审叫法不变：中文界面搜索状态只有备用线路/网络工具类叫法
+  win.setUiLangCode(QStringLiteral("zh-CN"));
+  CHECK(qti18n::text(QStringLiteral("qt.searchRestricted"),
+                     lyriccore::UiLang::ZhCN)
+            .contains(QStringLiteral("备用线路")));
+  CHECK(!win.searchStatusText().contains(QStringLiteral("中转")));
+  CHECK(!qti18n::text(QStringLiteral("qt.translateNote"),
+                      lyriccore::UiLang::ZhCN)
+             .contains(QStringLiteral("中转")));
+  // 5 界面主题逐个：切到分页预览页截图，导航不溢出、预览详情可读
+  auto* navPreview = win.findChild<QPushButton*>("nav7");
+  CHECK(navPreview != nullptr);
+  navPreview->click();
+  QTest::qWait(30);
+  QDir shotDir(QStringLiteral("theme_shots"));
+  for (const auto& t : lyriccore::builtinUiThemes()) {
+    win.setUiThemeId(QString::fromUtf8(t.id));
+    QTest::qWait(30);
+    for (int i = 0; i < 9; ++i) {
+      auto* nav = win.findChild<QPushButton*>(QStringLiteral("nav%1").arg(i));
+      CHECK(nav->geometry().right() <= win.width());
+      CHECK(QFontMetrics(nav->font()).horizontalAdvance(nav->text()) <=
+            nav->width() - 12);
+    }
+    CHECK(!win.previewDetailText().isEmpty());
+    QPixmap shot = win.grab();
+    CHECK(!shot.isNull() && shot.width() >= 800);
+    CHECK(shot.save(shotDir.filePath(QString::fromUtf8(t.electronKey) +
+                                     QStringLiteral("-preview.png"))));
+  }
+  win.setUiThemeId(QStringLiteral("theme-vibrant"));
+  auto* navImport = win.findChild<QPushButton*>("nav0");
+  if (navImport) navImport->click();
+}
+if (failures == 0) std::printf("CONNECTION TESTS PASSED pages=%d preview_chars=%lld\n",
+win.pageCount(), (long long)preview.size());
+return failures? 1: 0;
+}

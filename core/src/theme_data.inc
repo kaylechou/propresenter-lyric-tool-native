@@ -1,0 +1,41 @@
+// 由 tools/gen_theme_data.py 从 Electron 版 index.html 实抽生成，勿手改。
+// 重跑：python3 tools/gen_theme_data.py（在 qt-native 目录下）
+// 来源：files/desktop-lyric-tool/app/index.html var THEME_STYLES（约 L9782 起，34 个 = 24 命名 + 10 gen-*）
+//       + THEME_PS_MAP（PostScript 名）+ THEME_FAMILY_MAP（字体族覆盖）
+//       + themeShadowStd()（标准阴影 angle315/offset5/radius5/opacity0.75/#000000）。
+// 字段顺序与 lyriccore::ThemeStyle 一致：id/name/src/fontName/fontFamily/psName/
+// size/colorHex/bold/italic/align/lineHeight/strokeWidth/strokeColorHex/shadow/hasShadow。
+{"topograph", "Topograph", "Topograph 主题", "Coolvetica", "Coolvetica", "CoolveticaRg-Regular", 80.0, "#ffffff", false, false, TextAlign::Center, 1.0, 3.0, "#ffffff", {315.0, 5.0, 5.0, 0.75, "#000000"}, true},
+{"digitalgrid", "DigitalGrid", "DigitalGrid 主题", "LLPixel", "LLPixel", "LLPixel", 70.0, "#ffffff", false, false, TextAlign::Center, 1.0, 3.0, "#ffffff", {315.0, 5.0, 5.0, 0.75, "#000000"}, true},
+{"family", "Family", "Family 主题", "Shrikhand", "Shrikhand", "Shrikhand-Regular", 60.0, "#ffffff", false, true, TextAlign::Center, 1.0, 3.0, "#ffffff", {315.0, 5.0, 5.0, 0.75, "#000000"}, true},
+{"thecove", "TheCove", "TheCove 主题", "Roxie Rossa", "Roxie Rossa", "RoxieRossa", 65.0, "#ffffff", false, false, TextAlign::Center, 1.0, 3.0, "#ffffff", {315.0, 5.0, 5.0, 0.75, "#000000"}, true},
+{"search", "Search", "Search 主题", "Helvetica Neue", "Helvetica Neue", "HelveticaNeue-Light", 100.0, "#ffffff", false, false, TextAlign::Center, 1.0, 3.0, "#ffffff", {315.0, 5.0, 5.0, 0.75, "#000000"}, true},
+{"christmaslights", "Christmas in Lights", "Christmas in Lights 主题", "Proxima Nova", "Proxima Nova", "ProximaNova-Bold", 60.0, "#ffffff", true, false, TextAlign::Center, 1.0, 12.0, "#ffffff", {315.0, 5.0, 5.0, 0.75, "#000000"}, true},
+{"claritychaos", "Clarity in the Chaos", "Clarity in the Chaos 主题", "Brother 1816 Printed", "Brother 1816 Printed", "Brother1816Printed-ExtraBold", 70.0, "#ffffff", true, false, TextAlign::Center, 1.0, 12.0, "#ffffff", {315.0, 5.0, 5.0, 0.75, "#000000"}, true},
+{"darkdistortion", "Dark Distortion", "Dark Distortion 主题", "Garamond Premier Pro", "Garamond Premier Pro", "GaramondPremrPro-Bd", 120.0, "#ffffff", true, false, TextAlign::Center, 1.0, 12.0, "#ffffff", {130.0, 10.0, 5.0, 0.75, "#9d44b8"}, true},
+{"goandtell", "Go and Tell", "Go and Tell 主题", "Pragmatica Extended", "Pragmatica Extended", "PragmaticaExt-Black", 70.0, "#ffffff", true, false, TextAlign::Center, 1.0, 12.0, "#ffffff", {315.0, 5.0, 5.0, 0.75, "#000000"}, true},
+{"gradientmoves", "Gradient Moves", "Gradient Moves 主题", "Montserrat", "Montserrat", "Montserrat-Italic", 70.0, "#ffffff", false, true, TextAlign::Center, 1.0, 12.0, "#ffffff", {315.0, 5.0, 5.0, 0.75, "#000000"}, true},
+{"gradientwaves", "Gradient Waves", "Gradient Waves 主题", "Barlow Semi Condensed", "Barlow Semi Condensed", "BarlowSemiCondensed-SemiBold", 60.0, "#ffffff", true, false, TextAlign::Center, 1.0, 12.0, "#ffffff", {315.0, 5.0, 5.0, 0.75, "#000000"}, true},
+{"grainyentslight", "Grainyents Light", "Grainyents Light 主题", "Halyard Display", "Halyard Display", "HalyardDisplay-Light", 70.0, "#000000", false, false, TextAlign::Center, 1.0, 12.0, "#ffffff", {315.0, 5.0, 5.0, 0.75, "#000000"}, true},
+{"faithirl", "Faith IRL", "Faith IRL 主题", "Acumin Pro", "Acumin Pro", "AcuminPro-Bold", 70.0, "#ffffff", true, false, TextAlign::Center, 1.0, 12.0, "#ffffff", {315.0, 5.0, 5.0, 0.75, "#000000"}, true},
+{"watercolorseasons", "Watercolor Seasons", "Watercolor Seasons 主题", "Effra", "Effra", "Effra-Bold", 70.0, "#ffffff", true, false, TextAlign::Center, 1.0, 12.0, "#ffffff", {315.0, 5.0, 5.0, 0.75, "#000000"}, true},
+{"wearethechurch", "We Are The Church", "We Are The Church 主题", "Gopher", "Gopher", "Gopher-Medium", 70.0, "#ffffff", false, false, TextAlign::Center, 1.0, 12.0, "#ffffff", {315.0, 5.0, 5.0, 0.75, "#000000"}, true},
+{"npcc", "NPCC Styles", "NPCC Styles 主题", "ProximaNova-Regular", "Proxima Nova", "ProximaNova-Regular", 35.0, "#ffffff", false, false, TextAlign::Right, 1.2, 1.0, "#000000", {315.0, 3.0, 20.0, 1.0, "#454545"}, true},
+{"cmgw1medium", "CMG Worship 1 Medium", "CMG V2 主题", "CMG Sans", "CMG Sans", "CMGSans-Medium", 65.0, "#ffffff", false, false, TextAlign::Center, 1.0, 10.0, "#ffffff", {315.0, 5.0, 20.0, 0.35, "#000000"}, true},
+{"cmgw1bold", "CMG Worship 1 Bold", "CMG V2 主题", "CMG Sans", "CMG Sans", "CMGSans-Bold", 65.0, "#ffffff", true, false, TextAlign::Center, 1.0, 10.0, "#ffffff", {315.0, 5.0, 20.0, 0.35, "#000000"}, true},
+{"cmgw1heavy", "CMG Worship 1 Heavy", "CMG V2 主题", "CMG Sans", "CMG Sans", "CMGSans-ExtraBold", 65.0, "#ffffff", true, false, TextAlign::Center, 1.0, 10.0, "#ffffff", {315.0, 5.0, 20.0, 0.35, "#000000"}, true},
+{"cmgstreambold", "CMG Streaming Bold", "CMG V2 主题", "CMG Sans", "CMG Sans", "CMGSans-Bold", 50.0, "#ffffff", true, false, TextAlign::Center, 1.0, 10.0, "#ffffff", {315.0, 5.0, 20.0, 0.35, "#000000"}, true},
+{"cmgstreamcaps", "CMG Streaming Bold CAPS", "CMG V2 主题", "CMG Sans", "CMG Sans", "CMGSans-Bold", 50.0, "#ffffff", true, false, TextAlign::Center, 1.0, 10.0, "#ffffff", {315.0, 5.0, 20.0, 0.35, "#000000"}, true},
+{"cmgw2bar", "CMG Worship 2 Translucent Bar", "CMG V2 主题", "CMG Sans", "CMG Sans", "CMGSans-Bold", 70.0, "#ffffff", true, false, TextAlign::Center, 1.0, 10.0, "#ffffff", {315.0, 5.0, 20.0, 0.35, "#000000"}, true},
+{"cmgw2frame", "CMG Worship 2 Line Frame", "CMG V2 主题", "CMG Sans", "CMG Sans", "CMGSans-Bold", 80.0, "#ffffff", true, false, TextAlign::Center, 1.0, 7.0, "#ffffff", {315.0, 5.0, 20.0, 0.35, "#000000"}, true},
+{"cmgw2top", "CMG Worship 2 Top Bar", "CMG V2 主题", "CMG Sans", "CMG Sans", "CMGSans-Bold", 50.0, "#ffffff", true, false, TextAlign::Center, 1.0, 10.0, "#ffffff", {315.0, 5.0, 20.0, 0.35, "#000000"}, true},
+{"gen-bottom-bar", "Translucent Bottom Bar", "通用主题", "Arial", "Arial", "Arial", 70.0, "#ffffff", true, false, TextAlign::Center, 1.2, 3.0, "#ffffff", {315.0, 5.0, 5.0, 0.75, "#000000"}, true},
+{"gen-frame-line", "Full Line Frame", "通用主题", "Georgia", "Georgia", "Georgia", 70.0, "#ffffff", true, false, TextAlign::Center, 1.2, 3.0, "#ffffff", {315.0, 5.0, 5.0, 0.75, "#000000"}, true},
+{"gen-side-bars", "Side Bars", "通用主题", "Arial", "Arial", "Arial", 65.0, "#ffffff", true, false, TextAlign::Center, 1.2, 3.0, "#ffffff", {315.0, 5.0, 5.0, 0.75, "#000000"}, true},
+{"gen-circle-center", "Center Circle", "通用主题", "Helvetica Neue", "Helvetica Neue", "Helvetica Neue", 65.0, "#ffffff", true, false, TextAlign::Center, 1.2, 3.0, "#ffffff", {315.0, 5.0, 5.0, 0.75, "#000000"}, true},
+{"gen-diamond-center", "Center Diamond", "通用主题", "Arial", "Arial", "Arial", 70.0, "#ffffff", true, false, TextAlign::Center, 1.2, 3.0, "#ffffff", {315.0, 5.0, 5.0, 0.75, "#000000"}, true},
+{"gen-double-bars", "Double Bars", "通用主题", "Helvetica Neue", "Helvetica Neue", "Helvetica Neue", 70.0, "#ffffff", true, false, TextAlign::Center, 1.2, 3.0, "#ffffff", {315.0, 5.0, 5.0, 0.75, "#000000"}, true},
+{"gen-translucent-box", "Translucent Box", "通用主题", "Arial", "Arial", "Arial", 65.0, "#ffffff", true, false, TextAlign::Center, 1.2, 3.0, "#ffffff", {315.0, 5.0, 5.0, 0.75, "#000000"}, true},
+{"gen-top-bar", "Translucent Top Bar", "通用主题", "Arial", "Arial", "Arial", 70.0, "#ffffff", true, false, TextAlign::Center, 1.2, 3.0, "#ffffff", {315.0, 5.0, 5.0, 0.75, "#000000"}, true},
+{"gen-title-frame", "Title Frame", "通用主题", "Georgia", "Georgia", "Georgia", 100.0, "#ffffff", true, false, TextAlign::Center, 1.2, 3.0, "#ffffff", {315.0, 5.0, 5.0, 0.75, "#000000"}, true},
+{"gen-title-lines", "Title Lines", "通用主题", "Helvetica Neue", "Helvetica Neue", "Helvetica Neue", 80.0, "#ffffff", true, false, TextAlign::Center, 1.2, 3.0, "#ffffff", {315.0, 5.0, 5.0, 0.75, "#000000"}, true},

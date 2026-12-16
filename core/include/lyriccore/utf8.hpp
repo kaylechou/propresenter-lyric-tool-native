@@ -1,0 +1,14 @@
+#pragma once
+#include <cstdint>
+#include <string>
+#include <vector>
+namespace lyriccore {
+// UTF-8 helpers. All core strings are UTF-8 (std::string). Windows paths/UI
+// conversion happens in app/platform layer only (QString::fromUtf8).
+std::vector<char32_t> decodeUtf8(const std::string& s);
+std::string encodeUtf8(char32_t cp);
+std::string encodeUtf8(const std::vector<char32_t>& cps);
+size_t charCount(const std::string& s);          // code points, not bytes
+bool isHan(char32_t cp);
+std::string trim(const std::string& s);          // ASCII + full-width spaces
+}

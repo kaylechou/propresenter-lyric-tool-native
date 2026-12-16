@@ -1,0 +1,765 @@
+#include "lyriccore/pro_export.hpp"
+#include "lyriccore/layout_const.hpp"
+#include "lyriccore/char_format.hpp"
+#include "lyriccore/paginate.hpp"
+#include "lyriccore/pinyin.hpp"
+#include "lyriccore/utf8.hpp"
+#include "proto_wire.hpp"
+#include <algorithm>
+#include <optional>
+namespace lyriccore {
+namespace {
+// protobuf wire 写入子集见 proto_wire.hpp（与 protheme_export 共用）。
+using namespace wire;
+
+// ---- text elements -------------------------------------------------------
+// Pinyin/English fixed style (对照版 §4.2): MicrosoftYaHei-Bold + bold,
+// gold / light-blue with their own stroke colors, capitalization explicit 0
+// (clear ALL_CAPS), Text shadow explicitly off. Chinese keeps opt font/color.
+struct TextStyle {
+  std::string fontName, fontFamily;  // face 由 bold/italic 派生
+  bool bold = true;
+  bool italic = false;
+  double fontSize = 100;
+  Rgb color{1, 1, 1};  // 纯色填充；有 gradient 时作 RTF 文字色
+  std::optional<TextGradient> gradient;  // 双处写（元素级+逐段），见 textMsg
+  Rgb strokeColor{0, 0, 0};
+  double strokeW = 0;
+  TextAlign align = TextAlign::Center;
+  double lineHeight = 1.0;
+  int capitalization = 0;      // Attributes 2, written explicitly (0 = NONE)
+  double kerning = 0;
+  bool shadowOff = false;      // Text 4 shadow {7 enable=false}
+  // 主题阴影（已按 s 缩放 offset/radius）：Text 4 与元素 11 各写一份
+  // （照 Electron tq17TextElem 双写）；与 shadowOff 互斥，shadow 优先。
+  std::optional<TextShadow> shadow;
+  // 逐字格式 run（resolvedRuns 解析后，空 = 整行无逐字格式走旧路径；
+  // 逐句整行同值在 exportPro 折叠进本结构体字段，不进此处）。
+  // 有 gradient 时 run 颜色不进 RTF（渐变双处写不被逐字颜色覆盖，
+  // 照对照版 keep_gradient 时 RTF 文字色用基准色/白色的口径），
+  // 粗体/斜体/字号/字体仍逐 run 生效。
+  std::vector<ResolvedRun> charRuns;
+};
+std::string stripSpaces(const std::string& v) {
+  std::string o;
+  for (char c : v) if (c != ' ') o += c;
+  return o;
+}
+// Font {1 name（无空格）, 2 size, 4 italic（仅斜体时写）, 8 bold,
+//       9 family, 10 face（由 bold/italic 派生）}
+Bytes fontMsg(const std::string& name, const std::string& family, double size,
+              bool bold, bool italic) {
+  const char* face = bold && italic ? "Bold Italic"
+                   : bold ? "Bold" : italic ? "Italic" : "Regular";
+  Bytes font; strField(font, 1, name); dblField(font, 2, size);
+  if (italic) varField(font, 4, 1);
+  varField(font, 8, bold ? 1 : 0);
+  strField(font, 9, family); strField(font, 10, face);
+  return font;
+}
+// Shadow {2 angle, 3 offset, 4 radius, 5 color, 6 opacity, 7 enable}。
+// 样件口径：Text.shadow 开时 enable=true 显式写（不写 = 关，参数在也
+// 不生效）；元素级 shadow 不写 enable。关时由调用方写 {7 enable=false}。
+Bytes shadowMsg(const TextShadow& sh, bool writeEnableTrue = false) {
+  Bytes o; dblField(o, 2, sh.angle); dblField(o, 3, sh.offset);
+  dblField(o, 4, sh.radius); lenField(o, 5, colorMsg(sh.color));
+  dblField(o, 6, sh.opacity);
+  if (writeEnableTrue) varField(o, 7, 1);
+  return o;
+}
+// GradientFill {1 gradient}；Gradient {2 angle, 4 stops{1 color}}。
+// 照真实样件：type/length/stretch_to_document_bounds 与 stops.position
+// 均不写（默认 0），两色 stops 靠顺序区分。
+Bytes gradientFillMsg(const TextGradient& gr) {
+  Bytes gradient; dblField(gradient, 2, gr.angle);
+  for (Rgb c : {gr.start, gr.end}) {
+    Bytes stop; lenField(stop, 1, colorMsg(c));
+    lenField(gradient, 4, stop);
+  }
+  Bytes fill; lenField(fill, 1, gradient); return fill;
+}
+// TextScroller（Slide.Element 9）：仅启用时调用。照样件默认值省略：
+// direction=Left(0)/starts_off_screen=false/fade=0 不写，其余全写。
+Bytes scrollerMsg(const TextScrollerSettings& sc) {
+  Bytes o; varField(o, 1, 1); dblField(o, 2, sc.rate);
+  varField(o, 3, sc.repeat ? 1 : 0); dblField(o, 4, sc.repeatDistance);
+  if (sc.direction != ScrollDirection::Left)
+    varField(o, 5, (uint64_t)sc.direction);
+  if (sc.startsOffScreen) varField(o, 6, 1);
+  if (sc.fadeLeft != 0) dblField(o, 7, sc.fadeLeft);
+  if (sc.fadeRight != 0) dblField(o, 8, sc.fadeRight);
+  return o;
+}
+// verticalAlignment / scaleBehavior: -1 = omit field (decoration empty text:
+// scale_behavior must NOT be written; Line/Frame vertical alignment omitted
+// in samples). Text elements: vertical=1 MIDDLE, scale=1 展开以适应文本.
+Bytes textMsg(const TextStyle& st, const std::string& text, double boxW,
+              int verticalAlignment, int scaleBehavior, bool superscriptStd) {
+  Bytes font = fontMsg(st.fontName, st.fontFamily, st.fontSize, st.bold,
+                       st.italic);
+  // ParagraphStyle {1 alignment（0左/1右/2居中）, 5 line_height_multiple,
+  //                 8 line_spacing=0}；对齐/行距与 RTF run 同值。
+  Bytes para; varField(para, 1, (uint64_t)st.align);
+  dblField(para, 5, st.lineHeight); dblField(para, 8, 0.0);
+  // CustomAttribute {1 range{1 start,2 end}, 12 original_font}；有渐变时
+  // 再加一条 {1 range, 5 text_gradient_fill}（逐段级，与元素级内容一致）。
+  // 逐字格式时 original_font 按 run 分段（range 为码点偏移，字体/字号/
+  // 粗斜为该 run 解析值）；渐变条恒整行一条、排在 original_font 之后，
+  // 不被逐字格式拆分或覆盖（custom_attributes 无纯色填充字段，逐字
+  // 颜色只进 RTF \cf，见 makeRtfRuns）。
+  Bytes range; varField(range, 1, 0); varField(range, 2, charCount(text));
+  std::vector<Bytes> customs;
+  if (st.charRuns.empty()) {
+    Bytes custom; lenField(custom, 1, range); lenField(custom, 12, font);
+    customs.push_back(custom);
+  } else {
+    size_t pos = 0;
+    for (const auto& r : st.charRuns) {
+      size_t len = charCount(r.text);
+      Bytes rr; varField(rr, 1, pos); varField(rr, 2, pos + len);
+      std::string fam = r.fontFamily.value_or(st.fontFamily);
+      Bytes rf = fontMsg(r.fontFamily ? stripSpaces(fam) : st.fontName, fam,
+                         st.fontSize * r.sizeScale,
+                         r.bold.value_or(st.bold),
+                         r.italic.value_or(st.italic));
+      Bytes custom; lenField(custom, 1, rr); lenField(custom, 12, rf);
+      customs.push_back(custom);
+      pos += len;
+    }
+  }
+  // Attributes {1 font, 2 capitalization, 3 text_solid_fill /
+  //             14 text_gradient_fill（fill oneof，二选一）,
+  //             6 paragraph_style, 7 kerning, 11 stroke_width,
+  //             12 stroke_color, 13 custom_attributes}
+  // wire 升序：3 在 6 前、14 在 13 后。
+  Bytes attr; lenField(attr, 1, font); varField(attr, 2, (uint64_t)st.capitalization);
+  if (!st.gradient) lenField(attr, 3, colorMsg(st.color));
+  lenField(attr, 6, para); dblField(attr, 7, st.kerning);
+  dblField(attr, 11, st.strokeW); lenField(attr, 12, colorMsg(st.strokeColor));
+  for (const auto& custom : customs) lenField(attr, 13, custom);
+  if (st.gradient) {
+    Bytes gradCustom; lenField(gradCustom, 1, range);
+    lenField(gradCustom, 5, gradientFillMsg(*st.gradient));
+    lenField(attr, 13, gradCustom);
+    lenField(attr, 14, gradientFillMsg(*st.gradient));
+  }
+  RtfStyle rs; rs.fontName = st.fontName; rs.size = st.fontSize; rs.color = st.color;
+  rs.strokeColor = st.strokeColor; rs.strokeWidth = st.strokeW; rs.boxWidth = boxW;
+  rs.bold = st.bold; rs.italic = st.italic; rs.align = st.align;
+  rs.lineHeight = st.lineHeight; rs.kerning = st.kerning;
+  // Text {3 attributes, 4 shadow, 5 rtf_data, 6 vertical_alignment,
+  //       7 scale_behavior, 9 is_superscript_standardized}
+  Bytes txt; lenField(txt, 3, attr);
+  if (st.shadow) lenField(txt, 4, shadowMsg(*st.shadow, true));
+  else if (st.shadowOff) { Bytes sh; varField(sh, 7, 0); lenField(txt, 4, sh); }
+  std::string rtf;
+  if (st.charRuns.empty()) {
+    rtf = makeRtf(text, rs);
+  } else {
+    std::vector<RtfRun> runs;
+    for (const auto& r : st.charRuns) {
+      RtfRun run; run.text = r.text;
+      // 有渐变时逐字颜色让位于渐变（对照版口径，见 TextStyle 注释）
+      if (!st.gradient) run.color = r.color;
+      run.bold = r.bold; run.italic = r.italic;
+      if (r.sizeScale != 1.0) run.size = st.fontSize * r.sizeScale;
+      if (r.fontFamily) run.fontName = stripSpaces(*r.fontFamily);
+      runs.push_back(run);
+    }
+    rtf = makeRtfRuns(runs, rs);
+  }
+  lenField(txt, 5, Bytes(rtf.begin(), rtf.end()));
+  if (verticalAlignment >= 0) varField(txt, 6, (uint64_t)verticalAlignment);
+  if (scaleBehavior >= 0) varField(txt, 7, (uint64_t)scaleBehavior);
+  if (superscriptStd) varField(txt, 9, 1);
+  return txt;
+}
+// Slide.Element {1 element, 4 info, 9 text_scroller（仅滚动启用时写）}
+Bytes wrapElement(const Bytes& el, int info,
+                  const TextScrollerSettings* scroller = nullptr) {
+  Bytes wrap; lenField(wrap, 1, el); varField(wrap, 4, (uint64_t)info);
+  if (scroller && scroller->enabled) lenField(wrap, 9, scrollerMsg(*scroller));
+  return wrap;
+}
+Bytes textElement(UuidSource& ids, const std::string& name, const std::string& text,
+                  double x, double y, double w, double h, const TextStyle& st,
+                  const TextScrollerSettings* scroller = nullptr) {
+  // GraphicsElement {1 uuid, 2 name, 3 bounds, 5 opacity,
+  //                  11 shadow（主题阴影时，不写 enable）, 13 text}; info=3
+  Bytes el; lenField(el, 1, uuidMsg(ids.next())); strField(el, 2, name);
+  lenField(el, 3, boundsMsg(x, y, w, h)); dblField(el, 5, 1.0);
+  if (st.shadow) lenField(el, 11, shadowMsg(*st.shadow));
+  lenField(el, 13, textMsg(st, text, w, 1, 1, true));
+  return wrapElement(el, 3, scroller);
+}
+
+// 每页有效中文样式：全歌样式（ProOptions，主题应用写入）为基，歌名页
+// 再逐项套 titleStyle 覆盖（未设项保持同步）。跟随/不跟随档不影响此处，
+// 只影响装饰几何基准。align/lineHeight 另有段落格式层，在 exportPro 内
+// 按 覆盖 > 段落格式 > 全歌 的顺序定。
+struct EffectiveStyle {
+  std::string fontName, fontFamily;
+  Rgb color{1, 1, 1};
+  std::optional<TextGradient> gradient;
+  Rgb strokeColor{0, 0, 0};
+  double strokeWidthAt720 = 4;
+  bool bold = true, italic = false;
+  std::optional<TextShadow> shadow;
+  TextScrollerSettings scroller;
+  TransitionKind transition = TransitionKind::None;
+  double transitionDuration = 1.0;
+};
+EffectiveStyle effectiveStyle(const ProOptions& opt, bool isTitlePage) {
+  EffectiveStyle e;
+  e.fontName = opt.fontName; e.fontFamily = opt.fontFamily;
+  e.color = opt.color; e.gradient = opt.gradient;
+  e.strokeColor = opt.strokeColor; e.strokeWidthAt720 = opt.strokeWidthAt720;
+  e.bold = opt.bold; e.italic = opt.italic; e.shadow = opt.shadow;
+  e.scroller = opt.textScroller;
+  e.transition = opt.transition; e.transitionDuration = opt.transitionDuration;
+  if (isTitlePage) {
+    const TitleStyleOverride& o = opt.titleStyle;
+    if (o.fontName) e.fontName = *o.fontName;
+    if (o.fontFamily) e.fontFamily = *o.fontFamily;
+    if (o.color) e.color = *o.color;
+    if (o.gradient) e.gradient = *o.gradient;  // 内层空 = 明确纯色
+    if (o.strokeColor) e.strokeColor = *o.strokeColor;
+    if (o.strokeWidthAt720) e.strokeWidthAt720 = *o.strokeWidthAt720;
+    if (o.bold) e.bold = *o.bold;
+    if (o.italic) e.italic = *o.italic;
+    if (o.shadow) e.shadow = *o.shadow;        // 内层空 = 明确无阴影
+    if (o.scroller) e.scroller = *o.scroller;
+    if (o.transition) e.transition = *o.transition;
+    if (o.transitionDuration) e.transitionDuration = *o.transitionDuration;
+  }
+  return e;
+}
+
+// ---- decoration elements (PRO_EXPORT_GAPS.md §3) --------------------------
+// bounds is the UNROTATED box; rotation is about the box center. Horizontal
+// lines are thin tall boxes rotated 90deg, the vertical line a wide flat box
+// rotated 270deg -- raw bounds may extend past the canvas while the visual
+// (rotated) extent is inside. Sample stroke/shadow/feather values are at
+// 720 height; from-zero export scales them by s (identical at s=1, the
+// 对照版 deepcopy kept them unscaled -- not yet verified on a real machine).
+struct ShadowSpec {
+  std::optional<double> angle, offset, radius;
+  double opacity = 0.75;
+};
+struct DecoStyle {
+  Rgb fillColor{1, 1, 1};
+  double fillAlpha = 1.0;
+  bool fillEnable = true;        // false = omit enable (Frame, per sample)
+  double strokeW = 3;
+  Rgb strokeColor{1, 1, 1};
+  bool strokeEnable = false;     // false = omit enable (lines); Frame = true
+  ShadowSpec shadow;
+  std::optional<double> featherRadius;  // nullopt = empty Feather message
+  int verticalAlignment = 1;     // Upper/Corner=1; Line/Frame=-1 (omitted)
+};
+Bytes rectPathMsg() {
+  // Path {1 closed=true, 2 points x4, 3 shape{1 type=1 TYPE_RECTANGLE}}
+  Bytes path; varField(path, 1, 1);
+  const double pts[4][2] = {{0, 0}, {1, 0}, {1, 1}, {0, 1}};
+  for (auto& p : pts) {
+    Bytes bp;
+    for (int f = 1; f <= 3; ++f) {  // point / q0 / q1, same value
+      Bytes pt; dblField(pt, 1, p[0]); dblField(pt, 2, p[1]);
+      lenField(bp, f, pt);
+    }
+    lenField(path, 2, bp);
+  }
+  Bytes shape; varField(shape, 1, 1); lenField(path, 3, shape);
+  return path;
+}
+Bytes decorationElement(UuidSource& ids, const std::string& name,
+                        double x, double y, double w, double h, double rotation,
+                        const DecoStyle& ds, const EffectiveStyle& eff, double s) {
+  // Fill {1 color, 4 enable}
+  Bytes fill; lenField(fill, 1, colorMsg(ds.fillColor, ds.fillAlpha));
+  if (ds.fillEnable) varField(fill, 4, 1);
+  // Stroke {2 width, 3 color, 5 enable}
+  Bytes stroke; dblField(stroke, 2, ds.strokeW); lenField(stroke, 3, colorMsg(ds.strokeColor));
+  if (ds.strokeEnable) varField(stroke, 5, 1);
+  // Shadow {2 angle, 3 offset, 4 radius, 5 color(black), 6 opacity}; enable omitted
+  Bytes shadow;
+  if (ds.shadow.angle) dblField(shadow, 2, *ds.shadow.angle);
+  if (ds.shadow.offset) dblField(shadow, 3, *ds.shadow.offset);
+  if (ds.shadow.radius) dblField(shadow, 4, *ds.shadow.radius);
+  lenField(shadow, 5, colorMsg(Rgb{0, 0, 0}));
+  dblField(shadow, 6, ds.shadow.opacity);
+  // Feather {2 radius} or empty message
+  Bytes feather;
+  if (ds.featherRadius) dblField(feather, 2, *ds.featherRadius);
+  // Empty text (samples carry a full Text with no visible glyphs; whether
+  // omitting it still reads as a template element is unverified, §5.3).
+  // Page effective font/stroke (title page follows its override), no
+  // scale_behavior (decoration must not use 1), no scroller (empty text).
+  TextStyle ts; ts.fontName = eff.fontName; ts.fontFamily = eff.fontFamily;
+  ts.fontSize = 100.0 * s; ts.color = Rgb{1, 1, 1};
+  ts.bold = eff.bold; ts.italic = eff.italic;
+  ts.strokeColor = eff.strokeColor; ts.strokeW = eff.strokeWidthAt720 * s;
+  // GraphicsElement {1 uuid, 2 name, 3 bounds, 4 rotation, 5 opacity,
+  //                  8 path, 9 fill, 10 stroke, 11 shadow, 12 feather, 13 text}
+  // rotation is written explicitly even when 0 (samples omit it for
+  // Left/Right Corner and Frame). text_line_mask (14) from samples is not
+  // written -- unverified either way.
+  Bytes el; lenField(el, 1, uuidMsg(ids.next())); strField(el, 2, name);
+  lenField(el, 3, boundsMsg(x, y, w, h)); dblField(el, 4, rotation);
+  dblField(el, 5, 1.0);
+  lenField(el, 8, rectPathMsg()); lenField(el, 9, fill); lenField(el, 10, stroke);
+  lenField(el, 11, shadow); lenField(el, 12, feather);
+  lenField(el, 13, textMsg(ts, "", w, ds.verticalAlignment, -1, false));
+  return wrapElement(el, 1);  // info=1 INFO_IS_TEMPLATE_ELEMENT
+}
+// Decorations: shared geometry (decoration.hpp) -- arm length, thickness
+// and gaps scale with font size (k=zh/(84s)), not only canvas (2026-12-16
+// user detail: 「」distance and size follow font size). Styles per sample.
+void appendDecorations(std::vector<Bytes>& elements, UuidSource& ids,
+                       const ProOptions& opt, const EffectiveStyle& eff,
+                       double top, double pageTotal, double basisTotal,
+                       double zhSize, double textWidth) {
+  const double s = opt.canvasH / kCanvasBaseH;
+  const auto g = fitDecorationCentered(opt.decoration, opt.canvasW,
+                               opt.canvasH, top, pageTotal, basisTotal,
+                               zhSize, textWidth).geometry;
+  for (const auto& r : g.rects) {
+    DecoStyle ds;
+    ds.shadow = {{315.0}, {5 * s * g.scaleK}, {5 * s * g.scaleK}, 0.75};
+    ds.featherRadius = 0.05 * s;
+    if (opt.decoration == DecorationKind::VerticalLine) {
+      ds.strokeW = 1 * s * g.scaleK; ds.strokeColor = Rgb{0, 0, 0};
+      ds.shadow = {std::nullopt, std::nullopt, {20 * s * g.scaleK}, 0.35};
+      ds.featherRadius = std::nullopt; ds.verticalAlignment = -1;
+    } else if (opt.decoration == DecorationKind::Frame) {
+      ds.fillColor = Rgb{0, 0, 0}; ds.fillAlpha = 0.502; ds.fillEnable = false;
+      ds.strokeW = r.thickness; ds.strokeEnable = true;
+      ds.shadow = {{315.0}, {5.657 * s * g.scaleK}, std::nullopt, 0.333};
+      ds.featherRadius = std::nullopt; ds.verticalAlignment = -1;
+      elements.push_back(decorationElement(ids, r.name,
+        r.cx - r.length / 2, r.cy - g.frameH / 2, r.length, g.frameH, 0, ds, eff, s));
+      continue;
+    } else {
+      ds.strokeW = 3 * s * g.scaleK;
+    }
+    // bounds = unrotated th x L box centered on the visual center
+    elements.push_back(decorationElement(ids, r.name,
+      r.cx - r.thickness / 2, r.cy - r.length / 2, r.thickness, r.length,
+      r.rotation, ds, eff, s));
+  }
+}
+
+// ---- title-page transition (PRO_EXPORT_GAPS.md §1) ------------------------
+Bytes transitionMsg(UuidSource& ids, TransitionKind kind, double duration) {
+  struct Preset { const char* name; const char* category;
+                  const char* renderId; const char* favoriteUuid; };
+  const Preset* preset = nullptr;
+  static const Preset kDoor{"Door", "Objects",
+    "DAA798F1-359A-46C3-AEC6-5C3DFE93635A", "22868f2c-49dd-4624-a216-7d3bb65d3467"};
+  static const Preset kAmoeba{"Amoeba", "Wipes",
+    "B5E9AD29-DCEC-4AD2-A78D-3C49A101E1D2", "604643e7-3577-495b-a5df-fa5e9c5cfcb6"};
+  static const Preset kKaleido{"Kaleidoscope Wipe", "Objects",
+    "5717B340-8ED9-457C-A6EE-74A8D2679E43", "40b3794b-8666-40f0-b027-535e164a4c8f"};
+  static const Preset kFlyIn{"Fly In", "Movements",
+    "ADF02083-C3B8-4A47-BC9A-BA57A887C404", "28d08e74-5e4c-4ef6-a039-a28d5e928ba8"};
+  switch (kind) {
+    case TransitionKind::Door: preset = &kDoor; break;
+    case TransitionKind::Amoeba: preset = &kAmoeba; break;
+    case TransitionKind::KaleidoscopeWipe: preset = &kKaleido; break;
+    case TransitionKind::FlyIn: preset = &kFlyIn; break;
+    case TransitionKind::None: return {};
+  }
+  // Effect {1 uuid(new instance), 2 enabled, 3 name, 4 render_id,
+  //         5 behavior_description(=name), 6 category, 7 variables}
+  Bytes effect; lenField(effect, 1, uuidMsg(ids.next())); varField(effect, 2, 1);
+  strField(effect, 3, preset->name); strField(effect, 4, preset->renderId);
+  strField(effect, 5, preset->name); strField(effect, 6, preset->category);
+  if (kind == TransitionKind::Amoeba) {
+    // EffectVariable {1 name, 2 description, 4 float{1 value,2 default,3 min,4 max}}
+    Bytes fl; fltField(fl, 1, 40.0f); fltField(fl, 2, 40.0f);
+    fltField(fl, 3, 10.0f); fltField(fl, 4, 100.0f);
+    Bytes var; strField(var, 1, "Scale"); strField(var, 2, "Size of the spread");
+    lenField(var, 4, fl); lenField(effect, 7, var);
+  } else if (kind == TransitionKind::FlyIn) {
+    // EffectVariable {1 name, 2 description,
+    //                 6 direction{1 direction=16 CENTER, 2 default=2 TOP,
+    //                             3 available=511 all nine}}
+    Bytes dir; varField(dir, 1, 16); varField(dir, 2, 2); varField(dir, 3, 511);
+    Bytes var; strField(var, 1, "Direction"); strField(var, 2, "Direction of Fly In");
+    lenField(var, 6, dir); lenField(effect, 7, var);
+  }
+  // Transition {1 duration, 2 favorite_uuid, 3 effect}
+  Bytes tr; dblField(tr, 1, duration);
+  lenField(tr, 2, uuidMsg(preset->favoriteUuid)); lenField(tr, 3, effect);
+  return tr;
+}
+
+// ---- title-page media reference (PRO_EXPORT_GAPS.md §2) -------------------
+std::string baseName(const std::string& path) {
+  size_t pos = path.find_last_of("/\\");
+  return pos == std::string::npos ? path : path.substr(pos + 1);
+}
+std::string mediaDisplayName(const MediaRef& media) {
+  if (!media.displayName.empty()) return media.displayName;
+  std::string name = baseName(!media.relativePath.empty() ? media.relativePath
+                                                          : media.absolutePath);
+  if (media.kind == MediaRef::Kind::Video) {  // video: strip extension (sample)
+    size_t dot = name.find_last_of('.');
+    if (dot != std::string::npos && dot > 0) name = name.substr(0, dot);
+  }  // audio keeps the full file name incl. extension (sample)
+  return name;
+}
+Bytes mediaUrlMsg(const MediaRef& media) {
+  // URL {1 absolute_string, 3 platform=2 WIN32,
+  //      4 local{1 root=10 ROOT_SHOW, 2 path}}
+  std::string rel = media.relativePath;
+  if (rel.empty()) {
+    std::string name = baseName(media.absolutePath);
+    if (!name.empty()) rel = "Media/Assets/" + name;
+  }
+  Bytes url;
+  if (!media.absolutePath.empty()) strField(url, 1, media.absolutePath);
+  varField(url, 3, 2);
+  Bytes local; varField(local, 1, 10); strField(local, 2, rel);
+  lenField(url, 4, local);
+  return url;
+}
+Bytes transportMsg(const MediaRef& media) {
+  // TransportProperties {1 play_rate=1, 3 out_point=duration,
+  //   9 should_fade_in, 10 should_fade_out, 11 end_point=duration,
+  //   12 playback_behavior=1 LOOP (video only; audio omits it in sample),
+  //   14 times_to_loop=1, 15 retrigger=3 AUTOMATIC}
+  Bytes tr; dblField(tr, 1, 1.0); dblField(tr, 3, media.durationSec);
+  varField(tr, 9, 1); varField(tr, 10, 1); dblField(tr, 11, media.durationSec);
+  if (media.kind == MediaRef::Kind::Video) varField(tr, 12, 1);
+  varField(tr, 14, 1); varField(tr, 15, 3);
+  return tr;
+}
+// Action {1 uuid, 2 name, 6 isEnabled, 9 type=2 MEDIA, 20 media}
+Bytes mediaAction(UuidSource& ids, const MediaRef& media) {
+  const bool video = media.kind == MediaRef::Kind::Video;
+  const Bytes url = mediaUrlMsg(media);
+  Bytes file; lenField(file, 1, url);  // FileProperties {1 local_url} (same URL)
+  Bytes typeProps;
+  if (video) {
+    // VideoTypeProperties {1 drawing, 2 audio, 3 transport, 4 video, 5 file}
+    Bytes natural; dblField(natural, 1, media.naturalW); dblField(natural, 2, media.naturalH);
+    Bytes drawing; lenField(drawing, 5, natural);
+    lenField(drawing, 11, uuidMsg("00000000-0000-0000-0000-000000000000"));
+    lenField(drawing, 14, Bytes{});  // crop_insets: present but all zero
+    varField(drawing, 15, 1);        // alpha_type=1 STRAIGHT
+    Bytes audio; dblField(audio, 1, 1.0);  // AudioProperties {1 volume}
+    Bytes vprops; dblField(vprops, 1, media.frameRate);
+    dblField(vprops, 3, -1.0);       // thumbnail_position
+    lenField(typeProps, 1, drawing); lenField(typeProps, 2, audio);
+    lenField(typeProps, 3, transportMsg(media)); lenField(typeProps, 4, vprops);
+    lenField(typeProps, 5, file);
+  } else {
+    // AudioTypeProperties {1 audio, 2 transport, 3 file}
+    // AudioProperties {1 volume=1, 2 audio_channels x2}:
+    //   ch0 {5 outputs:[{}]}, ch1 {1 index=1, 5 outputs:[{2 channel_index=1}]}
+    Bytes out0; Bytes ch0; lenField(ch0, 5, out0);
+    Bytes out1; varField(out1, 2, 1);
+    Bytes ch1; varField(ch1, 1, 1); lenField(ch1, 5, out1);
+    Bytes audio; dblField(audio, 1, 1.0);
+    lenField(audio, 2, ch0); lenField(audio, 2, ch1);
+    lenField(typeProps, 1, audio);
+    lenField(typeProps, 2, transportMsg(media));
+    lenField(typeProps, 3, file);
+  }
+  // Media {1 uuid, 2 url, 3 metadata, oneof: 4 audio / 6 video}
+  Bytes element; lenField(element, 1, uuidMsg(ids.next())); lenField(element, 2, url);
+  Bytes metadata;
+  if (!video) {  // Metadata {1 manufacture_name=file name, 5 format}
+    std::string name = baseName(!media.relativePath.empty() ? media.relativePath
+                                                            : media.absolutePath);
+    if (!name.empty()) strField(metadata, 1, name);
+  }
+  if (!media.format.empty()) strField(metadata, 5, media.format);
+  if (!metadata.empty()) lenField(element, 3, metadata);
+  lenField(element, video ? 6 : 4, typeProps);
+  // MediaType {5 element, oneof marker: 7 video / 8 audio (empty message,
+  // required); layer_type (10) omitted = background layer}
+  Bytes mediaType; lenField(mediaType, 5, element);
+  lenField(mediaType, video ? 7 : 8, Bytes{});
+  Bytes act; lenField(act, 1, uuidMsg(ids.next()));
+  strField(act, 2, mediaDisplayName(media));
+  varField(act, 6, 1); varField(act, 9, 2); lenField(act, 20, mediaType);
+  return act;
+}
+
+// ---- three-layer line layout (PRO_EXPORT_GAPS.md §4.2) --------------------
+// Single-line width shrink (对照版 fit_size): estimate Han 1.02em, other
+// 0.54em; step -2 down to 26 (not scaled by s). Box heights stay based on
+// the unshrunk block sizes.
+using CharFormats = std::vector<std::optional<CharFormat>>;
+const CharFormats& formatsAt(const Page& page, size_t i) {
+  static const CharFormats kEmpty;
+  return i < page.charFormats.size() ? page.charFormats[i] : kEmpty;
+}
+double charScaleAt(const CharFormats& fmts, size_t i) {
+  if (i < fmts.size() && fmts[i] && fmts[i]->sizeScale &&
+      *fmts[i]->sizeScale > 0)
+    return *fmts[i]->sizeScale;
+  return 1.0;
+}
+// 逐段字号倍率（ParaFormat.zhSizeScale）：歌名页不套（段落格式属歌词
+// 段落）；非正按 1。align/lineHeight 仍只在 customized 时覆盖，
+// zhSizeScale 本身即显式值、!=1 即生效。整块（拼音/英文比例）随
+// fitBlock 基准同缩，防溢出 shrink 口径不变。
+double paraZhScale(const Page& page) {
+  if (page.isTitlePage) return 1.0;
+  double v = page.format.zhSizeScale;
+  return v > 0 ? v : 1.0;
+}
+double fitLineSize(const std::string& text, double baseSize, double boxW,
+                   const CharFormats& fmts = {}) {
+  // 逐字 sizeScale 进估宽：放大字按倍率占宽，整页字号据此 shrink，
+  // 保证放大后仍完整入框（防溢出）；无格式时与旧估宽逐值一致。
+  double em = 0;
+  auto cps = decodeUtf8(text);
+  for (size_t i = 0; i < cps.size(); ++i)
+    em += (isHan(cps[i]) ? 1.02 : 0.54) * charScaleAt(fmts, i);
+  double size = baseSize;
+  while (size > 26.0 && em * size > boxW) size -= 2.0;
+  return size;
+}
+// 装饰基准文本宽估算（旧口径每字 1.02em，逐字倍率乘入；无格式不变）
+double lineBasisWidth(const std::string& text, const CharFormats& fmts,
+                      double zhSize) {
+  double w = 0;
+  size_t n = charCount(text);
+  for (size_t i = 0; i < n; ++i) w += 1.02 * charScaleAt(fmts, i);
+  return w * zhSize;
+}
+TextStyle latinStyle(double fontSize, Rgb color, Rgb strokeColor, double s) {
+  TextStyle st; st.fontName = "MicrosoftYaHei-Bold";
+  st.fontFamily = "Microsoft YaHei"; st.bold = true;  // face 派生为 Bold
+  st.fontSize = fontSize; st.color = color; st.strokeColor = strokeColor;
+  st.strokeW = 1.5 * s; st.capitalization = 0; st.kerning = 0;
+  st.shadowOff = true;
+  return st;
+}
+// Per-character pinyin, one element centered over each Han character.
+// Cell width cw = zhActual + kerning (kerning is 0 in this export) for Han
+// and other characters, 0.32*zhActual for spaces; non-Han advance the cursor
+// but get no element. Bounds x=cx-8s, w=cw+16s; syllable size
+// min(pinSize, (cw-2)/(chars*0.60)) with no lower bound (degenerate guard
+// only keeps it positive).
+void appendPinyin(std::vector<Bytes>& elements, UuidSource& ids,
+                  const std::string& line, double y, double zhActual,
+                  const BlockMetrics& m, const ProOptions& opt, double s,
+                  const CharFormats& fmts = {}) {
+  auto chars = pinyinPerChar(line, PinyinOptions{opt.pinyinWithTone});
+  auto cps = decodeUtf8(line);
+  std::vector<double> cellW;
+  double totalW = 0;
+  for (size_t i = 0; i < chars.size(); ++i) {
+    // 逐字字号倍率进字格宽，拼音仍居中于该字正上方（紧贴铁律）
+    double cell = zhActual * charScaleAt(fmts, i);
+    double cw = (i < cps.size() && cps[i] == ' ') ? cell * 0.32 : cell;
+    cellW.push_back(cw); totalW += cw;
+  }
+  double cx = opt.canvasW / 2 - totalW / 2;
+  for (size_t i = 0; i < chars.size(); ++i) {
+    if (!chars[i].py.empty()) {
+      double ps = std::min(m.pinSize,
+        (cellW[i] - 2.0) / ((double)charCount(chars[i].py) * 0.60));
+      if (ps <= 0) ps = 0.1;  // degenerate guard; formula itself has no floor
+      elements.push_back(textElement(ids, "Pinyin", chars[i].py,
+        cx - 8 * s, y, cellW[i] + 16 * s, m.pinSize * 1.32,
+        latinStyle(ps, Rgb{1.0, 0.835, 0.31}, Rgb{0.25, 0.16, 0}, s)));
+    }
+    cx += cellW[i];
+  }
+}
+} // namespace
+
+std::vector<uint8_t> exportPro(const Song& song, const std::vector<Page>& pages,
+                               const ProOptions& opt, const std::vector<std::string>& uuids) {
+  UuidSource ids{uuids};
+  const double s = opt.canvasH / kCanvasBaseH;
+  const double marginX = 70.0 * s;              // x=70s (s by height, 对照版)
+  const double boxW = opt.canvasW - 140.0 * s;  // w=W-140s
+
+  // 装饰基准：整首歌最长行/最大块（全歌统一，不随页跳动）
+  double songTextW = 0, songBlockH = 0;
+  for (const auto& pg : pages) {
+    if (pg.blank()) continue;
+    int nn = (int)pg.lines.size();
+    BlockMetrics mm = pg.isTitlePage
+      ? fitBlock(opt.canvasH, nn, (nn <= 1 ? 110.0 : 92.0) * s * opt.baseZhSizeAt720 / kBaseZhSizeAt720,
+                 opt.withPinyin, opt.withEnglish, 26.0, 36.0 * s, 48.0 * s,
+                 maxCharSizeScale(pg))
+      : fitBlock(opt.canvasH, nn, opt.baseZhSizeAt720 * s * paraZhScale(pg),
+                 opt.withPinyin, opt.withEnglish, 26.0, 0.0, 0.0,
+                 maxCharSizeScale(pg));
+    songBlockH = std::max(songBlockH, mm.totalHeight);
+    for (size_t i = 0; i < pg.lines.size(); ++i)
+      songTextW = std::max(songTextW,
+          lineBasisWidth(pg.lines[i], formatsAt(pg, i), mm.zhSize));
+  }
+  struct CueInfo { std::string uuid; std::string group; Bytes cue; };
+  std::vector<CueInfo> cues;
+  for (const auto& page : pages) {
+    if (page.blank()) continue;
+    const int n = (int)page.lines.size();
+    // Title page: zh 110s single line / 92s multi-line, pin 36s, en 48s
+    // (对照版; replaces the old 120s title with no pinyin/English).
+    // Lyric page: zh 84s with pin/en by ratio. fitBlock shrinks the whole
+    // block to fit; English flag is passed through (was hardcoded false).
+    // 逐字倍率防护（补丁 B）：fitBlock 按本页最大 sizeScale 重算中文
+    // 框高并自动缩整页字号，歌名页（含歌名/歌手逐字）同口径。
+    BlockMetrics m = page.isTitlePage
+      ? fitBlock(opt.canvasH, n, (n <= 1 ? 110.0 : 92.0) * s * opt.baseZhSizeAt720 / kBaseZhSizeAt720,
+                 opt.withPinyin, opt.withEnglish, 26.0, 36.0 * s, 48.0 * s,
+                 maxCharSizeScale(page))
+      : fitBlock(opt.canvasH, n, opt.baseZhSizeAt720 * s * paraZhScale(page),
+                 opt.withPinyin, opt.withEnglish, 26.0, 0.0, 0.0,
+                 maxCharSizeScale(page));
+    const double top = (opt.canvasH - m.totalHeight) / 2;
+
+    std::vector<Bytes> elements;
+    double textW = 0;
+    for (size_t i = 0; i < page.lines.size(); ++i)
+      textW = std::max(textW,
+          lineBasisWidth(page.lines[i], formatsAt(page, i), m.zhSize));
+    const bool ownBasis = page.isTitlePage && !opt.titleFollowsSongRule;
+    // 样式同步：有效样式只分歌名覆盖与否，与跟随档无关（ownBasis 只改
+    // 下面的装饰几何基准）。
+    const EffectiveStyle eff = effectiveStyle(opt, page.isTitlePage);
+    // 装饰字号基准：跟随全歌规则时恒用歌词基准字号（歌名页 110 不参与
+    // 缩放，双直线/四角歌名与歌词页严格统一，疑点 3）；不跟随才用自身。
+    const double decoZh = ownBasis ? m.zhSize : opt.baseZhSizeAt720 * s;
+    appendDecorations(elements, ids, opt, eff, top, m.totalHeight,
+                      ownBasis ? m.totalHeight : songBlockH, decoZh,
+                      ownBasis ? textW : songTextW);  // 全歌统一/歌名页自身
+    double y = top;
+    // 整页统一字号（疑点 4）：以本页最长行能进括号的字号为准，全页同号，
+    // 不再逐行缩（160 档两行差 20 号的问题）。
+    double zhPage = m.zhSize;
+    for (size_t i = 0; i < page.lines.size(); ++i)
+      zhPage = std::min(zhPage, fitLineSize(page.lines[i], m.zhSize,
+        decorationTextBoxWidth(opt.decoration, opt.canvasW, opt.canvasH, m.zhSize),
+        formatsAt(page, i)));
+    for (int i = 0; i < n; ++i) {
+      const std::string& ln = page.lines[i];
+      const std::string translation =
+        i < (int)page.translations.size() ? page.translations[i] : "";
+      const double zhActual = zhPage;
+      const CharFormats& fmts = formatsAt(page, (size_t)i);
+      if (opt.withPinyin) {
+        appendPinyin(elements, ids, ln, y, zhActual, m, opt, s, fmts);
+        y += m.pinSize * 1.32 + m.gapAfterPinyin;
+      }
+      TextStyle zh; zh.fontName = eff.fontName; zh.fontFamily = eff.fontFamily;
+      zh.fontSize = zhActual; zh.color = eff.color; zh.gradient = eff.gradient;
+      zh.strokeColor = eff.strokeColor;
+      zh.bold = eff.bold; zh.italic = eff.italic;
+      // 对齐/行距：歌名单独覆盖 > 段落格式 > 全歌样式
+      zh.align = page.format.customized ? (TextAlign)page.format.alignment : opt.align;
+      zh.lineHeight = page.format.customized ? page.format.lineHeightMultiple : opt.lineHeight;
+      if (page.isTitlePage && opt.titleStyle.align) zh.align = *opt.titleStyle.align;
+      if (page.isTitlePage && opt.titleStyle.lineHeight)
+        zh.lineHeight = *opt.titleStyle.lineHeight;
+      if (eff.shadow) {  // offset/radius 720 基准 -> 画布坐标
+        zh.shadow = *eff.shadow;
+        zh.shadow->offset *= s; zh.shadow->radius *= s;
+      } else {
+        zh.shadowOff = true;  // 阴影明确关（跟主题/原文件，不强制开）
+      }
+      // Stroke width scales with actual size (对照版: by zhActual/original);
+      // strokeWidthAt720 is the width at zh=100 on a 720-high canvas.
+      // 歌名大字与歌词同比例：strokeW/zhActual 两页一致。
+      zh.strokeW = eff.strokeWidthAt720 * zhActual / 100.0;
+      // 逐字/逐句格式贯通：整行同值（逐句，或逐字恰好全行一致）折叠
+      // 进元素级样式（字体/字号/粗斜/纯色与 RTF 同值，不留元素与 RTF
+      // 字号不一致）；多段则 charRuns 进 RTF 多段 + original_font 分段。
+      // 有渐变时颜色不折叠（渐变双处写不被逐字颜色覆盖）。
+      if (!fmts.empty()) {
+        auto runs = resolvedRuns(ln, fmts);
+        if (runs.size() == 1 && !runs[0].plain()) {
+          const ResolvedRun& r = runs[0];
+          if (r.fontFamily) {
+            zh.fontFamily = *r.fontFamily;
+            zh.fontName = stripSpaces(*r.fontFamily);
+          }
+          zh.fontSize = zhActual * r.sizeScale;
+          zh.strokeW *= r.sizeScale;  // 描边随字号等比
+          if (r.bold) zh.bold = *r.bold;
+          if (r.italic) zh.italic = *r.italic;
+          if (r.color && !zh.gradient) zh.color = *r.color;
+        } else if (runs.size() > 1) {
+          zh.charRuns = runs;
+        }
+      }
+      elements.push_back(textElement(ids, "Lyrics", ln, marginX, y, boxW,
+                                     m.zhBoxHeight, zh, &eff.scroller));
+      y += m.zhBoxHeight;  // 含逐字最大倍率，放大字不压英文/下一行
+      if (opt.withEnglish) {
+        y += m.gapAfterLyrics;
+        if (!translation.empty()) {
+          double enActual = fitLineSize(translation, m.enSize, boxW);
+          TextStyle en = latinStyle(enActual, Rgb{0.68, 0.905, 1.0},
+                                    Rgb{0, 0.12, 0.25}, s);
+          en.align = zh.align; en.lineHeight = zh.lineHeight;
+          elements.push_back(textElement(ids, "English", translation,
+            marginX, y, boxW, m.enSize * 1.38, en));
+        }  // empty translation: layer height reserved, no element written
+        y += m.enSize * 1.38;
+      }
+      if (i + 1 < n) y += m.lineGap;
+    }
+    // Slide {1 elements, 5 background_color, 6 size, 7 uuid}
+    Bytes slide;
+    for (auto& e : elements) lenField(slide, 1, e);
+    lenField(slide, 5, colorMsg(Rgb{0,0,0}, 1.0));
+    Bytes sz; dblField(sz, 1, opt.canvasW); dblField(sz, 2, opt.canvasH);
+    lenField(slide, 6, sz); lenField(slide, 7, uuidMsg(ids.next()));
+    // PresentationSlide {1 base_slide, 5 transition (title page only)}
+    Bytes presSlide; lenField(presSlide, 1, slide);
+    if (page.isTitlePage && eff.transition != TransitionKind::None)
+      lenField(presSlide, 5, transitionMsg(ids, eff.transition,
+                                           eff.transitionDuration));
+    Bytes actSlide; lenField(actSlide, 2, presSlide);
+    // Action {1 uuid, 3 label (title+media only), 6 isEnabled, 9 type=11, 23 slide}
+    // Label lives on the SLIDE action (sample-verified), text = media name.
+    const bool attachMedia = page.isTitlePage && opt.media.has_value();
+    Bytes act; lenField(act, 1, uuidMsg(ids.next()));
+    if (attachMedia) {
+      Bytes label; strField(label, 2, mediaDisplayName(*opt.media));
+      lenField(act, 3, label);
+    }
+    varField(act, 6, 1); varField(act, 9, 11); lenField(act, 23, actSlide);
+    std::string cueUuid = ids.next();
+    std::string group = page.isTitlePage ? "歌名" : (page.sectionName.empty() ? "歌词" : page.sectionName);
+    // Cue {1 uuid, 2 name, 10 actions (slide first, media after), 12 isEnabled}
+    Bytes cue; lenField(cue, 1, uuidMsg(cueUuid)); strField(cue, 2, group);
+    lenField(cue, 10, act);
+    if (attachMedia) lenField(cue, 10, mediaAction(ids, *opt.media));
+    varField(cue, 12, 1);
+    cues.push_back({cueUuid, group, cue});
+  }
+
+  Bytes pres;
+  // ApplicationInfo {1 platform=2 Windows, 3 application=1}（与真实样件一致）
+  Bytes appInfo; varField(appInfo, 1, 2); varField(appInfo, 3, 1);
+  lenField(pres, 1, appInfo);
+  lenField(pres, 2, uuidMsg(ids.next()));
+  strField(pres, 3, song.title);
+  // Background {1 color}
+  Bytes bg; lenField(bg, 1, colorMsg(Rgb{0,0,0}, 1.0));
+  lenField(pres, 8, bg);
+  // CueGroups: 按分组名聚合（Group {1 uuid,2 name,6 application_group_name}）
+  std::vector<std::string> groupNames;
+  for (auto& c : cues) if (std::find(groupNames.begin(), groupNames.end(), c.group) == groupNames.end()) groupNames.push_back(c.group);
+  for (auto& gname : groupNames) {
+    Bytes group; lenField(group, 1, uuidMsg(ids.next())); strField(group, 2, gname); strField(group, 6, gname);
+    Bytes cg; lenField(cg, 1, group);
+    for (auto& c : cues) if (c.group == gname) lenField(cg, 2, uuidMsg(c.uuid));
+    lenField(pres, 12, cg);
+  }
+  for (auto& c : cues) lenField(pres, 13, c.cue);
+  return pres;
+}
+}

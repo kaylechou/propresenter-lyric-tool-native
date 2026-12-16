@@ -1,0 +1,188 @@
+#include "i18n_bind.hpp"
+#include <QRegularExpression>
+#include <array>
+namespace qti18n {
+namespace {
+struct Entry { const char* key; std::array<const char*, 5> texts; };
+// 五语顺序同 core：zh-CN/zh-TW/en/ja/ko。Qt 独有文案补充表。
+const Entry kEntries[] = {
+    {"qt.runPipeline", {"清理并分页预览", "清理並分頁預覽", "Clean & paginate", "整理してページ分割", "정리 후 페이지 나누기"}},
+    {"qt.importFileBtn", {"导入文件", "匯入檔案", "Import file", "ファイルをインポート", "파일 가져오기"}},
+    {"qt.exportTxtBtn", {"导出.txt", "匯出.txt", "Export .txt", ".txt を書き出し", ".txt 내보내기"}},
+    {"qt.exportProBtn", {"导出.pro", "匯出.pro", "Export .pro", ".pro を書き出し", ".pro 내보내기"}},
+    {"qt.exportPptxBtn", {"导出.pptx", "匯出.pptx", "Export .pptx", ".pptx を書き出し", ".pptx 내보내기"}},
+    {"qt.webSearch", {"全网搜索歌词", "全網搜尋歌詞", "Search lyrics on the web", "ウェブで歌詞を検索", "웹에서 가사 검색"}},
+    {"qt.pasteLyricsPh", {"粘贴歌词…", "貼上歌詞…", "Paste lyrics…", "歌詞を貼り付け…", "가사 붙여넣기…"}},
+    {"qt.pinyinPerChar", {"逐字拼音", "逐字拼音", "Pinyin per character", "1文字ごとのピンイン", "글자별 병음"}},
+    {"qt.pinyinTone", {"拼音带音调", "拼音帶聲調", "Pinyin with tones", "声調付きピンイン", "성조 포함 병음"}},
+    {"qt.titleFollow", {"歌名页跟随整首最长行规则", "歌名頁跟隨整首最長行規則", "Title slide follows longest-line rule", "タイトルは最長行ルールに従う", "제목 슬라이드 최장 행 규칙 따르기"}},
+    {"qt.maxCharsPrefix", {"每页最多字数 ", "每頁最多字數 ", "Max characters per page ", "1ページ最大文字数 ", "페이지당 최대 글자 수 "}},
+    {"qt.maxLinesPrefix", {"每页最多行数 ", "每頁最多行數 ", "Max lines per page ", "1ページ最大行数 ", "페이지당 최대 행 수 "}},
+    {"qt.fontSystem", {"字体（系统枚举）", "字體（系統列舉）", "Font (system list)", "フォント（システム一覧）", "글꼴 (시스템 목록)"}},
+    {"qt.zhSizePrefix", {"歌词字号（720 高基准）", "歌詞字號（720 高基準）", "Lyric size (720p baseline)", "歌詞サイズ（720基準）", "가사 크기 (720 기준)"}},
+    {"qt.textColorPh", {"文字颜色 #rrggbb", "文字顏色 #rrggbb", "Text color #rrggbb", "文字色 #rrggbb", "글자 색상 #rrggbb"}},
+    {"qt.lineHeightPrefix", {"行距倍数 ", "行距倍數 ", "Line spacing × ", "行間倍率 ", "줄 간격 배율 "}},
+    {"qt.sectionNamePh", {"段落名", "段落名", "Section name", "段落名", "단락 이름"}},
+    {"qt.rename", {"改名", "更名", "Rename", "名前を変更", "이름 바꾸기"}},
+    {"qt.moveUp", {"上移", "上移", "Move up", "上へ", "위로"}},
+    {"qt.moveDown", {"下移", "下移", "Move down", "下へ", "아래로"}},
+    {"qt.removeSection", {"删除段落", "刪除段落", "Delete section", "段落を削除", "단락 삭제"}},
+    {"qt.addSection", {"新增段落", "新增段落", "Add section", "段落を追加", "단락 추가"}},
+    {"qt.applyAlignLh", {"应用对齐/行距", "套用對齊/行距", "Apply alignment/spacing", "配置/行間を適用", "정렬/줄 간격 적용"}},
+    {"qt.lineNoPrefix", {"行号 ", "行號 ", "Line ", "行番号 ", "행 번호 "}},
+    {"qt.startCharPrefix", {"起字 ", "起字 ", "From char ", "開始文字 ", "시작 글자 "}},
+    {"qt.endCharPrefix", {"止字 ", "止字 ", "To char ", "終了文字 ", "끝 글자 "}},
+    {"qt.applyCharFormat", {"应用逐字格式", "套用逐字格式", "Apply per-character format", "文字単位の書式を適用", "글자별 서식 적용"}},
+    {"qt.applyLineFormat", {"应用逐句格式", "套用逐句格式", "Apply per-line format", "行単位の書式を適用", "행별 서식 적용"}},
+    {"qt.applyTitleCharFormat", {"歌名逐字格式", "歌名逐字格式", "Title per-character format", "タイトル文字単位の書式", "제목 글자별 서식"}},
+    {"qt.applyArtistCharFormat", {"歌手逐字格式", "歌手逐字格式", "Artist per-character format", "歌手文字単位の書式", "가수 글자별 서식"}},
+    {"qt.decoNone", {"无装饰", "無裝飾", "No decoration", "装飾なし", "장식 없음"}},
+    {"qt.decoH", {"上下横线", "上下橫線", "Top/bottom lines", "上下の横線", "위아래 가로선"}},
+    {"qt.decoV", {"左侧竖线", "左側豎線", "Left vertical line", "左の縦線", "왼쪽 세로선"}},
+    {"qt.decoCorners", {"四角「」", "四角「」", "Corner brackets", "四隅「」", "네 모서리 「」"}},
+    {"qt.decoFrame", {"边框", "邊框", "Frame", "枠", "테두리"}},
+    {"qt.applyThemeBtn", {"应用所选主题", "套用所選主題", "Apply selected theme", "選択テーマを適用", "선택한 테마 적용"}},
+    {"qt.exportProThemeEach", {"导出 .proTheme（各页分别文件）", "匯出 .proTheme（各頁分別檔案）", "Export .proTheme (one file per page)", ".proTheme を書き出し（ページ別）", ".proTheme 내보내기 (페이지별 파일)"}},
+    {"qt.saveTemplate", {"保存为模板", "儲存為範本", "Save as template", "テンプレートとして保存", "템플릿으로 저장"}},
+    {"qt.deleteTemplate", {"删除模板", "刪除範本", "Delete template", "テンプレートを削除", "템플릿 삭제"}},
+    {"qt.englishLine", {"英文译文行", "英文譯文行", "English translation line", "英語訳の行", "영어 번역 행"}},
+    {"qt.translateNote", {"拼音逐字一一对应（必须），带音调可选（导入页开关，默认带调）；翻译直连优先、备用线路兜底，未配置密钥时优雅降级。", "拼音逐字一一對應（必須），帶聲調可選（匯入頁開關，預設帶調）；翻譯直連優先、備用線路兜底，未設定金鑰時優雅降級。", "Pinyin is per character (required), tones optional (toggle on Import, on by default); translation is direct first with the backup route as fallback, and degrades gracefully without a key.", "ピンインは1文字ごとに対応（必須）、声調は任意（インポート画面で切替、既定オン）。翻訳は直接接続を優先し予備回線で補完、キー未設定時は穏やかに低下します。", "병음은 글자별로 대응(필수), 성조는 선택(가져오기 화면 토글, 기본 켜짐). 번역은 직접 연결 우선, 예비 회선으로 보완하며 키가 없으면 부드럽게 대체됩니다."}},
+    {"qt.translateCurrentBtn", {"翻译当前歌词", "翻譯目前歌詞", "Translate current lyrics", "現在の歌詞を翻訳", "현재 가사 번역"}},
+    {"qt.loadSelected", {"载入所选歌", "載入所選歌", "Load selected song", "選択した曲を読み込む", "선택한 곡 불러오기"}},
+    {"qt.deleteSelectedSong", {"删除所选歌", "刪除所選歌", "Delete selected song", "選択した曲を削除", "선택한 곡 삭제"}},
+    {"qt.deleteCategory", {"删除分类", "刪除分類", "Delete category", "カテゴリを削除", "분류 삭제"}},
+    {"qt.exportLibraryJson", {"导出歌库.json", "匯出歌庫.json", "Export library .json", "ライブラリ .json を書き出し", "라이브러리 .json 내보내기"}},
+    {"qt.importLibraryJson", {"导入歌库.json", "匯入歌庫.json", "Import library .json", "ライブラリ .json を読み込み", "라이브러리 .json 가져오기"}},
+    {"qt.feedback", {"意见反馈", "意見回饋", "Feedback", "フィードバック", "의견 보내기"}},
+    {"qt.fontHintOk", {"在 Windows/WPS 自带字体清单内，换电脑不易 fallback。", "在 Windows/WPS 自帶字體清單內，換電腦不易 fallback。", "In the Windows/WPS bundled font list; unlikely to fall back on another PC.", "Windows/WPS 標準フォント一覧内。他のPCでも代替されにくいです。", "Windows/WPS 기본 글꼴 목록에 있어 다른 PC에서도 대체될 가능성이 낮습니다."}},
+    {"qt.fontHintWarn", {"不在 Windows/WPS 自带清单内：教会电脑未装此字体时会 fallback，建议改用清单内字体。", "不在 Windows/WPS 自帶清單內：教會電腦未裝此字體時會 fallback，建議改用清單內字體。", "Not in the Windows/WPS bundled list: it will fall back if the church PC lacks this font; prefer a listed font.", "Windows/WPS 標準一覧外：教会PCに無い場合は代替されます。一覧内のフォント推奨。", "Windows/WPS 기본 목록에 없습니다. 교회 PC에 없으면 대체되므로 목록 내 글꼴을 권장합니다."}},
+    {"qt.noSectionName", {"（无段落名）", "（無段落名）", "(no section name)", "（段落名なし）", "(단락 이름 없음)"}},
+    {"qt.sectionLines", {" · %1 行", " · %1 行", " · %1 lines", " · %1 行", " · %1행"}},
+    {"qt.pending", {"（待实现）", "（待實現）", " (coming soon)", "（未実装）", " (준비 중)"}},
+    {"qt.importLyricsFile", {"导入歌词文件", "匯入歌詞檔案", "Import lyric file", "歌詞ファイルをインポート", "가사 파일 가져오기"}},
+    {"qt.filterLyrics", {"歌词/字幕/歌谱 (*.txt *.md *.lrc *.srt *.vtt *.ass *.pdf *.png *.jpg *.jpeg);;所有文件 (*)", "歌詞/字幕/歌譜 (*.txt *.md *.lrc *.srt *.vtt *.ass *.pdf *.png *.jpg *.jpeg);;所有檔案 (*)", "Lyrics/subtitles/sheets (*.txt *.md *.lrc *.srt *.vtt *.ass *.pdf *.png *.jpg *.jpeg);;All files (*)", "歌詞/字幕/楽譜 (*.txt *.md *.lrc *.srt *.vtt *.ass *.pdf *.png *.jpg *.jpeg);;すべてのファイル (*)", "가사/자막/악보 (*.txt *.md *.lrc *.srt *.vtt *.ass *.pdf *.png *.jpg *.jpeg);;모든 파일 (*)"}},
+    {"qt.filterText", {"文本 (*.txt)", "文字 (*.txt)", "Text (*.txt)", "テキスト (*.txt)", "텍스트 (*.txt)"}},
+    {"qt.chooseExportFolder", {"选择导出文件夹", "選擇匯出資料夾", "Choose export folder", "書き出しフォルダを選択", "내보내기 폴더 선택"}},
+    {"qt.chooseExportDir", {"选择导出目录", "選擇匯出目錄", "Choose export directory", "書き出し先を選択", "내보내기 폴더 선택"}},
+    {"qt.libraryJsonName", {"歌库.json", "歌庫.json", "library.json", "ライブラリ.json", "라이브러리.json"}},
+    {"qt.emptyLyrics", {"歌词为空，请先输入歌词", "歌詞為空，請先輸入歌詞", "Lyrics are empty; enter lyrics first", "歌詞が空です。先に入力してください", "가사가 비어 있습니다. 먼저 입력하세요"}},
+    {"qt.noLyricLines", {"没有识别到歌词行", "沒有識別到歌詞行", "No lyric lines recognized", "歌詞行を認識できませんでした", "가사 행을 인식하지 못했습니다"}},
+    {"qt.paginateDone", {"分页完成：共 %1 页", "分頁完成：共 %1 頁", "Pagination done: %1 pages", "ページ分割完了：全 %1 ページ", "페이지 나누기 완료: 총 %1페이지"}},
+    {"qt.cannotWrite", {"无法写入文件：%1", "無法寫入檔案：%1", "Cannot write file: %1", "ファイルに書き込めません：%1", "파일에 쓸 수 없습니다: %1"}},
+    {"qt.writeFailed", {"写入失败：%1", "寫入失敗：%1", "Write failed: %1", "書き込みに失敗：%1", "쓰기 실패: %1"}},
+    {"qt.cannotWriteName", {"无法写入 %1", "無法寫入 %1", "Cannot write %1", "%1 に書き込めません", "%1 에 쓸 수 없습니다"}},
+    {"qt.cannotRead", {"无法读取文件：%1", "無法讀取檔案：%1", "Cannot read file: %1", "ファイルを読み込めません：%1", "파일을 읽을 수 없습니다: %1"}},
+    {"qt.exported", {"已导出 %1", "已匯出 %1", "Exported %1", "%1 を書き出しました", "%1 내보냈습니다"}},
+    {"qt.imported", {"已导入 %1", "已匯入 %1", "Imported %1", "%1 を読み込みました", "%1 가져왔습니다"}},
+    {"qt.importedNotice", {"已导入 %1（%2）", "已匯入 %1（%2）", "Imported %1 (%2)", "%1 を読み込みました（%2）", "%1 가져왔습니다 (%2)"}},
+    {"qt.proGenFailed", {".pro 生成失败", ".pro 產生失敗", ".pro generation failed", ".pro 生成に失敗", ".pro 생성 실패"}},
+    {"qt.pptxGenFailed", {".pptx 生成失败", ".pptx 產生失敗", ".pptx generation failed", ".pptx 生成に失敗", ".pptx 생성 실패"}},
+    {"qt.proThemeExported", {".proTheme 已导出 %1 个文件", ".proTheme 已匯出 %1 個檔案", "Exported %1 .proTheme files", ".proTheme を %1 件書き出しました", ".proTheme 파일 %1개 내보냈습니다"}},
+    {"qt.cleanDoneGarble", {"智能清理完成，删除乱码 %1 处", "智慧清理完成，刪除亂碼 %1 處", "Smart cleanup done; removed %1 garbled spots", "スマート整理完了。文字化け %1 件を削除", "스마트 정리 완료, 깨진 문자 %1곳 삭제"}},
+    {"qt.sheetDone", {"谱面过滤＋分组完成", "譜面過濾＋分組完成", "Sheet filter & grouping done", "楽譜フィルタ＋グループ化完了", "악보 필터 + 그룹화 완료"}},
+    {"qt.organizeDone", {"智能整理结构完成", "智慧整理結構完成", "Smart structure done", "スマート構造整理完了", "스마트 구조 정리 완료"}},
+    {"qt.titleEmptyLibrary", {"歌名为空，不能保存到歌库", "歌名為空，不能儲存到歌庫", "Title is empty; cannot save to library", "曲名が空のためライブラリに保存できません", "제목이 비어 있어 라이브러리에 저장할 수 없습니다"}},
+    {"qt.saveLibraryFailed", {"保存到歌库失败", "儲存到歌庫失敗", "Failed to save to library", "ライブラリへの保存に失敗", "라이브러리 저장 실패"}},
+    {"qt.savedLibrary", {"已保存到歌库，共 %1 首", "已儲存到歌庫，共 %1 首", "Saved to library; %1 songs total", "ライブラリに保存。全 %1 曲", "라이브러리에 저장, 총 %1곡"}},
+    {"qt.libraryImported", {"歌库导入完成，共 %1 首", "歌庫匯入完成，共 %1 首", "Library import done; %1 songs total", "ライブラリ読み込み完了。全 %1 曲", "라이브러리 가져오기 완료, 총 %1곡"}},
+    {"qt.selectSection", {"请先选择段落", "請先選擇段落", "Select a section first", "先に段落を選択してください", "먼저 단락을 선택하세요"}},
+    {"qt.selectTheme", {"请先选择主题", "請先選擇主題", "Select a theme first", "先にテーマを選択してください", "먼저 테마를 선택하세요"}},
+    {"qt.noPages", {"尚无分页内容", "尚無分頁內容", "No paginated content yet", "ページ分割済み内容がまだありません", "아직 페이지 내용이 없습니다"}},
+    {"qt.targetDirMissing", {"目标目录不存在", "目標目錄不存在", "Target directory does not exist", "対象フォルダが存在しません", "대상 폴더가 없습니다"}},
+    {"qt.translateDone", {"翻译完成", "翻譯完成", "Translation done", "翻訳完了", "번역 완료"}},
+    {"qt.translateNoKey", {"翻译未配置密钥，已优雅降级（原文保留）", "翻譯未設定金鑰，已優雅降級（原文保留）", "No translation key configured; degraded gracefully (original kept)", "翻訳キー未設定のため穏やかに低下（原文保持）", "번역 키가 없어 부드럽게 대체(원문 유지)"}},
+    {"qt.noLyricsTranslate", {"尚无歌词可翻译", "尚無歌詞可翻譯", "No lyrics to translate yet", "翻訳する歌詞がまだありません", "아직 번역할 가사가 없습니다"}},
+    {"qt.searchRestricted", {"搜索受限：部分引擎被限流/验证码拦截，结果可能不全，可稍后再试或换备用线路。", "搜尋受限：部分引擎被限流/驗證碼攔截，結果可能不全，可稍後再試或換備用線路。", "Search restricted: some engines are rate-limited or captcha-blocked; results may be incomplete. Retry later or use the backup route.", "検索制限：一部エンジンがレート制限/認証で遮断され結果が不完全な場合があります。後で再試行するか予備回線を使ってください。", "검색 제한: 일부 엔진이 속도 제한/캡차로 차단되어 결과가 불완전할 수 있습니다. 나중에 다시 시도하거나 예비 회선을 사용하세요."}},
+    {"qt.searchDone", {"全网搜索完成：%1 条候选（比对推荐只供复制，不覆盖原文）", "全網搜尋完成：%1 條候選（比對推薦只供複製，不覆蓋原文）", "Web search done: %1 candidates (recommendation is for copying only; original not overwritten)", "ウェブ検索完了：候補 %1 件（推奨はコピー用、原文は上書きしません）", "웹 검색 완료: 후보 %1개 (추천은 복사용, 원문 덮어쓰지 않음)"}},
+    {"qt.searchError", {"全网搜索：%1", "全網搜尋：%1", "Web search: %1", "ウェブ検索：%1", "웹 검색: %1"}},
+    {"qt.searchNone", {"全网搜索：无结果", "全網搜尋：無結果", "Web search: no results", "ウェブ検索：結果なし", "웹 검색: 결과 없음"}},
+    {"qt.searchIdle", {"全网搜索：直连优先、备用线路兜底（线路待配置）", "全網搜尋：直連優先、備用線路兜底（線路待設定）", "Web search: direct first, backup route as fallback (route not configured yet)", "ウェブ検索：直接接続優先、予備回線で補完（回線未設定）", "웹 검색: 직접 연결 우선, 예비 회선 보완 (회선 미설정)"}},
+    {"qt.ocrAvailable", {"OCR 识别组件可用（随包优先）", "OCR 識別元件可用（隨包優先）", "OCR component available (bundled first)", "OCR コンポーネント利用可能（同梱優先）", "OCR 구성 요소 사용 가능 (번들 우선)"}},
+    {"qt.selectLibrarySong", {"请先选择歌库中的歌", "請先選擇歌庫中的歌", "Select a song in the library first", "先にライブラリの曲を選択してください", "먼저 라이브러리 곡을 선택하세요"}},
+    {"qt.librarySongNotFound", {"歌库中找不到所选歌", "歌庫中找不到所選歌", "Selected song not found in library", "選択した曲がライブラリにありません", "선택한 곡을 라이브러리에서 찾을 수 없습니다"}},
+    {"qt.loadedLibrarySong", {"已载入歌库歌曲：%1", "已載入歌庫歌曲：%1", "Loaded library song: %1", "ライブラリの曲を読み込みました：%1", "라이브러리 곡 불러옴: %1"}},
+    {"qt.deletedLibrarySong", {"已删除歌库歌曲", "已刪除歌庫歌曲", "Library song deleted", "ライブラリの曲を削除しました", "라이브러리 곡 삭제됨"}},
+    {"qt.categoryNameEmpty", {"分类名为空", "分類名為空", "Category name is empty", "カテゴリ名が空です", "분류 이름이 비어 있습니다"}},
+    {"qt.parentCategoryNotFound", {"找不到父分类", "找不到父分類", "Parent category not found", "親カテゴリが見つかりません", "상위 분류를 찾을 수 없습니다"}},
+    {"qt.renameCategoryFailed", {"分类改名失败", "分類更名失敗", "Failed to rename category", "カテゴリ名の変更に失敗", "분류 이름 바꾸기 실패"}},
+    {"qt.categoryNotFound", {"找不到分类", "找不到分類", "Category not found", "カテゴリが見つかりません", "분류를 찾을 수 없습니다"}},
+    {"qt.libraryEmptyExport", {"歌库还是空的，没有可导出的歌", "歌庫還是空的，沒有可匯出的歌", "Library is empty; nothing to export", "ライブラリが空で書き出す曲がありません", "라이브러리가 비어 있어 내보낼 곡이 없습니다"}},
+    {"qt.folderExportCancelled", {"已取消文件夹导出", "已取消資料夾匯出", "Folder export cancelled", "フォルダ書き出しをキャンセルしました", "폴더 내보내기 취소됨"}},
+    {"qt.cannotCreateFolder", {"无法创建导出文件夹", "無法建立匯出資料夾", "Cannot create export folder", "書き出しフォルダを作成できません", "내보내기 폴더를 만들 수 없습니다"}},
+    {"qt.exportedFolder", {"已导出到文件夹（%1 个文件）", "已匯出到資料夾（%1 個檔案）", "Exported to folder (%1 files)", "フォルダへ書き出しました（%1 件）", "폴더로 내보냈습니다 (%1개 파일)"}},
+    {"qt.templateNameEmpty", {"模板名为空", "範本名為空", "Template name is empty", "テンプレート名が空です", "템플릿 이름이 비어 있습니다"}},
+    {"qt.templateSaved", {"已保存样式模板：%1", "已儲存樣式範本：%1", "Style template saved: %1", "スタイルテンプレートを保存：%1", "스타일 템플릿 저장: %1"}},
+    {"qt.templateApplied", {"已应用样式模板：%1", "已套用樣式範本：%1", "Style template applied: %1", "スタイルテンプレートを適用：%1", "스타일 템플릿 적용: %1"}},
+    {"qt.templateNotFound", {"找不到样式模板", "找不到樣式範本", "Style template not found", "スタイルテンプレートが見つかりません", "스타일 템플릿을 찾을 수 없습니다"}},
+    {"qt.charFormatApplied", {"逐字格式已应用", "逐字格式已套用", "Per-character format applied", "文字単位の書式を適用しました", "글자별 서식 적용됨"}},
+    {"qt.charFormatFailed", {"逐字格式应用失败（段/行/区间无效）", "逐字格式套用失敗（段/行/區間無效）", "Per-character format failed (invalid section/line/range)", "文字単位の書式に失敗（段落/行/範囲が無効）", "글자별 서식 실패 (단락/행/범위 무효)"}},
+    {"qt.lineFormatApplied", {"逐句格式已应用", "逐句格式已套用", "Per-line format applied", "行単位の書式を適用しました", "행별 서식 적용됨"}},
+    {"qt.lineFormatFailed", {"逐句格式应用失败（段/行无效）", "逐句格式套用失敗（段/行無效）", "Per-line format failed (invalid section/line)", "行単位の書式に失敗（段落/行が無効）", "행별 서식 실패 (단락/행 무효)"}},
+    {"qt.appliedTheme", {"已应用主题 %1", "已套用主題 %1", "Theme applied: %1", "テーマを適用：%1", "테마 적용: %1"}},
+    {"qt.updateCheck", {"更新检查：%1", "更新檢查：%1", "Update check: %1", "アップデート確認：%1", "업데이트 확인: %1"}},
+    {"qt.updateLatest", {"已是最新或未配置线路", "已是最新或未設定線路", "Up to date or route not configured", "最新版、または回線未設定", "최신 버전이거나 회선 미설정"}},
+    {"qt.feedbackReady", {"意见反馈入口已就绪（骨架，未发送）", "意見回饋入口已就緒（骨架，未傳送）", "Feedback entry ready (skeleton, not sent)", "フィードバック入口準備完了（骨格、未送信）", "의견 보내기 입구 준비됨 (골격, 미전송)"}},
+    {"qt.previewFitOk", {"整块入画布 ✓（块高 %1 / 可用 %2）", "整塊入畫布 ✓（塊高 %1 / 可用 %2）", "Block fits canvas ✓ (height %1 / available %2)", "ブロックがキャンバス内 ✓（高さ %1 / 利用可能 %2）", "블록이 캔버스 안에 들어감 ✓ (높이 %1 / 사용 가능 %2)"}},
+    {"qt.previewFitShrink", {"整块超出画布，已自动缩字号到 %1", "整塊超出畫布，已自動縮字號到 %1", "Block exceeds canvas; font auto-shrunk to %1", "ブロックがキャンバス超過、フォントを %1 に自動縮小", "블록이 캔버스 초과, 글자 크기 %1로 자동 축소"}},
+    {"qt.decoInfo", {"；装饰臂长 %1 线宽 %2 间距 %3（随字号）", "；裝飾臂長 %1 線寬 %2 間距 %3（隨字號）", "; decoration arm %1, line %2, gap %3 (scales with size)", "；装飾アーム %1、線幅 %2、間隔 %3（サイズ連動）", "; 장식 팔 %1, 선 굵기 %2, 간격 %3 (크기 연동)"}},
+};
+
+const Entry* findEntry(const QString& key) {
+  for (const auto& e : kEntries)
+    if (key == QLatin1String(e.key)) return &e;
+  return nullptr;
+}
+QString renderTemplate(QString tpl, const QStringList& args) {
+  for (int i = 0; i < args.size(); ++i)
+    tpl.replace(QStringLiteral("%%1").arg(i + 1), args[i]);
+  return tpl;
+}
+}  // namespace
+
+int supplementCount() {
+  return static_cast<int>(sizeof(kEntries) / sizeof(kEntries[0]));
+}
+bool has(const QString& key) { return findEntry(key) != nullptr; }
+
+QString text(const QString& key, lyriccore::UiLang lang) {
+  // core 表优先（Electron 对齐文案），补充表兜底 Qt 独有文案。
+  const std::string core = lyriccore::uiText(key.toStdString(), lang);
+  if (core != key.toStdString()) return QString::fromUtf8(core);
+  if (const Entry* e = findEntry(key))
+    return QString::fromUtf8(e->texts[static_cast<size_t>(lang)]);
+  return key;
+}
+
+QString dynamic(const QString& zhText, lyriccore::UiLang lang,
+                lyriccore::DynamicChannel channel) {
+  if (lang == lyriccore::UiLang::ZhCN || zhText.isEmpty()) return zhText;
+  // 1) core 动态模板（FIXB2/TRILANG 336 条）优先，变量原样保留。
+  const auto r = lyriccore::translateDynamic(
+      zhText.toUtf8().toStdString(), lang, channel);
+  if (r.hit) return QString::fromUtf8(r.text);
+  // 2) 补充表 zh 模板匹配：%1/%2 占位转捕获组，整句锚定。
+  for (const auto& e : kEntries) {
+    const QString zh = QString::fromUtf8(e.texts[0]);
+    if (!zh.contains(QLatin1Char('%'))) {
+      if (zh == zhText)
+        return QString::fromUtf8(e.texts[static_cast<size_t>(lang)]);
+      continue;
+    }
+    QString pattern = QRegularExpression::escape(zh);
+    pattern.replace(QStringLiteral("\\%1"), QStringLiteral("(.+)"));
+    pattern.replace(QStringLiteral("\\%2"), QStringLiteral("(.+)"));
+    pattern.replace(QStringLiteral("\\%3"), QStringLiteral("(.+)"));
+    const QRegularExpression re(QStringLiteral("^") + pattern +
+                                QStringLiteral("$"),
+                                QRegularExpression::DotMatchesEverythingOption);
+    const auto m = re.match(zhText);
+    if (!m.hasMatch()) continue;
+    QStringList args;
+    for (int i = 1; i <= m.lastCapturedIndex(); ++i) args << m.captured(i);
+    return renderTemplate(
+        QString::fromUtf8(e.texts[static_cast<size_t>(lang)]), args);
+  }
+  return zhText;  // 未命中原样返回（与 core 语义一致，不改写未知文本）
+}
+}  // namespace qti18n
+
