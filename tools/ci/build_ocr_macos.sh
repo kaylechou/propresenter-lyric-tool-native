@@ -116,7 +116,15 @@ build_arch() {  # arch
     # Cross slice: tell CMake the target processor so arch-keyed
     # feature defaults (libpng NEON/SSE etc.) follow the slice,
     # not the arm64 host.
-    cross+=(-DCMAKE_SYSTEM_PROCESSOR="$arch")
+    # -DCMAKE_SYSTEM_PROCESSOR alone is overwritten by CMake's
+    # Darwin platform init from the arm64 host (tesseract then
+    # enables NEON for the x86_64 slice and fails to link);
+    # a toolchain file is the supported way to pin it.
+    cat > "$WORK/toolchain-$arch.cmake" <<EOF
+set(CMAKE_SYSTEM_NAME Darwin)
+set(CMAKE_SYSTEM_PROCESSOR $arch)
+EOF
+    cross+=(-DCMAKE_TOOLCHAIN_FILE="$WORK/toolchain-$arch.cmake")
     # Xcode 16 SDK math.h declares _Float16 functions unguarded;
     # x86_64 clang rejects them without F16C enabled (libwebp
     # sharpyuv_csp.c, CI run 49755301802). F16C is Ivy Bridge+.
