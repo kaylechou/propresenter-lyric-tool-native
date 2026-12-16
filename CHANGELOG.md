@@ -1,6 +1,15 @@
 # CHANGELOG
 
 ## 0.1.0-dev（2026-12-16，未发版）
+- [ocr-ci] OCR 随包进 CI 双绿（2026-12-16，run 49770991743）：
+  Win 官方 tesseract 5.5.3 安装包解压 + PE 导入闭包剪 DLL
+  （55→33，ocr 未压缩 55,317,868 B；zip 45,784,125 B、NSIS
+  35,301,230 B）；Mac 钉版源码逐架构静态构建+lipo universal
+  （ocr 未压缩 19,375,114 B、zip 38,302,608 B）；tessdata_fast
+  chi_sim+eng 钉 commit、许可随包；包校验断言 ocr 非空/路径/
+  执行位/签名，包内副本真 OCR 读 HELLO。artifact：Win
+  80,831,009 B、Mac 38,161,313 B。未验：Win/Mac 真机安装与
+  真实歌谱 OCR、Mac Intel 切片实跑。
 - [clean] 清理逐行管线性能优化（2026-12-16）：依据 perf-stability
   基准（12000 行 cleanLyrics 约 1.06s、约 90–115µs/行线性高常数）与
   gprof profile（vector 重分配 29%、lowerU 整行拷贝小写 21%、

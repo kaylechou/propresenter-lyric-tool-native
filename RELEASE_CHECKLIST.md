@@ -83,18 +83,18 @@
   **已备**（app/mainwindow_import.cpp 导入与 OCR 状态均走随包解析）。
 - [ ] Win ocr/tesseract.exe + DLL + tessdata 入包：CI 已接线
   （[ocr-ci] 2026-12-16，官方 tesseract 5.5.3 安装包解压，
-  语言包 chi_sim + eng），**待 CI 首跑** + **待真机**装包实测。
+  语言包 chi_sim + eng），**CI 已双绿（run 49770991743）** + **待真机**装包实测。
 - [ ] Mac Contents/Resources/ocr/bin/tesseract 入包：CI 已接线
   （钉版源码逐架构静态构建 universal arm64+x86_64，无 dylib/rpath；
   执行位保留、ad-hoc 签名后 macdeployqt 封存），
-  **待 CI 首跑** + **待真机**（含 Intel 切片实跑；Mac gif OCR
+  **CI 已双绿（run 49770991743）** + **待真机**（含 Intel 切片实跑；Mac gif OCR
   不支持，见 OCR_PACKAGING.md）。
 - [x] tesseract 来源、版本定版，LICENSE 随包：**已备**（CI 接线）。
   tesseract 5.5.3、leptonica 1.87.0、tessdata_fast 钉 commit
   8741641…；LICENSE-tesseract/leptonica/tessdata 必备抓取，
-  语言包 sha256 待 CI 首跑日志回填 OCR_PACKAGING.md。
+  语言包 sha256 已在 CI 日志记录（chi_sim 2,469,156 B、eng 4,113,088 B）。
   ocr/ 由 CI 生成、已 gitignore，不入仓。
-- [ ] CI OCR 冒烟全绿（--version/--list-langs/HELLO 真识别，
+- [x] CI OCR 冒烟全绿（run 49770991743 双绿，包内副本读 HELLO）（--version/--list-langs/HELLO 真识别，
   源码树与解压包内各一遍，体积打印）：**待 CI 首跑**。
 - [ ] 繁体/日韩语言包是否扩包：**待用户决定**。现只带 chi_sim+eng。
 - [ ] 真实歌谱图片、真实 PDF（Word/WPS/Chrome 导出）识别：**待真机**。

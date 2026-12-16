@@ -2,8 +2,12 @@
 
 状态：路径解析与降级已落地为代码 + 单测，app 层已切换随包优先
 （`app/mainwindow_import.cpp` 以 `applicationDirPath` 调
-`makeTesseractEngine`）；**CI 随包生成已接线（2026-12-16，
-[ocr-ci]），待 CI 首跑 + Win/Mac 真机实测**（见未验证项）。
+`makeTesseractEngine`）；**CI 随包生成已双绿（2026-12-16，[ocr-ci]，run 49770991743：
+Win/Mac artifact 内置 tesseract 5.5.3+chi_sim/eng，包内副本真 OCR
+读出 HELLO、Mac ocr/bin/tesseract 双架构 x86_64+arm64；Win zip
+45,784,125 B、NSIS 35,301,230 B、ocr 未压缩 55,317,868 B；Mac
+zip 38,302,608 B、ocr 未压缩 19,375,114 B），待 Win/Mac 真机实测**
+（见未验证项）。
 `ocr/` 由 CI 按钉版生成、已 gitignore，**二进制与语言包不入仓**。
 
 代码：`core/include/lyriccore/import.hpp` 的 `resolveTesseract` /
@@ -56,7 +60,7 @@ Linux/开发机同 macOS 布局（`ocr/bin` + `ocr/lib` + `ocr/tessdata`），
 Mac 传 `Contents/Resources`；传 `Contents/MacOS` 也认（代码词法去
 末段再拼 `Resources/ocr`，不依赖 `../` 遍历）。
 
-## CI 生成（钉版，[ocr-ci] 2026-12-16 接线，待首跑）
+## CI 生成（钉版，[ocr-ci] 2026-12-16 接线并双绿，run 49770991743）
 
 钉版集中在 workflow `env.OCR_*`，改版同步改本文；`ocr/` 缓存 key
 含 workflow 与脚本哈希，改钉版自动失效旧缓存。生成在 CMake
