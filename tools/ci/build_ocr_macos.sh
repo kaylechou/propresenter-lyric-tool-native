@@ -153,7 +153,10 @@ s = open(path).read()
 inject = ("include(CMakeFindDependencyMacro)\n"
           "find_dependency(ZLIB)\n"
           "find_dependency(JPEG)\n"
-          "find_dependency(CMath)\n")
+          "find_dependency(CMath)\n"
+          "find_dependency(WebP CONFIG)\n"
+          "find_dependency(PNG CONFIG)\n"
+          "find_dependency(Tiff CONFIG)\n")
 marker = "include(${CMAKE_CURRENT_LIST_DIR}/LeptonicaTargets.cmake)"
 assert marker in s and "find_dependency(ZLIB)" not in s
 open(path, "w").write(s.replace(marker, inject + marker))
