@@ -13,7 +13,7 @@ permissions:
 
 concurrency:
   group: build-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false  # 首跑 Mac job 被取消过，保完整结果
 
 env:
   QT_VERSION: "6.8.3"   # 与本机已验版本一致（NOTES.md），升级先本地验再改这里

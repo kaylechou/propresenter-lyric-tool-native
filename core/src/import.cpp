@@ -598,11 +598,16 @@ OcrResolution resolveTesseract(const std::string& appDir,
                                const std::string& pathEnv,
                                OcrPlatform platform,
                                const std::string& languages) {
+  // Windows 调用方常传反斜杠路径（fs::path::string/applicationDirPath），
+  // 统一成 '/' 再做词法拼接（Windows API 接受 '/'；CI Win 实证）。
+  std::string appDirN = appDir, pathEnvN = pathEnv;
+  std::replace(appDirN.begin(), appDirN.end(), '\\', '/');
+  std::replace(pathEnvN.begin(), pathEnvN.end(), '\\', '/');
   OcrResolution r;
   // 1) 随包：exe 在且语言包齐全才算 usable；缺包先记下，继续试 PATH 救援。
   OcrResolution bundledIncomplete;
   bool haveBundledIncomplete = false;
-  for (const BundleCandidate& cand : bundleCandidates(appDir, platform)) {
+  for (const BundleCandidate& cand : bundleCandidates(appDirN, platform)) {
     if (!fileExecutable(cand.exePath)) continue;
     std::vector<std::string> missing =
         missingOcrLanguages(cand.tessdataDir, languages);
@@ -626,7 +631,7 @@ OcrResolution resolveTesseract(const std::string& appDir,
     }
   }
   // 2) 系统 PATH：语言包由系统引擎自带，不预检、不传 --tessdata-dir。
-  std::string sysExe = findInPathEnv(pathEnv, platform);
+  std::string sysExe = findInPathEnv(pathEnvN, platform);
   if (!sysExe.empty()) {
     r.found = r.usable = true;
     r.source = OcrEngineSource::SystemPath;
