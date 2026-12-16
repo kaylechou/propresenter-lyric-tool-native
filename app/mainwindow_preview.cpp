@@ -42,6 +42,19 @@ connect(zoomSpin, &QSpinBox::valueChanged, this, [this](int v){
   previewDetail_->setFont(f); });
 pvRow->addWidget(prevBtn); pvRow->addWidget(nextBtn); pvRow->addWidget(zoomSpin);
 pl->addLayout(pvRow);
+// 画布屏幕设置入口（首次向导之后在此改；改后预览/导出按新画布重算）
+auto* canvasRow = new QHBoxLayout();
+canvasLabel_ = new QLabel(page);
+canvasLabel_->setObjectName("canvasSizeLabel");
+auto* canvasBtn = new QPushButton(QStringLiteral("画布屏幕设置…"), page);
+canvasBtn->setObjectName("canvasSettingsBtn");
+connect(canvasBtn, &QPushButton::clicked, this,
+        [this]{ openCanvasSettings(); });
+canvasRow->addWidget(canvasLabel_);
+canvasRow->addWidget(canvasBtn);
+canvasRow->addStretch();
+pl->addLayout(canvasRow);
+refreshCanvasUi();
 connect(preview_, &QListWidget::currentRowChanged, this, [this](int row){ selectPreviewPage(row); });
 return page;
 }
@@ -147,12 +160,15 @@ const bool en = englishCheck_ && englishCheck_->isChecked();
 // 与 .pro 同一几何（补丁 B）：歌名页基准 110/92 随 zhBaseSize、
 // 拼音/英文显式基准、逐字最大倍率进 fitBlock 自动缩整页字号。
 const int nLines = static_cast<int>(page.lines.size());
+// 画布随输出屏幕：字号/间隙按 s=canvasH/720 缩放，与 .pro 同一几何。
+const double canvasH = canvas_.height;
+const double s = lyriccore::canvasScaleH(canvasH);
 auto m = page.isTitlePage
-    ? lyriccore::fitBlock(720, nLines,
-          (nLines <= 1 ? 110.0 : 92.0) * zhBaseSize_ / 84.0,
-          pinyinCheck_->isChecked(), en, 26.0, 36.0, 48.0,
+    ? lyriccore::fitBlock(canvasH, nLines,
+          (nLines <= 1 ? 110.0 : 92.0) * s * zhBaseSize_ / 84.0,
+          pinyinCheck_->isChecked(), en, 26.0, 36.0 * s, 48.0 * s,
           lyriccore::maxCharSizeScale(page))
-    : lyriccore::fitBlock(720, nLines, zhBaseSize_,
+    : lyriccore::fitBlock(canvasH, nLines, zhBaseSize_ * s,
           pinyinCheck_->isChecked(), en, 26.0, 0.0, 0.0,
           lyriccore::maxCharSizeScale(page));
 double textW = 0;
@@ -171,9 +187,9 @@ for (size_t i = 0; i < page.lines.size(); ++i) {
   }
   textW = std::max(textW, w * m.zhSize);
 }
-auto deco = lyriccore::fitDecorationCentered(decoration_, 1280, 720,
-  (720 - m.totalHeight) / 2, m.totalHeight, m.totalHeight, m.zhSize,
-  textW).geometry;
+auto deco = lyriccore::fitDecorationCentered(decoration_, canvas_.width,
+  canvasH, (canvasH - m.totalHeight) / 2, m.totalHeight, m.totalHeight,
+  m.zhSize, textW).geometry;
 decoArgs_ = decoration_ == lyriccore::DecorationKind::None
     ? QStringList()
     : QStringList{QString::number(deco.arm, 'f', 0),
@@ -182,7 +198,7 @@ decoArgs_ = decoration_ == lyriccore::DecorationKind::None
 if (m.fitsCanvas) {
   previewFitKey_ = QStringLiteral("qt.previewFitOk");
   previewFitArgs_ = {QString::number(m.totalHeight, 'f', 0),
-                     QString::number(720 * 0.92, 'f', 0)};
+                     QString::number(canvasH * 0.92, 'f', 0)};
 } else {
   previewFitKey_ = QStringLiteral("qt.previewFitShrink");
   previewFitArgs_ = {QString::number(m.zhSize, 'f', 0)};

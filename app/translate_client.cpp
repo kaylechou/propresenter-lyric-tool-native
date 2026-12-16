@@ -11,34 +11,14 @@
 #include <QNetworkAccessManager>
 #include <QNetworkReply>
 #include <QTimer>
+#include <QUrlQuery>
 
 Q_LOGGING_CATEGORY(lcTranslate, "lyric.translate")
 
 namespace {
 
-// 语言名表：照 Electron 版 AI_LANG_NAMES（index.html 约 19626 行）。
 QString langNameFor(const QString& code) {
-  static const QHash<QString, QString> kNames = {
-      {QStringLiteral("en"), QStringLiteral("English")},
-      {QStringLiteral("ja"), QStringLiteral("日本語")},
-      {QStringLiteral("ko"), QStringLiteral("한국어")},
-      {QStringLiteral("zh-TW"), QStringLiteral("繁體中文")},
-      {QStringLiteral("zh-CN"), QStringLiteral("简体中文")},
-      {QStringLiteral("es"), QStringLiteral("Español")},
-      {QStringLiteral("fr"), QStringLiteral("Français")},
-      {QStringLiteral("de"), QStringLiteral("Deutsch")},
-      {QStringLiteral("ru"), QStringLiteral("Русский")},
-      {QStringLiteral("pt"), QStringLiteral("Português")},
-      {QStringLiteral("it"), QStringLiteral("Italiano")},
-      {QStringLiteral("ar"), QStringLiteral("العربية")},
-      {QStringLiteral("he"), QStringLiteral("עברית")},
-      {QStringLiteral("el"), QStringLiteral("Ελληνικά")},
-  };
-  return kNames.value(code, code);
-}
-
-QString legName(bool useFallback) {
-  return useFallback ? QStringLiteral("备用线路") : QStringLiteral("直连");
+  return TranslateClient::targetLangName(code);
 }
 
 }  // namespace
@@ -60,8 +40,40 @@ TranslateClient::TranslateClient(QObject* parent)
 TranslateClient::~TranslateClient() = default;
 
 void TranslateClient::setRequestBuilder(RequestBuilder builder) {
+  customBuilder_ = static_cast<bool>(builder);
   builder_ = builder ? std::move(builder)
                      : RequestBuilder(&TranslateClient::defaultBuildRequest);
+}
+
+// 目标语言集单一来源：照 Electron AI_LANG_NAMES（index.html 约
+// 19626 行，translate_client.hpp 文件头核实记录）14 种。
+QVector<std::pair<QString, QString>> TranslateClient::targetLanguages() {
+  return {
+      {QStringLiteral("en"), QStringLiteral("English")},
+      {QStringLiteral("ja"), QStringLiteral("日本語")},
+      {QStringLiteral("ko"), QStringLiteral("한국어")},
+      {QStringLiteral("zh-TW"), QStringLiteral("繁體中文")},
+      {QStringLiteral("zh-CN"), QStringLiteral("简体中文")},
+      {QStringLiteral("es"), QStringLiteral("Español")},
+      {QStringLiteral("fr"), QStringLiteral("Français")},
+      {QStringLiteral("de"), QStringLiteral("Deutsch")},
+      {QStringLiteral("ru"), QStringLiteral("Русский")},
+      {QStringLiteral("pt"), QStringLiteral("Português")},
+      {QStringLiteral("it"), QStringLiteral("Italiano")},
+      {QStringLiteral("ar"), QStringLiteral("العربية")},
+      {QStringLiteral("he"), QStringLiteral("עברית")},
+      {QStringLiteral("el"), QStringLiteral("Ελληνικά")},
+  };
+}
+bool TranslateClient::isSupportedTargetLang(const QString& code) {
+  for (const auto& kv : targetLanguages())
+    if (kv.first == code) return true;
+  return false;
+}
+QString TranslateClient::targetLangName(const QString& code) {
+  for (const auto& kv : targetLanguages())
+    if (kv.first == code) return kv.second;
+  return code;
 }
 
 void TranslateClient::setResponseParser(ResponseParser parser) {
@@ -86,42 +98,69 @@ void TranslateClient::translate(const QString& text,
     failAsync(QStringLiteral("未指定目标语言，翻译未进行。"));
     return;
   }
-  if (!config_.directBaseUrl.isValid() ||
-      config_.directBaseUrl.scheme().isEmpty()) {
-    failAsync(QStringLiteral(
-        "翻译接口未配置（缺少直连地址），已跳过翻译，预览和导出仍是原文。"));
-    return;
-  }
-  if (config_.requiresApiKey && config_.apiKey.trimmed().isEmpty()) {
-    // 优雅降级：不发请求、不死等。Electron 版无密钥时改走机器翻译，
-    // 本骨架只报未配置，由调用方决定降级方式。
-    qCInfo(lcTranslate) << "translate skipped: api key not configured, lang"
-                        << targetLang << "chars" << text.size();
-    failAsync(QStringLiteral(
-        "翻译密钥未配置，已跳过翻译；请在设置中填写密钥，或改用本地方式。"
-        "预览和导出仍是原文。"));
-    return;
-  }
+  const bool hasDirect = config_.directBaseUrl.isValid() &&
+                         !config_.directBaseUrl.scheme().isEmpty();
+  const bool hasKey = !config_.apiKey.trimmed().isEmpty();
+  const bool aiReady = hasDirect && (!config_.requiresApiKey || hasKey);
   auto job = std::make_shared<Job>();
   job->text = text;
-  job->targetLang = targetLang;
+  job->targetLang = targetLang.trimmed();
   job->timer.start();
-  startLeg(job, /*useFallback=*/false);
+  if (aiReady) {
+    startLeg(job, Leg::AiDirect);
+    return;
+  }
+  if (config_.allowMachineFallback) {
+    // 优雅降级：无密钥/未注入 AI 地址时走无密钥机翻（Google 直连
+    // 优先、MyMemory 兜底），不死等、不假装 AI 已配置。
+    qCInfo(lcTranslate) << "translate no-key machine route, lang"
+                        << job->targetLang << "chars" << text.size()
+                        << "hasDirect" << hasDirect << "hasKey" << hasKey;
+    startLeg(job, Leg::MachineDirect);
+    return;
+  }
+  qCInfo(lcTranslate) << "translate skipped: api key not configured, lang"
+                      << targetLang << "chars" << text.size();
+  failAsync(QStringLiteral(
+      "翻译密钥未配置，已跳过翻译；请在设置中填写密钥，或改用本地方式。"
+      "预览和导出仍是原文。"));
 }
 
-void TranslateClient::startLeg(const std::shared_ptr<Job>& job,
-                               bool useFallback) {
-  const QUrl base =
-      useFallback ? config_.fallbackBaseUrl : config_.directBaseUrl;
-  BuiltRequest built = builder_(base, job->text, job->targetLang, config_);
+void TranslateClient::startLeg(const std::shared_ptr<Job>& job, Leg leg) {
+  QUrl base;
+  QString legLabel;
+  switch (leg) {
+    case Leg::AiDirect:
+      base = config_.directBaseUrl; legLabel = QStringLiteral("直连"); break;
+    case Leg::AiFallback:
+      base = config_.fallbackBaseUrl;
+      legLabel = QStringLiteral("备用线路"); break;
+    case Leg::MachineDirect:
+      base = config_.machineDirectBaseUrl;
+      legLabel = QStringLiteral("无密钥机翻直连"); break;
+    case Leg::MachineFallback:
+      base = config_.machineFallbackBaseUrl;
+      legLabel = QStringLiteral("无密钥机翻兜底"); break;
+  }
+  BuiltRequest built;
+  if (customBuilder_) {
+    built = builder_(base, job->text, job->targetLang, config_);
+  } else if (leg == Leg::MachineDirect) {
+    built = googleBuildRequest(base, job->text, job->targetLang, config_);
+  } else if (leg == Leg::MachineFallback) {
+    built = myMemoryBuildRequest(base, job->text, job->targetLang, config_);
+  } else {
+    built = defaultBuildRequest(base, job->text, job->targetLang, config_);
+  }
   QNetworkRequest request = built.request;
   request.setTransferTimeout(config_.timeoutMs);
   request.setAttribute(QNetworkRequest::RedirectPolicyAttribute,
                        QNetworkRequest::NoLessSafeRedirectPolicy);
 
-  qCInfo(lcTranslate) << "translate leg" << legName(useFallback) << "host"
-                      << base.host() << "lang" << job->targetLang << "chars"
-                      << job->text.size() << "timeoutMs" << config_.timeoutMs;
+  qCInfo(lcTranslate) << "translate leg" << legLabel << "host"
+                      << built.request.url().host() << "lang"
+                      << job->targetLang << "chars" << job->text.size()
+                      << "timeoutMs" << config_.timeoutMs;
 
   QNetworkReply* reply = built.body.isEmpty()
                              ? nam_->get(request)
@@ -141,13 +180,13 @@ void TranslateClient::startLeg(const std::shared_ptr<Job>& job,
   timer->start(config_.timeoutMs);
 
   connect(reply, &QNetworkReply::finished, this,
-          [this, job, reply, useFallback, timedOut] {
-            onReplyFinished(job, reply, useFallback, *timedOut);
+          [this, job, reply, leg, timedOut] {
+            onReplyFinished(job, reply, leg, *timedOut);
           });
 }
 
 void TranslateClient::onReplyFinished(const std::shared_ptr<Job>& job,
-                                      QNetworkReply* reply, bool useFallback,
+                                      QNetworkReply* reply, Leg leg,
                                       bool timedOut) {
   reply->deleteLater();
   if (job->reply == reply) job->reply = nullptr;
@@ -160,11 +199,17 @@ void TranslateClient::onReplyFinished(const std::shared_ptr<Job>& job,
       reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
   const QNetworkReply::NetworkError netError = reply->error();
   const qint64 elapsed = job->timer.elapsed();
-  const bool hasFallback = !useFallback && config_.fallbackBaseUrl.isValid() &&
-                           !config_.fallbackBaseUrl.scheme().isEmpty() &&
-                           config_.fallbackBaseUrl != config_.directBaseUrl;
+  const bool isFallbackLeg =
+      leg == Leg::AiFallback || leg == Leg::MachineFallback;
+  // 下一腿：AI 直连失败且备用线路基址已注入（默认空）才走备用线路；
+  // 无密钥机翻直连失败走 MyMemory 兜底。明确拒绝在下方先行拦截。
+  const bool hasFallback =
+      (leg == Leg::AiDirect && config_.fallbackBaseUrl.isValid() &&
+       !config_.fallbackBaseUrl.scheme().isEmpty() &&
+       config_.fallbackBaseUrl != config_.directBaseUrl) ||
+      leg == Leg::MachineDirect;
 
-  qCInfo(lcTranslate) << "translate leg" << legName(useFallback) << "done"
+  qCInfo(lcTranslate) << "translate leg" << int(leg) << "done"
                       << "status" << status << "netError" << int(netError)
                       << "timedOut" << timedOut << "elapsedMs" << elapsed;
 
@@ -187,7 +232,8 @@ void TranslateClient::onReplyFinished(const std::shared_ptr<Job>& job,
   if (retryable) {
     if (hasFallback) {
       qCInfo(lcTranslate) << "translate direct failed, switching to fallback";
-      startLeg(job, /*useFallback=*/true);
+      startLeg(job, leg == Leg::MachineDirect ? Leg::MachineFallback
+                                              : Leg::AiFallback);
       return;
     }
     QString reason;
@@ -199,7 +245,7 @@ void TranslateClient::onReplyFinished(const std::shared_ptr<Job>& job,
       reason = QStringLiteral("网络连接失败");
     }
     emit finished(false, QString(),
-                  useFallback
+                  isFallbackLeg
                       ? QStringLiteral("翻译失败：直连与备用线路均未成功（%1），"
                                        "请检查网络后再试；预览和导出仍是原文。")
                             .arg(reason)
@@ -290,6 +336,64 @@ TranslateClient::BuiltRequest TranslateClient::defaultBuildRequest(
   return {request, QJsonDocument(body).toJson(QJsonDocument::Compact)};
 }
 
+// 无密钥机翻直连：Google gtx GET（Electron googleTranslate 形状，
+// index.html 约 17388 行）：client=gtx&sl=auto&tl=<目标>&dt=t&q=<文本>。
+// baseUrl 空用官方地址；注入基址（离线假服务端）时补路径。GET 无 body，
+// 不带密钥头（无密钥线路，密钥绝不发往机翻端点）。
+TranslateClient::BuiltRequest TranslateClient::googleBuildRequest(
+    const QUrl& baseUrl, const QString& text, const QString& targetLang,
+    const Config& /*config*/) {
+  QUrl url = baseUrl.isValid() && !baseUrl.scheme().isEmpty()
+                 ? baseUrl
+                 : QUrl(QStringLiteral(
+                       "https://translate.googleapis.com/translate_a/single"));
+  QString path = url.path();
+  while (path.endsWith(QLatin1Char('/'))) path.chop(1);
+  if (!path.endsWith(QStringLiteral("/translate_a/single"))) {
+    path += QStringLiteral("/translate_a/single");
+  }
+  url.setPath(path);
+  QUrlQuery query;
+  query.addQueryItem(QStringLiteral("client"), QStringLiteral("gtx"));
+  query.addQueryItem(QStringLiteral("sl"), QStringLiteral("auto"));
+  query.addQueryItem(QStringLiteral("tl"), targetLang);
+  query.addQueryItem(QStringLiteral("dt"), QStringLiteral("t"));
+  query.addQueryItem(QStringLiteral("q"), text);
+  url.setQuery(query);
+  QNetworkRequest request(url);
+  request.setHeader(QNetworkRequest::UserAgentHeader,
+                    QStringLiteral("ProPagesToolNative"));
+  return {request, QByteArray()};
+}
+
+// 无密钥机翻兜底：MyMemory GET（Electron mymemoryTranslate 形状，
+// index.html 约 17410 行）：q=<文本>&langpair=<源>|<目标>。源语言
+// MyMemory 不接受 auto，按歌词以中文为主取 zh-CN（目标为简体时
+// 反取 en）；真实接口联调未验，见 CHANGELOG 未验项。
+TranslateClient::BuiltRequest TranslateClient::myMemoryBuildRequest(
+    const QUrl& baseUrl, const QString& text, const QString& targetLang,
+    const Config& /*config*/) {
+  QUrl url = baseUrl.isValid() && !baseUrl.scheme().isEmpty()
+                 ? baseUrl
+                 : QUrl(QStringLiteral("https://api.mymemory.translated.net/get"));
+  QString path = url.path();
+  while (path.endsWith(QLatin1Char('/'))) path.chop(1);
+  if (!path.endsWith(QStringLiteral("/get"))) path += QStringLiteral("/get");
+  url.setPath(path);
+  const QString source = targetLang == QStringLiteral("zh-CN")
+                             ? QStringLiteral("en")
+                             : QStringLiteral("zh-CN");
+  QUrlQuery query;
+  query.addQueryItem(QStringLiteral("q"), text);
+  query.addQueryItem(QStringLiteral("langpair"),
+                     source + QLatin1Char('|') + targetLang);
+  url.setQuery(query);
+  QNetworkRequest request(url);
+  request.setHeader(QNetworkRequest::UserAgentHeader,
+                    QStringLiteral("ProPagesToolNative"));
+  return {request, QByteArray()};
+}
+
 // 默认响应解析：依次兼容已核实的四种形状——
 //   1. OpenAI 兼容：choices[0].message.content（字符串或 [{text}] 数组）
 //   2. Claude：content[].text 拼接
@@ -338,6 +442,16 @@ bool TranslateClient::defaultParseResponse(const QByteArray& body,
       }
     }
     if (out.isEmpty()) {  // MyMemory 形状
+      // MyMemory 配额/拒绝常以 HTTP 200 + responseStatus>=400 返回，
+      // 不能把错误文案当译文填入。
+      const QJsonValue rs = root.value(QStringLiteral("responseStatus"));
+      const int rsCode = rs.isString() ? rs.toString().toInt()
+                                       : static_cast<int>(rs.toDouble());
+      if (rsCode >= 400) {
+        return fail(QStringLiteral("翻译接口拒绝请求（状态 %1），已跳过翻译；"
+                                   "预览和导出仍是原文。")
+                        .arg(rsCode));
+      }
       out = root.value(QStringLiteral("responseData"))
                 .toObject()
                 .value(QStringLiteral("translatedText"))

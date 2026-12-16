@@ -5,6 +5,7 @@
 #include "lyriccore/library.hpp"
 #include "lyriccore/clean.hpp"
 #include "lyriccore/decoration.hpp"
+#include "lyriccore/layout_const.hpp"
 #include "lyriccore/search.hpp"
 #include "lyriccore/char_format.hpp"
 #include "lyriccore/services.hpp"
@@ -15,12 +16,16 @@ class QListWidget;
 class QLabel;
 class QCheckBox;
 class QLineEdit;
+class QPushButton;
 class QComboBox;
 class QSpinBox;
 class QDoubleSpinBox;
 class QTreeWidget;
 class QTreeWidgetItem;
 class TranslateClient;
+class SearchNetClient;
+class QPushButton;
+class QTextEdit;
 class QDialog;
 class QNetworkAccessManager;
 // 前后端连接层：界面只经本类调 core（清理/分页/拼音/导出），core 结果回填预览，
@@ -71,8 +76,23 @@ class MainWindow : public QMainWindow {
   int decorationKind() const { return static_cast<int>(decoration_); }
   QString themeId() const { return themeId_; }
   int themeCount() const;
-  bool translateCurrent();  // 翻译当前歌词行（无密钥优雅降级）
+  bool translateCurrent();  // 按所选目标语言翻译（无密钥走无密钥机翻）
   QString translateStatus() const { return translateStatus_; }
+  // 目标语言（Electron AI_LANG_NAMES 14 种，单一来源 translate_client）
+  QString targetLangCode() const { return targetLang_; }
+  bool setTargetLangCode(const QString& code);  // 非法代码拒绝
+  // 译文呈现与填入：结果先显示在译文区（可编辑），用户点填入才写
+  // Line.translation，原文永不静默覆盖；行数不一致拒绝填入。
+  QString translatedText() const { return lastTranslatedText_; }
+  bool applyTranslationToLines();
+  // 可选 API 密钥：密码框输入、只存 QSettings 独立键
+  // tqQtTranslateApiKey（不进 settings snapshot/KV 白名单、不回显）；
+  // hasTranslateApiKey 只报有无，永不返回明文给界面/日志。
+  bool hasTranslateApiKey() const { return !translateApiKey_.isEmpty(); }
+  bool saveTranslateApiKey(const QString& key);  // 空=清除
+  // 备用线路基址注入点（env LYRICTOOL_TRANSLATE_BACKUP_API 优先，
+  // 其次 QSettings tqQtTranslateBackupApi；默认空，生产路由未定案不填）
+  QString translateBackupBase() const;
   // 歌名页跟随整首最长行规则（默认一致，可选不一致）
   void setTitleFollowsSongRule(bool on);
   bool titleFollowsSongRule() const { return titleFollows_; }
@@ -89,9 +109,23 @@ class MainWindow : public QMainWindow {
   bool runSearch(const QString& title, const QString& artist);
   void applySearchOutcome(const lyriccore::SearchOutcome& outcome);
   QString searchHintText() const { return searchHint_; }
+  // 搜索结果呈现（只推荐不覆盖：点选才填入输入框）
+  int searchCandidateCount() const {
+    return static_cast<int>(lastSearchOutcome_.candidates.size());
+  }
+  QString searchRecommendText() const;
+  bool applySearchCandidate(int idx);       // 填入所选候选正文
+  bool applySearchRecommendation();         // 填入共识推荐文本
+  bool requestSearchPause();                // 接 core 状态机（阶段边界）
+  bool requestSearchStop();
+  bool resumeSearch();                      // 暂停后继续
+  lyriccore::SearchState searchState() const { return searchClient_.state(); }
   void setTranslateEndpoints(const QString& directUrl,
                              const QString& fallbackUrl,
                              const QString& apiKey, const QString& model);
+  // 无密钥机翻两腿基址注入（离线测试假服务端；空=官方地址）
+  void setTranslateMachineEndpoints(const QString& directUrl,
+                                    const QString& fallbackUrl);
   QString ocrStatusText() const;  // OCR 随包解析状态/降级文案
   // 帮助菜单：检查更新（异步直连优先/备用线路兜底）+ 意见反馈
   // （对话框收集后打开 GitHub Issue 预填页，app 内无 token 不直发）。
@@ -129,6 +163,18 @@ class MainWindow : public QMainWindow {
                               const QString& colorHex, bool bold);
   QString charFormatSummary() const;
   // 设置持久化（QSettings+本地 JSON，键名照 Electron，见 settings core）
+  // 画布屏幕（2026-12-16 首次设置向导）：无 tqQtCanvasW/H 记录时
+  // maybeShowCanvasSetup 弹向导选输出屏幕；已设置不弹，之后经分页
+  // 预览页「画布屏幕设置」改。改后预览/分页校验/装饰/四导出
+  // （.txt 不涉尺寸）全按所选画布重算，字号按画布高缩放。
+  bool setCanvasSize(int width, int height);  // 非法宽高拒绝、不改动
+  int canvasWidth() const { return canvas_.width; }
+  int canvasHeight() const { return canvas_.height; }
+  bool canvasConfigured() const { return canvasConfigured_; }
+  bool needsCanvasSetup() const { return !canvasConfigured_; }
+  QDialog* createCanvasSetupDialog();  // 调用方持有；测试只构造/点选
+  bool maybeShowCanvasSetup();  // 未设置才弹（模态），返回是否已设置
+  void openCanvasSettings();    // 设置入口：无条件弹同一对话框
   void setSettingsDir(const QString& dirPath);
   bool saveSettingsNow();
   bool loadSettingsNow();
@@ -189,6 +235,17 @@ class MainWindow : public QMainWindow {
   QCheckBox* titleFollowCheck_ = nullptr;
   bool titleFollows_ = true;
   lyriccore::SearchClient searchClient_;
+  SearchNetClient* searchNet_ = nullptr;  // 真实 transport（默认直连四引擎）
+  QListWidget* searchResults_ = nullptr;
+  QTextEdit* searchRecommend_ = nullptr;
+  QLabel* searchRecommendTitle_ = nullptr;
+  QPushButton* searchStopBtn_ = nullptr;
+  QPushButton* searchPauseBtn_ = nullptr;
+  QPushButton* searchApplyBtn_ = nullptr;
+  QPushButton* searchApplyRecBtn_ = nullptr;
+  lyriccore::SearchOutcome lastSearchOutcome_;
+  bool searchRunning_ = false;  // 同步 transport 嵌套事件循环防重入
+  void refreshSearchUi();       // 结果列表/共识高亮/按钮状态按 outcome 刷新
   // ---- 校对模块（六开关）----
   QCheckBox* optNotation_ = nullptr; QCheckBox* optChords_ = nullptr;
   QCheckBox* optEdges_ = nullptr; QCheckBox* optSpaces_ = nullptr;
@@ -219,8 +276,28 @@ class MainWindow : public QMainWindow {
   std::vector<lyriccore::SectionStyleTemplate> templates_;
   // ---- 翻译·拼音模块 ----
   QCheckBox* englishCheck_ = nullptr;
+  QComboBox* targetLangCombo_ = nullptr;
+  QPlainTextEdit* translateResult_ = nullptr;
+  QLineEdit* translateApiKeyEdit_ = nullptr;
+  QLabel* translateKeyState_ = nullptr;
+  QPushButton* translateBtn_ = nullptr;
+  QPushButton* applyTranslationBtn_ = nullptr;
   QString targetLang_ = QStringLiteral("en");
+  QString pendingTargetLang_;       // 在途请求的目标语言（填入时判大写）
+  QString lastTranslatedText_;      // 最近一次译文（与译文区同步）
+  bool translateInFlight_ = false;
+  QString translateApiKey_;         // 内存镜像；落盘只走独立 QSettings 键
+  bool translateKeyLoaded_ = false;
+  QString translateDirectUrl_;      // AI 端点注入（空=未注入，走机翻）
+  QString translateFallbackUrl_;    // 注入的备用线路基址（默认空）
+  QString translateModel_;
+  QString translateMachineDirectUrl_;
+  QString translateMachineFallbackUrl_;
   TranslateClient* translateClient_ = nullptr;
+  void ensureTranslateClient();
+  void loadTranslateApiKeyOnce();
+  void refreshTranslateKeyState();
+  QString translateSettingsIniPath() const;
   // ---- 分页预览模块 ----
   QListWidget* preview_ = nullptr;
   QLabel* previewDetail_ = nullptr;
@@ -242,6 +319,10 @@ class MainWindow : public QMainWindow {
   bool updateInFlight_ = false;
   QString updateBackupApiBase() const;  // env 优先，其次 QSettings，空=无
   void startUpdateLeg(const lyriccore::UpdateConfig& cfg, bool useBackup);
-  // ---- 设置持久化 ----
+  // ---- 设置持久化 + 画布屏幕 ----
   QString settingsDir_;
+  lyriccore::CanvasSize canvas_{};  // 默认 1280x720 占位，未设置时不落盘
+  bool canvasConfigured_ = false;
+  QLabel* canvasLabel_ = nullptr;
+  void refreshCanvasUi();
 };

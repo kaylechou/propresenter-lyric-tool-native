@@ -1,6 +1,114 @@
 # CHANGELOG
 
-## 0.1.0-dev（2026-12-16，未发版）
+## 0.1.0（2026-12-16，pre-release 测试版；D3 正式号段待用户另定）
+- [release] Phase 0–5 全部完成发布 0.1.0 pre-release：Win NSIS+便携、Mac universal zip 挂本仓库 Releases；发版前全量 ctest 20/20；四语使用说明补齐；首启画布向导、搜索/翻译真实接线。真机项（ProPresenter/Win/Mac 安装）如实标待验，见 RELEASE_NOTES_0.1.0.md。
+- [search] 搜索真实 transport 接线（2026-12-16）：依据
+  ARCHITECTURE §6/§9（直连优先、备用线路兜底、401/403 不回退、
+  生产端点不写死）与 SEARCH_ALIGN 四态口径；URL 照中转 worker
+  ENGINES（worker.js L335-350）+ Electron 直连（index.html
+  L5860/L5940），查询加「 歌词」，浏览器头照 BROWSER_HEADERS
+  （worker.js L53-66）。新增 app/search_client.hpp/.cpp
+  （Qt Network 同步 transport：完整浏览器头、15s 整腿超时、
+  重定向、charset/GB18030 解码；响应喂 core parseSearchHtml
+  四态，Blocked 记 restricted、干净 Empty 不算受限；备用线路
+  注入点默认空，可经环境变量 LYRICTOOL_SEARCH_BACKUP_BASE /
+  QSettings tqQtSearchBackupBase 注入基址，形状
+  {base}/web?q=&engine= JSON，绝不写死生产端点）。
+  界面（mainwindow_import）：默认注入真实 transport；结果列表
+  （来源/标题/片段，推荐加 ★）、共识高亮推荐（csRec 文案+
+  lineMarks 待核对行高亮，只推荐不覆盖）、填入所选/填入推荐
+  （无正文候选不拿片段冒充）、停止/暂停/继续接 core 状态机
+  （wmSearch* 文案，阶段边界生效）；受限提示沿既有口径
+  （候选<3 且受限才提示）。i18n_bind 新增 7 条 qt.search* 五语。
+  测试：新增 tests/test_search_net.cpp（标签 search/connection；
+  本地假服务端验直连解析/浏览器头/5xx 走备用/401 不回退、
+  四态映射、界面呈现与暂停/继续/停止；真实冒烟经
+  LYRICTOOL_SEARCH_SMOKE=1 开关、默认跳过不进 CI）。
+  独立构建目录 build-searchnet，ctest -L 'search|connection'
+  4/4（connection/translate/search_net/search）。
+  本机直连冒烟两轮（查询「如鹿切慕溪水 赞美之泉 歌词」）：
+  百度 200/8 条→200/0 条（不稳定，第二轮空结果未判受限）；
+  Bing 首轮 302 后 15s 超时→第二轮 200/10 条但首条无关
+  （机房 IP 软拦，同中转注释预判）；DuckDuckGo 两轮 200/5 条
+  相关结果；Google 两轮 200 受限（拦截页，0 条）。
+  未验：Win/Mac 真机、住宅 IP 下 Bing/百度稳定性、备用线路
+  真实端点（默认空、生产路由未定案）、候选正文抓取
+  （needsFetch 点开抓正文未接）、共识在真实候选（无正文）下
+  的推荐呈现。未推 GitHub、未发 TG、未动生产路由。
+- [canvas] 首次使用设置画布屏幕（2026-12-16 用户追加）：无画布
+  记录（tqQtCanvasW/H）时首启弹向导选输出屏幕——预设 1280×720/
+  1920×1080/2560×1440/3840×2160/1024×768(4:3) + 自定义宽高
+  （宽 320–7680、高 240–7680、宽高比 1:4–4:1 校验，不合理不关
+  对话框）；说明画布跟输出屏幕走、字号按画布高缩放（代码实际
+  基准歌词 84@720、126@1080，文案数字由 zhBaseSize 现算）。
+  选择即落盘 settings.ini，已有记录不弹；之后在分页预览页
+  「画布屏幕设置」改（同一对话框）。core 单一来源
+  layout_const（CanvasSize/预设/校验/parse/format/缩放）+
+  settings 键与 KV helper（同步 Settings.canvasSize）+
+  ProOptions/PptxOptions.setCanvas。预览整块校验/装饰、歌库
+  文件夹导出、.pro 画布与字号、.pptx 比例、.proTheme 画布与
+  生效字号全按所选画布重算（此前 app 导出/预览写死 1280×720，
+  core 本已参数化）；.txt 不涉尺寸、三档一致。main 启动接
+  loadSettingsNow + maybeShowCanvasSetup。五语文案 14 键进
+  i18n_bind 补充表、按钮/当前画布标签随语言重译。新增
+  tests/test_canvas.cpp（标签 canvas）：首启弹出/选择保存/
+  已有不弹/自定义校验/720·1080·4:3 三档 .pro 画布+字号、
+  .pptx 比例、.proTheme 画布、装饰不出画布、五语。验证
+  （build-canvas，Release）：ctest -L canvas 1/1 +
+  connection_tests 1/1 + settings/decoration 2/2，
+  ProPagesToolNative 编译通过。未验：Win/Mac 真机首启向导
+  渲染、ProPresenter/PowerPoint 真机打开各画布导出。
+- [translate] 翻译真实接线补齐（2026-12-16）：依据 ARCHITECTURE
+  §6/§9 网络口径、Electron AI_LANG_NAMES 14 种目标语言与
+  googleTranslate/mymemoryTranslate 形状（translate_client.hpp
+  文件头核实记录）、core settings 密钥拒绝落盘口径。目标语言下拉
+  （en/ja/ko/zh-TW/zh-CN/es/fr/de/ru/pt/it/ar/he/el，单一来源
+  TranslateClient::targetLanguages）真正贯通 translateCurrent
+  （原写死 en）；译文呈现到可编辑译文区，用户点「填入译文行」才写
+  Line.translation（行数不一致拒绝填入、原文不静默覆盖，en 首字母
+  大写），填入后 repaginate 进预览/导出。可选 API 密钥密码框入口：
+  只存 QSettings 独立键 tqQtTranslateApiKey（不进 settings
+  snapshot/KV 白名单、不写日志、不回显明文，保存后清空输入框，
+  本地文件收紧权限；QSettings 非加密保险库如实说明）；备用线路
+  基址注入点 env LYRICTOOL_TRANSLATE_BACKUP_API / QSettings
+  tqQtTranslateBackupApi，默认空（生产路由未定案不填）。线路复核：
+  AI 已注入且有密钥时直连优先、仅网络错误/超时/5xx 走备用线路；
+  无密钥/未注入 AI 时优雅降级走无密钥机翻 Google gtx 直连优先、
+  MyMemory 兜底（MyMemory HTTP200+responseStatus>=400 不当译文）；
+  401/403 与其余 4xx 明确拒绝不回退。改文件：
+  app/translate_client.hpp/.cpp、app/mainwindow.hpp、
+  app/mainwindow_translate.cpp、app/i18n_bind.cpp（19 条 qt.*
+  五语文案）、app/mainwindow_i18n.cpp、tests/test_translate.cpp、
+  tests/test_connection.cpp。验证：独立构建目录 build-translate2，
+  ctest -L 'translate|connection' 3/3 通过（translate/connection +
+  并行 search_net 同标签；离线假回复验所选语言 tl 参数、译文
+  呈现/填入/行数拒绝、密钥独立键隔离与清除、机翻兜底与不回退）。
+  未验：Google/MyMemory/AI 真实接口联调、Win/Mac 真机渲染；
+  未推 GitHub、未发 TG、未动 Electron/生产路由、未发布 Release。
+- [docs] 全量审计汇总 + 真机验证包整理（2026-12-16）：只写文档、
+  不改代码。新增 DECISIONS.md（用户决策清单：已决定 A1–A10 附依据，
+  含仓库 kaylechou/propresenter-lyric-tool-native 已建、CI 双绿、
+  OCR CI 接线定版、ocr/ 不入仓、生成脚本入仓、反馈走 Issues、
+  设置 tqQtVersion 已落地、C1/C2/C4/C6/C7 与 C3 分文件已落地；
+  未决定 16 项逐项现状/选项/建议/影响，含版本号/首发时机/发版渠道/
+  语言包扩包/四语说明时机/更新备用线路基址/C3 页面类/C5/C8/C9/
+  C10/C11/proTheme application_version 与 15 slide 口径/.inc 版本戳/
+  证书签名）。新增 VERIFY_PACKAGE.md（samples 15 份索引引用
+  samples/验证清单.md 逐份细节、GitHub Actions artifact 下载指引
+  与 14 天保留、Win NSIS+便携/Mac .app zip 未签名打开方法、
+  验证顺序、拍照回传要点；不打包二进制、不发 TG）。
+  修正 RELEASE_CHECKLIST.md 过时勾选：头部状态口径关闭
+  「待建仓后/待 CI 首跑」；第 1 节 ocr/ 入仓改已决定不入仓；
+  第 2 节补含 OCR 双绿版 artifact 体积（首跑体积为含 OCR 前）；
+  第 3 节 NSIS/便携/Mac 生成改 CI 已实跑、待真机安装启动，
+  .sha256 与包内命名改待解包核对；第 5 节 OCR 冒烟删
+  「待 CI 首跑」矛盾措辞；第 6 节 rc.exe 改 CI 已编译通过；
+  第 8 节 CI 两 job ctest 改已双绿勾选；第 10 节注明
+  RELEASE_NOTES_0.1.0.md 草稿「OCR 待 CI 验证」措辞已过时、
+  发布前须更新；待决定汇总节 1–9 全部重写为已决定/未决定 16 项
+  并指向 DECISIONS.md。无代码改动，未跑 ctest（文档变更不涉
+  构建）；未推 GitHub（父级统一推）、未发 TG。未验：Win/Mac/
+  ProPresenter/PowerPoint 真机（验证包已整理，待实机执行）。
 - [ocr-ci] OCR 随包进 CI 双绿（2026-12-16，run 49770991743）：
   Win 官方 tesseract 5.5.3 安装包解压 + PE 导入闭包剪 DLL
   （55→33，ocr 未压缩 55,317,868 B；zip 45,784,125 B、NSIS

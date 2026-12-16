@@ -130,9 +130,8 @@ tools：   verify_*.py 依赖工程外恢复 schema（../../hidden_files/pro21/p
 | i18n 文案/动态表 .inc | 无 version（生成物，头记条数与 Electron 行号） | i18n_dynamic/ui_align 测试（键齐全断言） | 见 §5 |
 
 **版本化待补项（只记录、不擅自改格式，改前须用户点头+Electron 互通评估）：**
-1. 设置 snapshot/预设/样式模板无 version：目前靠 extra 保真兼容；若将来字段语义变更
-   （非增删），无从区分新旧。建议：加 `tqQtVersion` 类 Qt 前缀键（不污染 Electron
-   67 字段白名单），导入时 >当前版拒绝或降级提示，仿歌库 >2 拒绝口径。
+1. ~~设置 snapshot/预设/样式模板无 version~~ 已关闭（补丁 A，2026-12-16）：
+   `tqQtVersion: 1` 已落地（见上表），无 version 视为 v1、>1 拒绝/跳过。
 2. .proTheme 内 application_version 7.11 与 .pro 的 21.4.2 口径不一：真机导入验证时
    一并确认 ProPresenter 是否看此字段，再决定是否对齐。
 3. 生成数据 .inc 无内容哈希/源版本戳：源（Electron index.html 等）变更后无自动
@@ -197,8 +196,8 @@ i18n.cpp 938 条段须先移除生成段再跑 extract+gen_i18n_cpp 两步。
 
 ## 7. 模块 → 测试映射（ctest 标签已落地 tests/CMakeLists.txt）
 
-基线：**ctest 18/18**（2026-12-16 独立构建目录 build-stage-perf 全量实跑对齐：
-16 个 core 套件 + connection/translate 两个 Qt 套件，100% passed）。
+基线：**ctest 20/20**（2026-12-16 发版前 build-final 全量实跑：
+16 个 core 套件 + connection/translate/search_net/canvas 四个 Qt 套件，100% passed）。
 断言数：只写源码/CHANGELOG 能查到的（带 checks 计数的套件运行时自报）；
 其余套件只有 failures 计数，断言数以 CHECK 出现次数静态估（标注≈）。
 

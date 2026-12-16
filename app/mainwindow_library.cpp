@@ -336,6 +336,7 @@ bool MainWindow::exportLibraryFolderTo(const QString& dirPath,
     if (!f.open(QIODevice::WriteOnly | QIODevice::Truncate)) continue;
     if (fmt == QStringLiteral("pro")) {
       lyriccore::ProOptions opt;
+      opt.setCanvas(canvas_);
       opt.fontName = fontFamily_.toUtf8().toStdString();
       opt.fontFamily = opt.fontName;
       opt.baseZhSizeAt720 = zhBaseSize_;
@@ -348,6 +349,7 @@ bool MainWindow::exportLibraryFolderTo(const QString& dirPath,
               (qint64)bytes.size());
     } else if (fmt == QStringLiteral("pptx")) {
       lyriccore::PptxOptions opt;
+      opt.setCanvas(canvas_);
       opt.fontName = fontFamily_.toUtf8().toStdString();
       opt.baseZhSizeAt720 = zhBaseSize_;
       opt.decoration = decoration_;

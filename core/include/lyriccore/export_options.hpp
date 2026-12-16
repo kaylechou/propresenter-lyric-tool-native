@@ -86,6 +86,9 @@ struct MediaRef {
 };
 struct ProOptions {
   double canvasW = kCanvasBaseW, canvasH = kCanvasBaseH;  // 画布随输出屏幕
+  // 首次设置/设置里改画布后统一入口：只换画布尺寸，字号/装饰/防溢出
+  // 由导出内部按 s=canvasH/720 重算（baseZhSizeAt720 不动）。
+  void setCanvas(const CanvasSize& c) { canvasW = c.width; canvasH = c.height; }
   std::string fontName = "Microsoft YaHei";
   std::string fontFamily = "Microsoft YaHei";
   Rgb color{1,1,1};
@@ -129,6 +132,7 @@ struct ProOptions {
 };
 struct PptxOptions {
   double canvasW = kCanvasBaseW, canvasH = kCanvasBaseH;   // 画布坐标（同 .pro，默认 16:9）
+  void setCanvas(const CanvasSize& c) { canvasW = c.width; canvasH = c.height; }
   // 幻灯片宽固定 13.333 inch（12192000 EMU），高按画布比例换算；
   // 1280x720 时即标准 13.333x7.5 inch。EMU 914400/inch。
   std::string fontName = "Microsoft YaHei";

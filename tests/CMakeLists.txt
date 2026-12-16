@@ -44,6 +44,17 @@ endif()
 add_executable(style_tests test_style.cpp)
 target_link_libraries(style_tests PRIVATE lyriccore)
 add_test(NAME style_tests COMMAND style_tests ${CMAKE_CURRENT_BINARY_DIR}/sample.proTheme)
+if(TARGET mainwindow)
+  find_package(Qt6 COMPONENTS Test QUIET)
+  if(Qt6Test_FOUND)
+    add_executable(search_net_tests test_search_net.cpp)
+    target_link_libraries(search_net_tests PRIVATE mainwindow Qt6::Test)
+    add_test(NAME search_net_tests
+      COMMAND search_net_tests ${CMAKE_CURRENT_SOURCE_DIR}/fixtures/search)
+    set_tests_properties(search_net_tests PROPERTIES
+      ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+  endif()
+endif()
 add_executable(search_tests test_search.cpp)
 target_link_libraries(search_tests PRIVATE lyriccore)
 add_test(NAME search_tests COMMAND search_tests ${CMAKE_CURRENT_SOURCE_DIR}/fixtures/search)
@@ -70,6 +81,16 @@ add_test(NAME library_ops_tests COMMAND library_ops_tests)
 add_executable(settings_tests test_settings.cpp)
 target_link_libraries(settings_tests PRIVATE lyriccore)
 add_test(NAME settings_tests COMMAND settings_tests)
+if(TARGET mainwindow)
+  find_package(Qt6 COMPONENTS Test QUIET)
+  if(Qt6Test_FOUND)
+    add_executable(canvas_tests test_canvas.cpp)
+    target_link_libraries(canvas_tests PRIVATE mainwindow Qt6::Test)
+    add_test(NAME canvas_tests COMMAND canvas_tests)
+    set_tests_properties(canvas_tests PROPERTIES
+      ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+  endif()
+endif()
 add_executable(char_format_export_tests test_char_format_export.cpp)
 target_link_libraries(char_format_export_tests PRIVATE lyriccore)
 add_test(NAME char_format_export_tests COMMAND char_format_export_tests
@@ -108,9 +129,17 @@ set_tests_properties(settings_tests PROPERTIES LABELS
   "settings;core;library;theme")
 set_tests_properties(char_format_export_tests PROPERTIES LABELS
   "char-format;core;export-pro;export-pptx;rtf")
+if(TARGET canvas_tests)
+  set_tests_properties(canvas_tests PROPERTIES LABELS
+    "canvas;app;settings;export-pro;export-pptx;export-protheme;decoration;i18n")
+endif()
 if(TARGET connection_tests)
   set_tests_properties(connection_tests PROPERTIES LABELS
     "connection;app;i18n;ui-theme")
+endif()
+if(TARGET search_net_tests)
+  set_tests_properties(search_net_tests PROPERTIES LABELS
+    "search;connection;app")
 endif()
 if(TARGET translate_tests)
   set_tests_properties(translate_tests PROPERTIES LABELS

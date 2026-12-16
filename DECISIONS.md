@@ -1,0 +1,122 @@
+# DECISIONS — Qt 版用户决策清单
+
+> 汇总于 2026-12-16。来源：RELEASE_CHECKLIST.md 待决定项 +
+> ARCHITECTURE.md §4 待补、§8 耦合清单（C1–C11 及 C3 评估）。
+> 用法：已决定项只留依据备查；未决定项逐项拍板即可，
+> 「建议」只是建议，不拍板不执行。真机验证包见 VERIFY_PACKAGE.md。
+
+## 已决定（备查，不用再拍）
+
+| # | 事项 | 决定与依据 |
+|---|---|---|
+| A1 | 仓库名 | `kaylechou/propresenter-lyric-tool-native`（公开仓）。2026-12-16 用户批准建仓并已推送，推送前查密钥/隐私通过、远端逐字节核对一致（RELEASE_CHECKLIST §1）。 |
+| A2 | 仓库形态 | 独立仓，qt-native/ 即仓库根，不并入 Electron 仓库 `propresenter-lyric-tool`（同上）。 |
+| A3 | ocr/ 是否入仓 | 不入仓。ocr/ 由 CI 生成、已 gitignore；tesseract 本体与语言包不进仓库（RELEASE_CHECKLIST §5）。 |
+| A4 | 生成脚本入仓 | 已入仓。s2t 生成器 tools/gen_wm_st_pairs.py、i18n 生成器迁 tools/gen/，全链重跑数据字节不变（ARCHITECTURE §8-C7，补丁 C7）。 |
+| A5 | tesseract 来源/版本 | 已定版：tesseract 5.5.3、leptonica 1.87.0、tessdata_fast 钉 commit 8741641…，语言包 chi_sim + eng，LICENSE 随包；CI 接线双绿（run 49770991743，包内副本真 OCR 读 HELLO）。扩包与否见未决 4。 |
+| A6 | 反馈渠道 | GitHub Issues（本仓库）：app 内对话框组装预填 URL、浏览器确认提交，app 内无 token、联系方式不进公开页（[services] 2026-12-16）。真机打开形态待确认，不依赖发版渠道决定。 |
+| A7 | 设置数据版本化 | 已落地：snapshot/预设/样式模板加 `tqQtVersion: 1`（Qt 前缀键，不污染 Electron 67 字段白名单），未来版拒绝/逐项跳过（ARCHITECTURE §4，补丁 A）。原 §4 待补项 1 已关闭。 |
+| A8 | 耦合 C1/C2/C4/C6 | 已落地（补丁 A）：theme 不再反向依赖导出层、search 统一调 library_ops 简繁、json.hpp 独立、布局基准常量单一来源。 |
+| A9 | 耦合 C3 分文件 | 已落地（补丁 C）：mainwindow 外壳 176L + 9 模块/i18n/settings 共 12 个 .cpp。页面类拆分与否见未决 7。 |
+| A11 | 首发版本号 | 0.1.0 测试版 pre-release（用户 2026-12-16 决定）；D3 正式号段待用户另定，发版说明已注明。 |
+| A12 | 首发时机 | Phase 0–5 全部完成即发 0.1.0 pre-release（用户 2026-12-16 决定），真机项在说明中如实标待验。 |
+| A13 | 使用说明四语 | 已补齐：zh-TW/en/ja/ko 与 zh-CN 章节一一对应（各 18 标题/107 要点，机器翻译自查、未经母语校对），拆 USER_GUIDE.<lang>.md。 |
+| A10 | 导出边界 | 不做 .pro6、不考虑 ProPresenter 7.16、以 21.4.2 真实样件为准；画布随输出屏幕；祢繁简一致不转禰（用户 2026-12-16 决定）。 |
+
+## 未决定（共 13 项，逐项拍板；原 1/2/5 已于 2026-12-16 决定，见 A11–A13）
+
+### 1. 首发版本号（已决定，见 A11）
+- 现状：代码版本 0.1.0、README 记 0.1.0-dev，未发版；RELEASE_NOTES_0.1.0.md 草稿提案 0.1.0 测试版（pre-release），含版本号方案（0.1.x 修复 / 0.2.0 功能 / 真机齐备再定 1.0.0）。
+- 选项：① 按草稿发 0.1.0 pre-release；② 直接 1.0.0；③ 沿用 Electron 版号线（如 1.9.0）与桌面版对齐。
+- 建议：①。真机（Win/Mac/ProPresenter/PowerPoint）全未验，1.0.0 信号过强；独立仓独立版号也便于更新检查区分。
+- 影响：版本号单一来源是根 CMakeLists.txt，改一处；决定后发版说明草稿、README 版本行、CHANGELOG 发版条目同步定版。
+
+### 2. 首发时机：真机验证前还是后（已决定，见 A12）
+- 现状：CI 双绿、样件 15 份本机回验全过，但 Win/Mac 安装渲染、ProPresenter 导入、PowerPoint 打开、真实 OCR/搜索/翻译全未真机验（VERIFY_PACKAGE.md）。
+- 选项：① 先按验证包真机验一轮、修完再发首版；② 先发 0.1.0 pre-release 给教会电脑装着验，问题走 0.1.x 修。
+- 建议：① 至少教会电脑一轮（.pro 导入 + Win 安装）再发；字节一致不等于 ProPresenter 渲染正确，首版口碑靠这一轮。
+- 影响：选②则发版说明必须明写未验证项（草稿已含）；选①则 artifact 14 天保留期内要完成下载验证，过期需重跑 CI。
+
+### 3. 发版渠道与同步范围
+- 现状：Electron 版路线是 GitHub + file.pluwen.com 第 9 分享 + TG；Qt 版未定。更新检查默认直连 GitHub Releases（本仓库），反馈已走 Issues（A6）。
+- 选项：① 只发 GitHub Releases；② GitHub + pluwen 第 9 分享同步；③ GitHub + pluwen + TG（每件只发一份、只 push 不 dispatch）。
+- 建议：首发先①，渠道跑顺、真机稳定后再决定是否扩到②③；pluwen 分享位现是 Electron 版在用，混放易拿错包。
+- 影响：选②③须定同步顺序（先同步新包验过再删旧版）与命名区分（Qt 包名 ProPagesToolNative-* 已与 Electron 区分）；更新检查只认 GitHub，另两处只是下载镜像。
+
+### 4. OCR 语言包扩包（繁体/日韩）
+- 现状：随包只带 chi_sim + eng（约 2.47MB + 4.11MB）；界面五语（简/繁/英/日/韩），繁体歌谱、日韩歌谱 OCR 目前无对应语言包。
+- 选项：① 维持 chi_sim+eng；② 加 chi_tra；③ chi_tra + jpn + kor 全加。
+- 建议：②。繁体歌谱是现实场景（赞美之泉等繁体谱），日韩需求未出现；全加只涨包体积。
+- 影响：每加一个语言包包体积涨数 MB、CI 抓取与冒烟多一份；识别质量须真实歌谱真机验，不能只看冒烟 HELLO。
+
+### 5. 使用说明四语补齐时机（已决定，见 A13）
+- 现状：USER_GUIDE.md zh-CN 全文（快速上手/九模块/菜单/导出/歌名页两档/持久化/网络/未签名）；zh-TW/en/ja/ko 只有骨架+核心段落（快速上手、导出已译，九模块逐项待补）。
+- 选项：① 先发，说明标注四语缺译待补；② 等四语补齐再发；③ 首发只附 zh-CN，其余语言后补。
+- 建议：①。界面本身五语文案已齐（1420 条），说明缺译不挡使用；等补齐会拖首发。
+- 影响：选①须在发版说明写清说明完整度；补译工作量约四语各一份九模块逐项，后续版本补。
+
+### 6. 更新备用线路基址
+- 现状：更新检查直连 GitHub Releases，备用线路基址默认空、经环境变量 LYRICTOOL_UPDATE_BACKUP_API / QSettings 键 tqQtUpdateBackupApi 注入；生产路由未定案，不写死（直连优先、401/403 不回退）。
+- 选项：① 维持默认空、只直连；② 定案一个备用基址写进默认值；③ 维持注入方式、发版说明里给配置方法。
+- 建议：①。生产路由未定案前写死基址易返工；直连可用，备用是兜底不是必需。
+- 影响：与未决 12（C11）联动：路由定案时一并处理端点默认值归属；选②须先定路由且三处端点口径（search/services/translate）同步。
+
+### 7. C3 页面类拆分
+- 现状：分文件已落地（A9）；2026-12-16 实查评估结论「现在不拆」：62 个成员 37 个跨文件、610 处引用 30% 不在主文件，硬拆只能把成员改 public/友元或全塞构造参数，耦合不减反增；且真机渲染未验。
+- 选项：① 维持现状，触发条件到再拆；② 真机验证完成后按评估分步拆（proof→split→font→para→translate→style→preview→library→import）；③ 现在就拆（不建议）。
+- 建议：①。触发条件：单页文件涨过约 600L、新增跨页互写、或无并行大补丁且真机已验；拆前先抽 SharedState + PageContext 回调、connection 测试补 objectName 清单。
+- 影响：拆分是纯重构、用户无感，收益在并行补丁冲突面；时机不对回归面最大。
+
+### 8. C5 decoration.hpp 拆 .cpp
+- 现状：装饰几何 188L 全 inline 在头文件，被 pro/pptx 头与 mainwindow.hpp include；改公式全部下游重编（单库本就全重链，代价只是重编面）。
+- 选项：① 缓，公式稳定一版无改或编译成痛点再拆；② 现在拆。
+- 建议：①。装饰公式还在铁律迭代期（2026-12-15/16 多次调整），现在拆只多一层文件。
+- 影响：纯构建面，无行为变化；对外发布 core 头文件时必须拆。
+
+### 9. C8 大文件拆分（clean/import/search）
+- 现状：clean.cpp 2110L、import.cpp 1779L、search.cpp 约 1606L，单文件多职责；测试已按模块分套件，内部靠注释定位。
+- 选项：① 缓，某文件再增约 300L 新职责或并行冲突实际发生再拆；② 现在按子职责拆（接口不变）。
+- 建议：①。并行补丁期拆文件只制造冲突；拆序已定：import_pdf（DEFLATE 自包含）→search_parse→clean 最后。
+- 影响：纯定位/冲突面，无行为变化。
+
+### 10. C9 全局状态线程安全
+- 现状：library.cpp static counter（id 生成，非原子）、zip.cpp static bool init（CRC 表）；当前单线程 UI + IdGen 注入，未爆。builtinThemes 的 static const 按 C++11 线程安全，不在问题内。
+- 选项：① 缓，但定为硬性触发：搜索/翻译/导出改后台线程或 core 被多线程调用之前必须先做（counter 改 atomic、CRC 表改 constexpr/once_flag）；② 现在顺手做。
+- 建议：① 的硬触发口径。这是 P2 里唯一带正确性风险的，先做候选；现在改要跑 library+export 标签验证，收益等真上多线程才兑现。
+- 影响：不做则多线程化被此项卡住；做了无用户可见变化。
+
+### 11. C10 拆库与 pro 专属测试套件
+- 现状：core 单静态库；pro 导出无专属套件，靠 5 个连带套件 + verify_pro.py + samples 覆盖；ctest 标签已补粒度（18/18）。
+- 选项：① 不拆库、pro 套件缓（现覆盖够）；② 拆每模块一库；③ 只补 pro 专属套件不拆库。
+- 建议：①。CMake/链接维护成本大于收益；触发：pro 导出出现漏跑回归、或发版前全量对齐套件数时评估③。
+- 影响：维持现状则改任一 core .cpp 全库重链，但只跑相关标签验证（ARCHITECTURE §6）。
+
+### 12. C11 端点默认值归属与线路口径共享
+- 现状：services.hpp 默认 directApiBase 写死 https://api.github.com（可注入覆盖）；直连优先/401 不回退口径在 search/services/translate_client 三处各写一份注释。
+- 选项：① 缓，生产路由定案时一并做（端点默认值移 app 注入、口径抽共享头）；② 现在抽。
+- 建议：①，与未决 6 同步拍。路由未定案时抽共享口径易返工。
+- 影响：改线路口径漏一处是现风险，靠三处互引注释兜底；不动生产路由的边界内只改默认值归属与注释。
+
+### 13. .proTheme 包内 application_version 口径
+- 现状：.proTheme 写 application_version 7.11 / build 111816149、platform_version 12.3（照 Electron，未真机验）；.pro 以 21.4.2 样件为准，两处口径不一致（ARCHITECTURE §4 待补项 2）。
+- 选项：① 真机导入确认 ProPresenter 不看此字段则保持；② 对齐改 21.4.2 口径；③ 真机看结果再定。
+- 建议：③，验证包 09a–09g 导入时一并观察（VERIFY_PACKAGE.md 已列）；没证据不改格式。
+- 影响：若 ProPresenter 按此字段做兼容分支，写错可能影响主题套用；改值须重跑 verify_protheme + 样件重生成。
+
+### 14. .proTheme「各页」口径是否符合期望
+- 现状：09a–09g 各页分别文件，但每份内部含 15 张 slide（2 张歌词 slide 为该页内容、13 张中性默认），不是每份只有 1 张；内部主题名已逐份唯一。
+- 选项：① 认可现口径（各页文件、每份 15 slide）；② 期望每份只含该页 slide，改实现。
+- 建议：真机套用后拍（验证包已列观察点）；ProPresenter 主题本身就是 15 slide 结构，①大概率是对的，但以真机套用观感为准。
+- 影响：选②是导出实现改动，须先确认 ProPresenter 能否导入非 15 slide 的主题包。
+
+### 15. 生成数据 .inc 版本戳
+- 现状：.inc 无内容哈希/源版本戳，源（Electron index.html 等）变更后无自动过期检测，靠人工重跑生成器；.inc 头已记来源/条数/重跑命令（ARCHITECTURE §4 待补项 3、§5）。
+- 选项：① 缓，靠人工；② 生成器在 .inc 头加生成日期+源文件行数/条数戳。
+- 建议：①。C7 全链重跑已验可复现；加戳是小改，等下次生成链改动顺手做。
+- 影响：不做则源变更后数据过期无人自动发现，靠改 Electron 时记得重跑（§5 表已列重跑时机）。
+
+### 16. 是否购证书签名
+- 现状：无证书、未签名分发；Win 可能弹 SmartScreen（更多信息→仍要运行），Mac 需右键打开、提示已损坏执行 xattr -cr。说明文案已备（PACKAGING.md / USER_GUIDE.md）。
+- 选项：① 维持未签名+说明文案；② 购 Win 代码签名证书 + Apple Developer ID 签名公证。
+- 建议：①。付费证书需绑卡，与目前无可用信用卡的约束冲突；教会内部使用，未签名打开方法一次教会即可。
+- 影响：选②是持续年费+公证流程；有证书后 Win 签 exe+NSIS、Mac 签名+公证，未签名文案同步撤下。

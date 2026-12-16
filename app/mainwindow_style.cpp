@@ -88,10 +88,11 @@ bool MainWindow::exportProThemeTo(const QString& dirPath) {
     lyriccore::ProThemeEffectiveStyle eff;
     eff.text = pages_[i].lines.empty() ? song_.title : pages_[i].lines[0];
     eff.fontFamily = fontFamily_.toUtf8().toStdString();
-    eff.size = zhBaseSize_;
+    eff.size = lyriccore::zhSizeAtCanvas(zhBaseSize_, canvas_.height);
     eff.nameSuffix = " p" + std::to_string(i + 1) +
         (pages_[i].isTitlePage ? " 歌名页" : " " + pages_[i].sectionName);
-    auto bytes = lyriccore::exportProTheme(*t, 1280, 720, eff);
+    auto bytes = lyriccore::exportProTheme(*t, canvas_.width,
+                                           canvas_.height, eff);
     const QString name = QStringLiteral("%1-p%2.proTheme")
         .arg(QString::fromUtf8(t->name)).arg((int)i + 1);
     QFile f(dir.filePath(name));

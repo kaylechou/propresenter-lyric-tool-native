@@ -4,6 +4,8 @@
 int main(int argc, char** argv) {
   QApplication app(argc, argv);
   MainWindow win;
+  win.loadSettingsNow();  // 含画布记录：有记录不弹向导
   win.show();
+  win.maybeShowCanvasSetup();  // 首次使用无画布记录才弹选输出屏幕
   return app.exec();
 }

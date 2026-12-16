@@ -1010,4 +1010,26 @@ bool titleFollowSong(const KeyValueStore& store) {
 bool setTitleFollowSong(KeyValueStore& store, bool on) {
   return kvSetBool(store, keys::kQtTitleFollowSong, on);
 }
+std::optional<CanvasSize> canvasSize(const KeyValueStore& store) {
+  const auto w = store.get(keys::kQtCanvasW);
+  const auto h = store.get(keys::kQtCanvasH);
+  if (!w || !h) return std::nullopt;
+  // 复用 "WxH" 解析做整数+范围校验，存值损坏即视为未设置（重走向导）。
+  return parseCanvasSize(*w + "x" + *h);
+}
+bool needsCanvasSetup(const KeyValueStore& store) {
+  return !canvasSize(store).has_value();
+}
+bool setCanvasSize(KeyValueStore& store, const CanvasSize& size) {
+  if (!isValidCanvasSize(size)) return false;
+  return store.set(keys::kQtCanvasW, std::to_string(size.width)) &&
+         store.set(keys::kQtCanvasH, std::to_string(size.height));
+}
+void applyCanvasSize(Settings& settings, const CanvasSize& size) {
+  settings.canvasSize = formatCanvasSize(size);
+  settings.eraseExtra("canvasSize");  // 防 extra 旧原始值覆盖 snapshot
+}
+std::optional<CanvasSize> canvasSizeOf(const Settings& settings) {
+  return parseCanvasSize(settings.canvasSize);
+}
 }  // namespace lyriccore

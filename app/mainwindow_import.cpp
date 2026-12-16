@@ -13,6 +13,9 @@
 #include <QPlainTextEdit>
 #include <QPushButton>
 #include <QVBoxLayout>
+#include <QListWidget>
+#include <QTextEdit>
+#include "search_client.hpp"
 #include "lyriccore/import.hpp"
 #include "lyriccore/paginate.hpp"
 #include "lyriccore/pro_export.hpp"
@@ -97,8 +100,67 @@ searchBtn->setObjectName("webSearch");
 connect(searchBtn, &QPushButton::clicked, this, [this]{
   runSearch(titleEdit_->text(), artistEdit_->text()); });
 impRow2->addWidget(clipBtn); impRow2->addWidget(clearBtn);
-impRow2->addWidget(searchBtn); impRow2->addStretch();
+impRow2->addWidget(searchBtn);
+// 停止/暂停/继续接 core 状态机（阶段边界生效，不打断在途请求）
+searchPauseBtn_ = new QPushButton(QStringLiteral("暂停"), importPage);
+searchPauseBtn_->setObjectName("searchPause");
+connect(searchPauseBtn_, &QPushButton::clicked, this, [this] {
+  if (searchClient_.state() == lyriccore::SearchState::Paused) resumeSearch();
+  else requestSearchPause();
+});
+searchStopBtn_ = new QPushButton(QStringLiteral("停止"), importPage);
+searchStopBtn_->setObjectName("searchStop");
+connect(searchStopBtn_, &QPushButton::clicked, this,
+        [this] { requestSearchStop(); });
+impRow2->addWidget(searchPauseBtn_); impRow2->addWidget(searchStopBtn_);
+impRow2->addStretch();
 il->addLayout(impRow2);
+// 搜索结果列表（来源/标题/片段）+ 共识高亮推荐（只推荐，点选才填入）
+auto* searchResultsTitle = new QLabel(
+    QStringLiteral("搜索结果（来源 · 标题 · 片段；双击有正文的候选填入）"),
+    importPage);
+searchResultsTitle->setObjectName("searchResultsTitle");
+il->addWidget(searchResultsTitle);
+searchResults_ = new QListWidget(importPage);
+searchResults_->setObjectName("searchResults");
+searchResults_->setMaximumHeight(150);
+connect(searchResults_, &QListWidget::itemDoubleClicked, this,
+        [this](QListWidgetItem* item) {
+          if (item) applySearchCandidate(searchResults_->row(item));
+        });
+il->addWidget(searchResults_);
+searchRecommendTitle_ = new QLabel(importPage);
+searchRecommendTitle_->setObjectName("searchRecommendTitle");
+searchRecommendTitle_->setWordWrap(true);
+il->addWidget(searchRecommendTitle_);
+searchRecommend_ = new QTextEdit(importPage);
+searchRecommend_->setObjectName("searchRecommend");
+searchRecommend_->setReadOnly(true);
+searchRecommend_->setMaximumHeight(150);
+il->addWidget(searchRecommend_);
+auto* searchApplyRow = new QHBoxLayout();
+searchApplyBtn_ = new QPushButton(QStringLiteral("填入所选候选"), importPage);
+searchApplyBtn_->setObjectName("searchApplyCandidate");
+connect(searchApplyBtn_, &QPushButton::clicked, this, [this] {
+  applySearchCandidate(searchResults_ ? searchResults_->currentRow() : -1);
+});
+searchApplyRecBtn_ = new QPushButton(QStringLiteral("填入推荐文本"), importPage);
+searchApplyRecBtn_->setObjectName("searchApplyRecommend");
+connect(searchApplyRecBtn_, &QPushButton::clicked, this,
+        [this] { applySearchRecommendation(); });
+searchApplyRow->addWidget(searchApplyBtn_);
+searchApplyRow->addWidget(searchApplyRecBtn_);
+searchApplyRow->addStretch();
+il->addLayout(searchApplyRow);
+// 真实 transport 默认接线：直连四引擎，备用线路基址经环境变量/
+// QSettings 注入、默认空（生产路由未定案，不写死端点）。
+searchNet_ = new SearchNetClient(this);
+searchNet_->setConfig(SearchNetClient::Config{
+    SearchNetClient::fallbackBaseFromEnvOrSettings(settingsDir_), 15000});
+searchClient_.setConfig(SearchNetClient::defaultSearchConfig(
+    searchNet_->config().fallbackBaseUrl));
+searchClient_.setTransport(searchNet_->transport());
+refreshSearchUi();
 return importPage;
 }
 
@@ -148,6 +210,7 @@ return true;
 bool MainWindow::exportProTo(const QString& path) {
 if (pages_.empty() &&!runPipeline()) return false;
 lyriccore::ProOptions opt;
+opt.setCanvas(canvas_);  // 画布随所选输出屏幕，字号按高缩放
 opt.fontName = fontFamily_.toUtf8().toStdString();
 opt.fontFamily = opt.fontName;
 opt.baseZhSizeAt720 = zhBaseSize_;
@@ -198,6 +261,7 @@ return true;
 bool MainWindow::exportPptxTo(const QString& path) {
 if (pages_.empty() &&!runPipeline()) return false;
 lyriccore::PptxOptions opt;
+opt.setCanvas(canvas_);  // 幻灯片比例随所选画布
 opt.fontName = fontFamily_.toUtf8().toStdString();
 opt.baseZhSizeAt720 = zhBaseSize_;
 opt.decoration = decoration_;
@@ -230,17 +294,145 @@ void MainWindow::setSearchTransport(lyriccore::SearchTransport transport) {
   searchClient_.setTransport(std::move(transport));
 }
 bool MainWindow::runSearch(const QString& title, const QString& artist) {
+  if (searchRunning_) return false;  // 嵌套事件循环防重入
   lyriccore::SearchQuery q;
   q.title = title.toUtf8().toStdString();
   q.artist = artist.toUtf8().toStdString();
+  searchRunning_ = true;
+  refreshSearchUi();
   auto outcome = searchClient_.search(q);
+  searchRunning_ = false;
   applySearchOutcome(outcome);
   return outcome.state == lyriccore::SearchState::Completed ||
          !outcome.candidates.empty();
 }
+bool MainWindow::requestSearchPause() {
+  const bool ok = searchClient_.requestPause();
+  refreshSearchUi();
+  return ok;
+}
+bool MainWindow::requestSearchStop() {
+  const bool ok = searchClient_.requestStop();
+  refreshSearchUi();
+  return ok;
+}
+bool MainWindow::resumeSearch() {
+  if (searchRunning_) return false;
+  if (searchClient_.state() != lyriccore::SearchState::Paused) return false;
+  searchRunning_ = true;
+  refreshSearchUi();
+  auto outcome = searchClient_.resume();
+  searchRunning_ = false;
+  applySearchOutcome(outcome);
+  return outcome.state == lyriccore::SearchState::Completed ||
+         !outcome.candidates.empty();
+}
+QString MainWindow::searchRecommendText() const {
+  if (lastSearchOutcome_.comparison)
+    return QString::fromUtf8(lastSearchOutcome_.comparison->recommendedText);
+  return QString();
+}
+bool MainWindow::applySearchCandidate(int idx) {
+  // 只推荐不覆盖：用户点选才填入；无正文候选不拿片段冒充歌词。
+  if (idx < 0 || idx >= (int)lastSearchOutcome_.candidates.size())
+    return false;
+  const auto& c = lastSearchOutcome_.candidates[(size_t)idx];
+  if (c.text.empty()) {
+    showStatusKey(QStringLiteral("qt.searchNeedsFetch"));
+    return false;
+  }
+  input_->setPlainText(QString::fromUtf8(c.text));
+  showStatusKey(QStringLiteral("qt.searchApplied"));
+  return true;
+}
+bool MainWindow::applySearchRecommendation() {
+  const QString text = searchRecommendText();
+  if (text.trimmed().isEmpty()) {
+    showStatusKey(QStringLiteral("qt.searchRecommendNone"));
+    return false;
+  }
+  input_->setPlainText(text);
+  showStatusKey(QStringLiteral("qt.searchApplied"));
+  return true;
+}
+void MainWindow::refreshSearchUi() {
+  if (!searchResults_) return;  // 构建期/retranslate 早期控件未齐
+  const auto state = searchClient_.state();
+  const bool paused = state == lyriccore::SearchState::Paused;
+  if (searchPauseBtn_) {
+    searchPauseBtn_->setText(uiTr(paused ? QStringLiteral("wmSearchResume")
+                                         : QStringLiteral("wmSearchPause")));
+    searchPauseBtn_->setEnabled(searchRunning_ || paused);
+  }
+  if (searchStopBtn_)
+    searchStopBtn_->setEnabled(searchRunning_ || paused);
+  // 结果列表：来源 · 标题 / 片段（推荐候选加 ★ 标记）
+  searchResults_->clear();
+  const int recIdx = lastSearchOutcome_.comparison
+                         ? lastSearchOutcome_.comparison->recommendedIndex
+                         : -1;
+  for (int i = 0; i < (int)lastSearchOutcome_.candidates.size(); ++i) {
+    const auto& c = lastSearchOutcome_.candidates[(size_t)i];
+    QString line = (i == recIdx ? QStringLiteral("★ ") : QString()) +
+                   QString::fromUtf8(c.source) + QStringLiteral(" · ") +
+                   QString::fromUtf8(c.title);
+    if (!c.snippet.empty())
+      line += QStringLiteral("\n") + QString::fromUtf8(c.snippet);
+    auto* item = new QListWidgetItem(line, searchResults_);
+    item->setToolTip(QString::fromUtf8(c.url));
+  }
+  // 共识高亮推荐：标题走 core csRec* 文案；逐行高亮待核对行
+  // （lineMarks consensus=false），只呈现不填入。
+  if (searchRecommendTitle_ && searchRecommend_) {
+    const auto& cmp = lastSearchOutcome_.comparison;
+    if (cmp && !cmp->recommendedText.empty()) {
+      QString title;
+      if (cmp->singleSource) {
+        title = uiTr(QStringLiteral("csRecSingle"));
+      } else {
+        title = uiTr(QStringLiteral("csRecTitle"));
+        title.replace(QStringLiteral("{n}"),
+                      QString::number(cmp->independentSources));
+        title.replace(QStringLiteral("{m}"),
+                      QString::number((int)cmp->totalCandidates));
+      }
+      searchRecommendTitle_->setText(title);
+      QString html;
+      if (!cmp->lineMarks.empty()) {
+        for (const auto& mark : cmp->lineMarks) {
+          const QString esc =
+              QString::fromUtf8(mark.text).toHtmlEscaped();
+          html += mark.consensus
+                      ? esc + QStringLiteral("<br>")
+                      : QStringLiteral(
+                            "<span style=\"background:#ffe58a;color:#333\">") +
+                            esc + QStringLiteral("</span><br>");
+        }
+      } else {
+        html = QString::fromUtf8(cmp->recommendedText)
+                   .toHtmlEscaped()
+                   .replace(QLatin1Char('\n'), QStringLiteral("<br>"));
+      }
+      searchRecommend_->setHtml(html);
+    } else {
+      searchRecommendTitle_->setText(
+          uiTr(QStringLiteral("qt.searchRecommendNone")));
+      searchRecommend_->clear();
+    }
+  }
+  if (searchApplyBtn_)
+    searchApplyBtn_->setEnabled(!lastSearchOutcome_.candidates.empty());
+  if (searchApplyRecBtn_)
+    searchApplyRecBtn_->setEnabled(!searchRecommendText().trimmed().isEmpty());
+}
 void MainWindow::applySearchOutcome(const lyriccore::SearchOutcome& outcome) {
+  lastSearchOutcome_ = outcome;
   // 受限提示接线：候选<3 且确有引擎受限才提示（core 判定 restrictedHint）
-  if (outcome.restrictedHint) {
+  if (outcome.state == lyriccore::SearchState::Paused) {
+    searchHintSrc_ = StatusSource{QStringLiteral("wmSearchPaused"), {}, QString()};
+  } else if (outcome.state == lyriccore::SearchState::Stopped) {
+    searchHintSrc_ = StatusSource{QStringLiteral("wmSearchStopped"), {}, QString()};
+  } else if (outcome.restrictedHint) {
     searchHintSrc_ = StatusSource{QStringLiteral("qt.searchRestricted"), {}, QString()};
   } else if (!outcome.candidates.empty()) {
     searchHintSrc_ = StatusSource{QStringLiteral("qt.searchDone"),
@@ -254,8 +446,9 @@ void MainWindow::applySearchOutcome(const lyriccore::SearchOutcome& outcome) {
   }
   searchHint_ = renderSource(searchHintSrc_);
   lastStatusSrc_ = searchHintSrc_;
-  status_->setText(searchHint_);
+  if (status_) status_->setText(searchHint_);
   emit statusMessage(searchHint_);
+  refreshSearchUi();
 }
 
 QString MainWindow::ocrStatusText() const {

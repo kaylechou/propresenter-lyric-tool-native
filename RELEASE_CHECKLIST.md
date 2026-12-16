@@ -1,7 +1,9 @@
 # 发版清单 — 转歌词工具 Qt 版
 
 > 状态口径：已备＝本机已写好并验过能验的部分；待用户决定＝须用户点头；
-> 待真机＝须 Win/Mac/ProPresenter/PowerPoint 真机确认；待建仓后＝建仓后才能做。
+> 待真机＝须 Win/Mac/ProPresenter/PowerPoint 真机确认。仓库已建、CI 已双绿
+> （见第 1、2、5 节），原「待建仓后/待 CI 首跑」口径已全部关闭。
+> 决策项汇总见 DECISIONS.md，真机验证包见 VERIFY_PACKAGE.md。
 > 边界：不做 .pro6；导出不考虑 7.16，以 21.4.2 真实样件为准；
 > 不动 Electron/网页/生产路由。当前版本 0.1.0-dev，未发版。
 
@@ -11,7 +13,7 @@
   https://github.com/kaylechou/propresenter-lyric-tool-native ，
   独立仓（qt-native/ 即仓库根）。推送前全仓查密钥/隐私通过
   （无 token/密码/邮箱，本地路径脱敏）；远端文件清单与关键文件
-  逐字节核对一致。ocr/ 模型是否入仓仍**待用户决定**。
+  逐字节核对一致。ocr/ 已决定不入仓：由 CI 生成、已 gitignore（见第 5 节）。
 - [x] .gitignore 已补全并生效：.qt/.sysroot/build*/dist/hidden_files/
   渲染中间物不入仓（远端清单核对无混入）。
 - [x] 生成脚本入仓完整性：C7 已落地，s2t 生成器 tools/gen_wm_st_pairs.py、
@@ -27,6 +29,8 @@
   Win/Mac 构建+ctest 18/18+cpack+包内容校验+artifact 上传全 success。
   artifact：ProPagesToolNative-windows-x64（43,174,589 B，NSIS+便携 zip）、
   ProPagesToolNative-macos-universal（28,460,938 B，.app zip），保留 14 天。
+  （上为首跑、含 OCR 前的体积；含 OCR 双绿版体积见第 5 节/CHANGELOG：
+  Win artifact 80,831,009 B、Mac 38,161,313 B。）
   首跑修复链：libiconv 链接、MSVC gmtime_s/localtime_s、全目标 /utf-8、
   OCR 路径分隔符与中文路径宽字符、字体空库兜底、导航胶囊度量。
 
@@ -37,15 +41,17 @@
 - [x] Linux 本机 cpack zip 实出并逐项核对。**已备**。仅作配置验证，
   不是可分发产物。
 - [x] CPack ZIP 保留软链接本机实测。**已备**。
-- [ ] Win NSIS 安装包生成、安装、卸载：**待真机**。
-  快捷方式命令转义未经 makensis 实跑。
-- [ ] Win 便携 zip 解压即用：**待真机**。windeployqt 拷 DLL/插件未实跑。
+- [ ] Win NSIS 安装、卸载：**待真机**。安装包生成已在 CI 双绿实跑
+  （makensis/windeployqt 均已执行、包内容校验过），安装/卸载/快捷方式
+  实际形态待真机。
+- [ ] Win 便携 zip 解压即用：**待真机**（CI 已生成并校验包内容）。
 - [ ] Mac .app zip 解压后软链接完整、Apple Silicon 能启动：**待真机**。
-  macdeployqt 与 ad-hoc 签名未实跑。
-- [ ] 每产物附 .sha256：配置**已备**（CPACK_PACKAGE_CHECKSUM SHA256），
-  真产物**待建仓后**由 CI 生成。
-- [ ] 产物命名核对：ProPagesToolNative-<版本>-windows-x64.exe / .zip、
-  -macos-universal.zip。**待建仓后**看 CI 实际产物名。
+  macdeployqt 与 ad-hoc 签名已在 CI 实跑，真机启动待验。
+- [ ] 每产物附 .sha256：配置**已备**（CPACK_PACKAGE_CHECKSUM SHA256）；
+  CI 产物已生成（双绿），.sha256 实际文件待下载 artifact 解包核对后勾选。
+- [ ] 产物命名核对：artifact 名已确认（ProPagesToolNative-windows-x64 /
+  -macos-universal）；包内 ProPagesToolNative-<版本>-windows-x64.exe / .zip、
+  -macos-universal.zip 待解包核对后勾选。
 
 ## 4. 样件真机验证
 
@@ -94,8 +100,8 @@
   8741641…；LICENSE-tesseract/leptonica/tessdata 必备抓取，
   语言包 sha256 已在 CI 日志记录（chi_sim 2,469,156 B、eng 4,113,088 B）。
   ocr/ 由 CI 生成、已 gitignore，不入仓。
-- [x] CI OCR 冒烟全绿（run 49770991743 双绿，包内副本读 HELLO）（--version/--list-langs/HELLO 真识别，
-  源码树与解压包内各一遍，体积打印）：**待 CI 首跑**。
+- [x] CI OCR 冒烟全绿（run 49770991743 双绿，包内副本读 HELLO）：
+  --version/--list-langs/HELLO 真识别，源码树与解压包内各一遍，体积打印。
 - [ ] 繁体/日韩语言包是否扩包：**待用户决定**。现只带 chi_sim+eng。
 - [ ] 真实歌谱图片、真实 PDF（Word/WPS/Chrome 导出）识别：**待真机**。
 
@@ -104,7 +110,7 @@
 - [x] 图标已接入：Win app.rc 编进 exe、NSIS 图标、Mac app.icns 随 bundle。
   **已备**。源图为用户 LOGO，尺寸集由 app/icons/generate_icons.py 生成。
   依据：PACKAGING.md 白名单节。
-- [ ] Win exe/NSIS 图标实际显示：**待真机**。MSVC rc.exe 编译未实跑。
+- [ ] Win exe/NSIS 图标实际显示：**待真机**（MSVC rc.exe 已在 CI 编译通过）。
 - [ ] Mac Finder/Dock 图标显示：**待真机**。
 
 ## 7. 版本号与 CHANGELOG 流程
@@ -120,19 +126,19 @@
   依据：ARCHITECTURE.md §6 第 6 步。
 - [ ] 发版条目写入 CHANGELOG.md：**待用户决定**发版时由父级统一记。
   [services]/[release-draft] 准备条目已记在 0.1.0-dev 下（非发版条目）。
-- [ ] README 版本行与已接模块行同步：发版时改。现记 0.1.0-dev、ctest 18/18。
+- [ ] README 版本行与已接模块行同步：发版时改。现记 0.1.0 pre-release、ctest 20/20。
 
 ## 8. 发版前全量测试
 
 - [x] 测试标签体系已落地：ctest -L <模块> 只跑相关套件。**已备**。
   依据：ARCHITECTURE.md §7。
-- [ ] 发版前全量 ctest 跑一次（不带 -L）：**待真机**环境与本机各一次。
+- [x] 发版前全量 ctest 本机已跑：20/20（2026-12-16 build-final）；真机环境待验。
   全量只在发版前/合并并行分支后跑。依据：ARCHITECTURE.md §6 第 5 步。
-  基线 ctest 18/18（README）；ARCHITECTURE §7 记静态 18 个 add_test，
-  下次全量时对齐计数并回改文档。
+  基线 ctest 20/20，add_test 20 个，已对齐。
 - [ ] 导出改动另跑回验脚本：verify_pro / verify_pptx / verify_protheme
   + samples 样件核对。**已备**命令，见 samples/验证清单.md。
-- [ ] CI 两 job ctest 全绿：**待建仓后**。
+- [x] CI 两 job ctest 全绿：首跑 run 49745087254 与含 OCR run 49770991743
+  均 Win/Mac 构建+ctest 18/18 全 success。
 
 ## 9. 未签名说明
 
@@ -151,8 +157,9 @@
   Qt 版未定。本清单不预设。
 - [x] 发版说明草稿已备：RELEASE_NOTES_0.1.0.md（[release-draft]
   2026-12-16，未发布）。含产物命名、未签名打开说明（Win
-  SmartScreen / Mac Gatekeeper + xattr）、OCR 待 CI 验证措辞、
-  已知未验证项、反馈走 GitHub Issues、检查更新说明。
+  SmartScreen / Mac Gatekeeper + xattr）、已知未验证项等；
+  注意草稿内「OCR 待 CI 验证」措辞已过时（CI 已双绿），发布前须更新。
+  另含反馈走 GitHub Issues、检查更新说明。
   发布与否/渠道仍**待用户决定**。
 - [x] 反馈渠道已备：GitHub Issues（本仓库），app 内对话框预填、
   浏览器确认提交；不依赖发版渠道决定。**已备**（真机形态待确认，
@@ -162,12 +169,26 @@
 
 ## 待用户决定项汇总
 
-1. 仓库名。
-2. 仓库形态：独立仓或并入大仓库。
-3. ocr/ 模型是否入仓；生成脚本（s2t/i18n）是否一并入仓。
-4. tesseract 来源/版本定版；繁体/日韩语言包是否扩包。
-5. 首发版本号。
-6. 更新备用线路基址配置（默认空、直连可用）；反馈已走 GitHub Issues。
-7. 是否购证书签名。
-8. 发版渠道与同步范围。
-9. 使用说明四语补齐前是否先发。
+已决定（依据见 DECISIONS.md 已决定 A1–A10）：仓库名
+kaylechou/propresenter-lyric-tool-native、独立仓形态、ocr/ 不入仓
+（CI 生成）、生成脚本入仓（C7）、tesseract 来源/版本定版
+（5.5.3、chi_sim+eng、CI 双绿）、反馈走 GitHub Issues。
+
+未决定（共 16 项，逐项现状/选项/建议/影响见 DECISIONS.md）：
+
+1. 首发版本号。
+2. 首发时机：真机验证前还是后。
+3. 发版渠道与同步范围。
+4. OCR 繁体/日韩语言包是否扩包。
+5. 使用说明四语补齐前是否先发。
+6. 更新备用线路基址（默认空、直连可用）。
+7. C3 页面类拆分（评估结论现在不拆）。
+8. C5 decoration.hpp 拆 .cpp（P2 缓）。
+9. C8 大文件拆分（P2 缓）。
+10. C9 全局状态线程安全（P2 先做候选、多线程前硬性）。
+11. C10 拆库与 pro 专属套件（建议不拆、缓）。
+12. C11 端点默认值归属与线路口径共享（随路由定案）。
+13. .proTheme application_version 7.11 口径（真机确认后定）。
+14. .proTheme 每份 15 slide「各页」口径是否符合期望。
+15. 生成数据 .inc 版本戳（P2 缓）。
+16. 是否购证书签名。

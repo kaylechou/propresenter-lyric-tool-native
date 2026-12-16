@@ -3,9 +3,17 @@
 #include "mainwindow_internal.hpp"
 #include <QListWidget>
 #include <QCheckBox>
+#include <QDialog>
 #include <QDir>
+#include <QLabel>
+#include <QPushButton>
+#include <QRadioButton>
 #include <QSettings>
+#include <QSpinBox>
 #include <QStandardPaths>
+#include <QVBoxLayout>
+#include <QHBoxLayout>
+#include <algorithm>
 
 void MainWindow::setSettingsDir(const QString& dirPath) {
   settingsDir_ = dirPath;
@@ -30,6 +38,14 @@ bool MainWindow::saveSettingsNow() {
   st.setValue(QStringLiteral("tqQtDecoration"), decorationKind());
   st.setValue(QStringLiteral("tqQtMaxChars"), maxChars_);
   st.setValue(QStringLiteral("tqQtMaxLines"), maxLines_);
+  // 画布记录：未设置时不写（且清掉旧键），保证首启判定不被默认占位污染。
+  if (canvasConfigured_) {
+    st.setValue(QStringLiteral("tqQtCanvasW"), canvas_.width);
+    st.setValue(QStringLiteral("tqQtCanvasH"), canvas_.height);
+  } else {
+    st.remove(QStringLiteral("tqQtCanvasW"));
+    st.remove(QStringLiteral("tqQtCanvasH"));
+  }
   st.setValue(QStringLiteral("tqExportFolderPath"), dir);
   st.sync();
   // 本地 JSON：歌库 + 样式模板（tqSectionStyleTemplates 形状）
@@ -88,6 +104,17 @@ bool MainWindow::loadSettingsNow() {
       st.value(QStringLiteral("tqQtTitleFollows"), "1").toString() != "0");
   setDecorationKind(st.value(QStringLiteral("tqQtDecoration"),
                              decorationKind()).toInt());
+  // 画布记录：两键齐全且过 core 校验才算已设置，否则首启走向导。
+  canvasConfigured_ = false;
+  if (st.contains(QStringLiteral("tqQtCanvasW")) &&
+      st.contains(QStringLiteral("tqQtCanvasH"))) {
+    const auto parsed = lyriccore::parseCanvasSize(
+        st.value(QStringLiteral("tqQtCanvasW")).toString().toStdString() +
+        "x" +
+        st.value(QStringLiteral("tqQtCanvasH")).toString().toStdString());
+    if (parsed) { canvas_ = *parsed; canvasConfigured_ = true; }
+  }
+  refreshCanvasUi();
   maxChars_ = st.value(QStringLiteral("tqQtMaxChars"), maxChars_).toInt();
   maxLines_ = st.value(QStringLiteral("tqQtMaxLines"), maxLines_).toInt();
   QFile lf(dir + QStringLiteral("/library.json"));
@@ -133,3 +160,135 @@ bool MainWindow::loadSettingsNow() {
   return true;
 }
 
+
+// ---- 画布屏幕（2026-12-16 首次设置向导 + 设置入口同一对话框）----
+void MainWindow::refreshCanvasUi() {
+  if (!canvasLabel_) return;
+  canvasLabel_->setText(canvasConfigured_
+      ? uiTr(QStringLiteral("qt.canvasCurrent"))
+            .arg(canvas_.width).arg(canvas_.height)
+      : uiTr(QStringLiteral("qt.canvasUnset")));
+}
+bool MainWindow::setCanvasSize(int width, int height) {
+  if (!lyriccore::isValidCanvasSize(width, height)) return false;
+  canvas_ = lyriccore::CanvasSize{width, height};
+  canvasConfigured_ = true;
+  refreshCanvasUi();
+  // 预览/分页校验/装饰按新画布重算（分页字数/行数不变，整块入画布
+  // 校验与装饰几何随画布）；导出在构造 options 时读 canvas_。
+  if (!song_.sections.empty()) repaginate();
+  else refreshPreview();
+  return true;
+}
+QDialog* MainWindow::createCanvasSetupDialog() {
+  auto* dialog = new QDialog(this);
+  dialog->setObjectName(QStringLiteral("canvasSetupDialog"));
+  dialog->setWindowTitle(uiTr(canvasConfigured_
+      ? QStringLiteral("qt.canvasSettingsTitle")
+      : QStringLiteral("qt.canvasWizardTitle")));
+  dialog->setModal(true);
+  auto* layout = new QVBoxLayout(dialog);
+  auto* desc = new QLabel(dialog);
+  desc->setObjectName(QStringLiteral("canvasDesc"));
+  desc->setWordWrap(true);
+  // 文案数字取代码实际基准：zhBaseSize_ 为 720 高口径（默认 84），
+  // 1080 高按高比例即 zhBaseSize_*1.5（默认 126）。
+  desc->setText(uiTr(QStringLiteral("qt.canvasDesc"))
+      .arg(QString::number(zhBaseSize_, 'f', 0),
+           QString::number(lyriccore::zhSizeAtCanvas(zhBaseSize_, 1080),
+                           'f', 0)));
+  layout->addWidget(desc);
+  auto* presetLabel = new QLabel(uiTr(QStringLiteral("qt.canvasPresetLabel")),
+                                 dialog);
+  layout->addWidget(presetLabel);
+  std::vector<QRadioButton*> presets;
+  const auto& presetSizes = lyriccore::canvasPresets();
+  for (size_t i = 0; i < presetSizes.size(); ++i) {
+    const auto& c = presetSizes[i];
+    QString text = QStringLiteral("%1 \u00d7 %2").arg(c.width).arg(c.height);
+    if (c.width * 3 == c.height * 4) text += QStringLiteral(" (4:3)");
+    auto* radio = new QRadioButton(text, dialog);
+    radio->setObjectName(QStringLiteral("canvasPreset%1").arg((int)i));
+    radio->setChecked(canvasConfigured_ && canvas_ == c);
+    layout->addWidget(radio);
+    presets.push_back(radio);
+  }
+  if (!canvasConfigured_) presets[0]->setChecked(true);
+  auto* customRadio = new QRadioButton(
+      uiTr(QStringLiteral("qt.canvasCustom")), dialog);
+  customRadio->setObjectName(QStringLiteral("canvasCustomRadio"));
+  const bool isPreset = std::any_of(presetSizes.begin(), presetSizes.end(),
+      [this](const lyriccore::CanvasSize& c) { return c == canvas_; });
+  if (canvasConfigured_ && !isPreset) customRadio->setChecked(true);
+  layout->addWidget(customRadio);
+  auto* customRow = new QHBoxLayout();
+  auto* wSpin = new QSpinBox(dialog);
+  wSpin->setObjectName(QStringLiteral("canvasCustomW"));
+  wSpin->setRange(lyriccore::kCanvasMinW, lyriccore::kCanvasMaxW);
+  wSpin->setValue(canvas_.width);
+  wSpin->setPrefix(uiTr(QStringLiteral("qt.canvasWidth")) +
+                   QLatin1Char(' '));
+  auto* hSpin = new QSpinBox(dialog);
+  hSpin->setObjectName(QStringLiteral("canvasCustomH"));
+  hSpin->setRange(lyriccore::kCanvasMinH, lyriccore::kCanvasMaxH);
+  hSpin->setValue(canvas_.height);
+  hSpin->setPrefix(uiTr(QStringLiteral("qt.canvasHeight")) +
+                   QLatin1Char(' '));
+  customRow->addWidget(wSpin);
+  customRow->addWidget(hSpin);
+  layout->addLayout(customRow);
+  auto* error = new QLabel(dialog);
+  error->setObjectName(QStringLiteral("canvasError"));
+  error->setWordWrap(true);
+  error->setVisible(false);
+  layout->addWidget(error);
+  auto* btnRow = new QHBoxLayout();
+  auto* okBtn = new QPushButton(uiTr(QStringLiteral("qt.canvasOk")), dialog);
+  okBtn->setObjectName(QStringLiteral("canvasOk"));
+  auto* cancelBtn = new QPushButton(
+      uiTr(QStringLiteral("qt.canvasCancel")), dialog);
+  cancelBtn->setObjectName(QStringLiteral("canvasCancel"));
+  btnRow->addStretch();
+  btnRow->addWidget(cancelBtn);
+  btnRow->addWidget(okBtn);
+  layout->addLayout(btnRow);
+  connect(cancelBtn, &QPushButton::clicked, dialog, &QDialog::reject);
+  connect(okBtn, &QPushButton::clicked, dialog,
+          [this, dialog, presets, presetSizes, customRadio, wSpin, hSpin,
+           error] {
+    lyriccore::CanvasSize chosen = canvas_;
+    if (customRadio->isChecked()) {
+      chosen = lyriccore::CanvasSize{wSpin->value(), hSpin->value()};
+      if (!lyriccore::isValidCanvasSize(chosen)) {
+        error->setText(uiTr(QStringLiteral("qt.canvasInvalid"))
+            .arg(lyriccore::kCanvasMinW).arg(lyriccore::kCanvasMaxW)
+            .arg(lyriccore::kCanvasMinH).arg(lyriccore::kCanvasMaxH));
+        error->setVisible(true);
+        return;  // 不关对话框，用户改到合理范围再保存
+      }
+    } else {
+      for (size_t i = 0; i < presets.size(); ++i)
+        if (presets[i]->isChecked()) chosen = presetSizes[i];
+    }
+    if (!setCanvasSize(chosen.width, chosen.height)) return;
+    saveSettingsNow();  // 选择即落盘（tqQtCanvasW/H），下次启动不弹
+    showStatusKey(QStringLiteral("qt.canvasSaved"),
+                  {QString::number(chosen.width),
+                   QString::number(chosen.height)});
+    dialog->accept();
+  });
+  return dialog;
+}
+bool MainWindow::maybeShowCanvasSetup() {
+  if (canvasConfigured_) return true;  // 已有设置不弹向导
+  QDialog* dialog = createCanvasSetupDialog();
+  dialog->exec();
+  const bool done = canvasConfigured_;
+  delete dialog;
+  return done;
+}
+void MainWindow::openCanvasSettings() {
+  QDialog* dialog = createCanvasSetupDialog();
+  dialog->exec();
+  delete dialog;
+}

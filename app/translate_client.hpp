@@ -28,11 +28,16 @@
 //     GET {RELAY_BASE}/fetch?url=<编码后的目标 URL>，响应
 //     {ok,kind,url,title,text,truncated}，只用于抓取页面；AI 翻译的 POST
 //     在 Electron 里没有走备用线路的通道（aiPost 只直连）。
-// 因此本骨架的默认请求/响应形状按 AI 翻译的 OpenAI 兼容形状做（需密钥、
-// 有 401 语义，与本类配置项对应）；解析函数同时兼容 Claude / Google /
-// MyMemory 三种已核实形状。备用线路一腿暂按「同一请求形状 POST 到
-// fallbackBaseUrl」实现，待与备用线路服务端对齐后再定（见 .cpp 注），
-// 未核实前不要假设线上备用线路已支持该 POST。
+// 线路选择（[translate] 2026-12-16 补齐）：
+//   - 已注入 AI 直连地址且有密钥：AI 直连优先；网络错误/超时/5xx 且
+//     fallbackBaseUrl（备用线路基址注入点，默认空、生产路由未定案不填）
+//     非空时，同一请求形状 POST 到备用线路（待与备用线路服务端对齐，
+//     未核实前不要假设线上备用线路已支持该 POST）。
+//   - 无密钥或未注入 AI 地址：优雅降级走无密钥机翻——Google gtx 直连
+//     优先，网络错误/超时/5xx 改走 MyMemory 兜底；401/403 等明确
+//     拒绝不回退。allowMachineFallback=false 时无密钥只报未配置、
+//     不发请求（离线测试/显式禁用用）。
+// 解析函数兼容 OpenAI / Claude / Google / MyMemory 四种已核实形状。
 // 请求构造与响应解析均为可替换函数（setRequestBuilder /
 // setResponseParser），接线时按最终选定的提供方替换即可，不必改本类逻辑。
 //
@@ -43,8 +48,10 @@
 #include <QObject>
 #include <QString>
 #include <QUrl>
+#include <QVector>
 #include <functional>
 #include <memory>
+#include <utility>
 
 class QNetworkAccessManager;
 class QNetworkReply;
@@ -60,8 +67,14 @@ class TranslateClient : public QObject {
     QUrl fallbackBaseUrl;
     QString apiKey;                 // 可空（无密钥接口或未配置）
     QString model;                  // AI 翻译模型名；默认构造器需要
-    bool requiresApiKey = true;     // 接口是否需要密钥（机器翻译类设 false）
+    bool requiresApiKey = true;     // AI 接口是否需要密钥
     int timeoutMs = 15000;          // 每腿超时（Electron 机翻 15s、AI 30s）
+    // 无密钥机翻两腿的基址注入点（离线测试注入假服务端用）；空 =
+    // Electron 已核实的 Google gtx / MyMemory 官方地址（见 .cpp）。
+    // 与 fallbackBaseUrl 不同：那是备用线路（生产路由）注入点，默认空。
+    QUrl machineDirectBaseUrl;
+    QUrl machineFallbackBaseUrl;
+    bool allowMachineFallback = true;  // 无密钥时走无密钥机翻线路
   };
 
   // 一次请求的完整产物：请求头/地址 + 请求体（GET 类接口 body 可空，
@@ -101,11 +114,28 @@ class TranslateClient : public QObject {
   // 取消全部在途请求（不发 finished 信号）。
   void cancelAll();
 
+  // 目标语言集：照 Electron AI_LANG_NAMES（index.html 约 19626 行）
+  // 14 种（code, 原生名）；界面下拉与校验共用此单一来源。
+  static QVector<std::pair<QString, QString>> targetLanguages();
+  static bool isSupportedTargetLang(const QString& code);
+  static QString targetLangName(const QString& code);
+
   // 默认形状（公开以便单测与接线时复用/对照）。
   static BuiltRequest defaultBuildRequest(const QUrl& baseUrl,
                                           const QString& text,
                                           const QString& targetLang,
                                           const Config& config);
+  // 无密钥机翻形状：Google gtx GET（baseUrl 空用官方地址；注入基址
+  // 时在其路径后补 /translate_a/single，已以该路径结尾则原样用）。
+  static BuiltRequest googleBuildRequest(const QUrl& baseUrl,
+                                         const QString& text,
+                                         const QString& targetLang,
+                                         const Config& config);
+  // MyMemory GET（baseUrl 空用官方地址；注入基址时补 /get）。
+  static BuiltRequest myMemoryBuildRequest(const QUrl& baseUrl,
+                                           const QString& text,
+                                           const QString& targetLang,
+                                           const Config& config);
   static bool defaultParseResponse(const QByteArray& body,
                                    QString* outTranslated, QString* outError);
 
@@ -115,13 +145,15 @@ class TranslateClient : public QObject {
 
  private:
   struct Job;  // 一次 translate() 的状态（.cpp 内定义）
-  void startLeg(const std::shared_ptr<Job>& job, bool useFallback);
+  enum class Leg { AiDirect, AiFallback, MachineDirect, MachineFallback };
+  void startLeg(const std::shared_ptr<Job>& job, Leg leg);
   void onReplyFinished(const std::shared_ptr<Job>& job, QNetworkReply* reply,
-                       bool useFallback, bool timedOut);
+                       Leg leg, bool timedOut);
   void failAsync(const QString& message);  // 降级：异步发失败信号
 
   Config config_;
   QNetworkAccessManager* nam_ = nullptr;
   RequestBuilder builder_;
+  bool customBuilder_ = false;  // 注入的 builder 覆盖全部腿的形状
   ResponseParser parser_;
 };

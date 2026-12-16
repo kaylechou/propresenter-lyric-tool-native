@@ -13,7 +13,10 @@
 #include <QLineEdit>
 #include <QPlainTextEdit>
 #include <QPushButton>
+#include <QSettings>
 #include <QSignalSpy>
+#include <QTcpServer>
+#include <QTcpSocket>
 #include <QDir>
 #include <QColor>
 #include <cmath>
@@ -25,6 +28,35 @@
 #include "lyriccore/i18n.hpp"
 #include "../app/i18n_bind.hpp"
 static int failures = 0;
+// [translate] 离线假机翻服务端：记录请求、回 Google gtx 数组形状。
+struct FakeTranslateServer : QObject {
+  QTcpServer server; int hits = 0; QByteArray lastRequest;
+  QByteArray body = QByteArrayLiteral(
+      "[[[\"amazing grace\\n\",\"x\"],[\"how sweet\",\"y\"]],null,\"zh-CN\"]");
+  FakeTranslateServer() {
+    connect(&server, &QTcpServer::newConnection, this, [this] {
+      while (QTcpSocket* sock = server.nextPendingConnection()) {
+        ++hits;
+        connect(sock, &QTcpSocket::readyRead, this, [this, sock] {
+          lastRequest += sock->readAll();
+          if (!lastRequest.contains("\r\n\r\n")) return;
+          const QByteArray resp =
+              "HTTP/1.1 200 X\r\nContent-Type: application/json\r\n"
+              "Content-Length: " + QByteArray::number(body.size()) +
+              "\r\nConnection: close\r\n\r\n" + body;
+          sock->write(resp); sock->flush(); sock->disconnectFromHost();
+        });
+        connect(sock, &QTcpSocket::disconnected, sock,
+                &QObject::deleteLater);
+      }
+    });
+  }
+  bool listen() { return server.listen(QHostAddress::LocalHost, 0); }
+  QString baseUrl() const {
+    return QStringLiteral("http://127.0.0.1:%1/v1")
+        .arg(server.serverPort());
+  }
+};
 #define CHECK(cond) do { if (!(cond)) { std::printf("FAIL %d %s\n", __LINE__, #cond); ++failures;}} while (0)
 int main(int argc, char** argv) {
 QApplication app(argc, argv);
@@ -198,9 +230,16 @@ CHECK(win.findChild<QListWidget*>("themeList") != nullptr);
   CHECK(win.exportPptxTo(pptxPath));
   QFile fx(pptxPath); CHECK(fx.open(QIODevice::ReadOnly));
   CHECK(fx.readAll().contains("Corner"));
+  // [translate] 离线：机翻两腿注入本机关闭端口，绝不真连外网；
+  // 失败状态须回界面（原文保留）。
+  win.setTranslateMachineEndpoints(QStringLiteral("http://127.0.0.1:1/v1"),
+                                   QStringLiteral("http://127.0.0.1:1/v1"));
   CHECK(win.translateCurrent());
-  QTest::qWait(300);
+  for (int i = 0; i < 50 && win.translateStatus().contains(
+           QStringLiteral("正在翻译")); ++i)
+    QTest::qWait(100);
   CHECK(!win.translateStatus().isEmpty());
+  CHECK(!win.translateStatus().contains(QStringLiteral("正在翻译")));
 
   // 11) 歌名页跟随最长行开关 + 五语/界面主题 + 搜索骨架状态
   CHECK(win.titleFollowsSongRule());
@@ -494,6 +533,105 @@ CHECK(win.findChild<QListWidget*>("themeList") != nullptr);
   win.setUiThemeId(QStringLiteral("theme-vibrant"));
   auto* navImport = win.findChild<QPushButton*>("nav0");
   if (navImport) navImport->click();
+}
+{
+  // [translate] 目标语言贯通 + 译文呈现/填入 + 密钥入口（离线假回复）
+  win.setUiLangCode(QStringLiteral("zh-CN"));
+  QTemporaryDir trDir; CHECK(trDir.isValid());
+  win.setSettingsDir(trDir.path());
+  auto* langCombo = win.findChild<QComboBox*>("targetLangCombo");
+  CHECK(langCombo != nullptr && langCombo->count() == 14);
+  CHECK(win.setTargetLangCode(QStringLiteral("ja")));
+  CHECK(win.targetLangCode() == QStringLiteral("ja"));
+  CHECK(langCombo->currentData().toString() == QStringLiteral("ja"));
+  CHECK(!win.setTargetLangCode(QStringLiteral("xx")));  // 非法拒绝
+  CHECK(win.targetLangCode() == QStringLiteral("ja"));
+  // 密钥：密码框、不回显、只进 QSettings 独立键
+  auto* keyEdit = win.findChild<QLineEdit*>("translateApiKeyEdit");
+  CHECK(keyEdit != nullptr);
+  CHECK(keyEdit->echoMode() == QLineEdit::Password);
+  const QString dummyKey = QStringLiteral("dummy-test-key-not-real");
+  keyEdit->setText(dummyKey);
+  auto* saveKeyBtn = win.findChild<QPushButton*>("saveTranslateKeyBtn");
+  CHECK(saveKeyBtn != nullptr);
+  saveKeyBtn->click();
+  CHECK(keyEdit->text().isEmpty());  // 不回显明文
+  CHECK(win.hasTranslateApiKey());
+  CHECK(!win.statusText().contains(dummyKey));
+  {
+    QSettings st(trDir.filePath("settings.ini"), QSettings::IniFormat);
+    CHECK(st.value(QStringLiteral("tqQtTranslateApiKey")).toString() ==
+          dummyKey);
+  }
+  // settings snapshot/KV 落盘文件（library/templates）不含密钥；
+  // saveSettingsNow 也不把密钥写进其它键。
+  CHECK(win.saveSettingsNow());
+  for (const char* fn : {"library.json", "templates.json"}) {
+    QFile f(trDir.filePath(QString::fromUtf8(fn)));
+    CHECK(f.open(QIODevice::ReadOnly));
+    CHECK(!QString::fromUtf8(f.readAll()).contains(dummyKey));
+  }
+  {
+    QSettings st(trDir.filePath("settings.ini"), QSettings::IniFormat);
+    int keyHits = 0;
+    for (const QString& k : st.allKeys())
+      if (st.value(k).toString().contains(dummyKey)) ++keyHits;
+    CHECK(keyHits == 1);  // 只在独立键
+    CHECK(win.translateBackupBase().isEmpty());  // 备用基址默认空
+  }
+  // 清除后走无密钥机翻：假 Google 直连，tl 须为所选 ja
+  auto* clearKeyBtn = win.findChild<QPushButton*>("clearTranslateKeyBtn");
+  CHECK(clearKeyBtn != nullptr);
+  clearKeyBtn->click();
+  CHECK(!win.hasTranslateApiKey());
+  {
+    QSettings st(trDir.filePath("settings.ini"), QSettings::IniFormat);
+    CHECK(!st.contains(QStringLiteral("tqQtTranslateApiKey")));
+  }
+  win.setTitleArtist(QStringLiteral("奇异恩典"), QString());
+  win.setInputText(QStringLiteral("主歌一\n奇异恩典何等甘甜\n我罪已得赦免\n"));
+  CHECK(win.runPipeline());
+  FakeTranslateServer fake;
+  CHECK(fake.listen());
+  win.setTranslateMachineEndpoints(fake.baseUrl(), fake.baseUrl());
+  CHECK(win.translateCurrent());
+  for (int i = 0; i < 50 && win.translatedText().isEmpty(); ++i)
+    QTest::qWait(100);
+  CHECK(fake.hits == 1);
+  CHECK(fake.lastRequest.contains("tl=ja"));  // 所选语言真正贯通
+  CHECK(win.translatedText().contains(QStringLiteral("amazing grace")));
+  auto* result = win.findChild<QPlainTextEdit*>("translateResult");
+  CHECK(result != nullptr);
+  CHECK(result->toPlainText().contains(QStringLiteral("how sweet")));
+  // 未点填入前预览无译文、原文不变（不静默覆盖）
+  CHECK(!win.previewText().contains(QStringLiteral("amazing grace")));
+  CHECK(win.previewText().contains(QStringLiteral("奇异恩典何等甘甜")));
+  auto* applyBtn = win.findChild<QPushButton*>("applyTranslationBtn");
+  CHECK(applyBtn != nullptr && applyBtn->isEnabled());
+  applyBtn->click();
+  // ja 译文原样填入译文行（英文大写规则只对 en），预览可见、原文仍在
+  CHECK(win.previewText().contains(QStringLiteral("amazing grace")));
+  CHECK(win.previewText().contains(QStringLiteral("奇异恩典何等甘甜")));
+  CHECK(win.translateStatus().contains(QStringLiteral("已填入译文行")));
+  // 行数不一致拒绝填入、译文保留在译文区
+  result->setPlainText(QStringLiteral("only one line"));
+  CHECK(!win.applyTranslationToLines());
+  CHECK(win.translateStatus().contains(QStringLiteral("不一致")));
+  CHECK(win.previewText().contains(QStringLiteral("amazing grace")));
+  // en 填入首字母大写
+  CHECK(win.setTargetLangCode(QStringLiteral("en")));
+  result->setPlainText(QStringLiteral("amazing grace\nhow sweet"));
+  // pending 仍为 ja 时不强制；重新翻译走 en 后再填
+  fake.lastRequest.clear();
+  CHECK(win.translateCurrent());
+  for (int i = 0; i < 50 && !fake.lastRequest.contains("tl=en"); ++i)
+    QTest::qWait(100);
+  for (int i = 0; i < 50 && win.translateStatus().contains(
+           QStringLiteral("正在翻译")); ++i)
+    QTest::qWait(100);
+  CHECK(fake.lastRequest.contains("tl=en"));
+  CHECK(win.applyTranslationToLines());
+  CHECK(win.previewText().contains(QStringLiteral("Amazing grace")));
 }
 {
   // [services] 帮助菜单接线：版本单一来源、动作 objectName、反馈对话框

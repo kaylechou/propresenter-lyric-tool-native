@@ -78,7 +78,10 @@ void MainWindow::retranslateUi() {
       {"exportPptx", "qt.exportPptxBtn"},
       {"titleFollowCheck", "qt.titleFollow"},
       {"fromClipboard", "fromClipboard"}, {"clearInput", "clearBtn"},
-      {"webSearch", "qt.webSearch"}, {"prevPage", "prevPage"},
+      {"webSearch", "qt.webSearch"}, {"searchStop", "wmSearchStop"},
+      {"searchApplyCandidate", "qt.searchApplyCandidate"},
+      {"searchApplyRecommend", "qt.searchApplyRecommend"},
+      {"searchResultsTitle", "qt.searchResultsTitle"}, {"prevPage", "prevPage"},
       {"nextPage", "nextPage"}, {"optNotation", "delNumLines"},
       {"optChords", "delChordLines"}, {"optEdges", "trimNumSym"},
       {"optSpaces", "trimHanSpace"}, {"optPunct", "delPunct"},
@@ -108,7 +111,14 @@ void MainWindow::retranslateUi() {
       {"deleteTemplate", "qt.deleteTemplate"},
       {"englishCheck", "qt.englishLine"},
       {"translateBtn", "qt.translateCurrentBtn"},
-      {"fontLabel", "qt.fontSystem"}, {"translateNote", "qt.translateNote"}};
+      {"targetLangLabel", "qt.targetLangLabel"},
+      {"translateResultLabel", "qt.translateResultLabel"},
+      {"applyTranslationBtn", "qt.applyTranslationBtn"},
+      {"translateKeyLabel", "qt.translateKeyLabel"},
+      {"saveTranslateKeyBtn", "qt.saveTranslateKeyBtn"},
+      {"clearTranslateKeyBtn", "qt.clearTranslateKeyBtn"},
+      {"fontLabel", "qt.fontSystem"}, {"translateNote", "qt.translateNote"},
+      {"canvasSettingsBtn", "qt.canvasSettingsBtn"}};
   for (auto it = kTextKeys.constBegin(); it != kTextKeys.constEnd(); ++it) {
     if (auto* b = findChild<QPushButton*>(it.key())) b->setText(esc(uiTr(it.value())));
     else if (auto* c = findChild<QCheckBox*>(it.key())) c->setText(esc(uiTr(it.value())));
@@ -122,6 +132,7 @@ void MainWindow::retranslateUi() {
       {"categoryNameEdit", "dlgCatName"},
       {"sectionNameEdit", "qt.sectionNamePh"},
       {"templateNameEdit", "tplNameLabel"},
+      {"translateApiKeyEdit", "qt.translateKeyPh"},
       {"textColorEdit", "qt.textColorPh"}};
   for (auto it = kPhKeys.constBegin(); it != kPhKeys.constEnd(); ++it) {
     if (auto* e = findChild<QLineEdit*>(it.key()))
@@ -241,8 +252,13 @@ void MainWindow::retranslateUi() {
   refreshSectionList();
   refreshLibraryUi();
   renderPreviewFit();
+  refreshCanvasUi();
   if (!lastErrorSrc_.isEmpty()) lastError_ = renderSource(lastErrorSrc_);
   if (!searchHintSrc_.isEmpty()) searchHint_ = renderSource(searchHintSrc_);
+  refreshSearchUi();
+  if (auto* e = findChild<QPlainTextEdit*>(QStringLiteral("translateResult")))
+    e->setPlaceholderText(uiTr(QStringLiteral("qt.translateResultPh")));
+  refreshTranslateKeyState();
   if (!translateStatusSrc_.isEmpty())
     translateStatus_ = renderSource(translateStatusSrc_);
   if (status_ && !lastStatusSrc_.isEmpty())

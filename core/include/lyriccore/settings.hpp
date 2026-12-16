@@ -1,5 +1,6 @@
 #pragma once
 #include "lyriccore/json.hpp"  // JsonValue / parseJson / stringifyJson / IdGen（不再拖入歌库/导出头）
+#include "lyriccore/layout_const.hpp"  // CanvasSize/画布预设与校验
 #include "lyriccore/theme.hpp"    // ThemeStyle（样式模板应用目标）
 #include <cstddef>
 #include <map>
@@ -320,6 +321,13 @@ inline constexpr const char* kQtPyToneOn = "tqQtPyToneOn";
 // 歌名页跟随整首最长行开关为 Qt 新增（Electron 无此档），"1"/"0"，默认开
 // （默认与整首一致，见多语排版铁律）。
 inline constexpr const char* kQtTitleFollowSong = "tqQtTitleFollowSong";
+// 画布屏幕（2026-12-16 用户追加首次设置）：宽高各存像素整数字符串。
+// 两键齐全且过 isValidCanvasSize 才算已设置；无记录/损坏 -> 首次启动
+// 向导（needsCanvasSetup）。Electron 的画布在 Settings.canvasSize
+// （"1920x1080" 形、进 67 字段白名单），Qt 另存独立键作「已设置」
+// 判定，应用时同步回 Settings.canvasSize（applyCanvasSize）。
+inline constexpr const char* kQtCanvasW = "tqQtCanvasW";
+inline constexpr const char* kQtCanvasH = "tqQtCanvasH";
 }  // namespace keys
 
 // 密钥键判定：ssGhPat / lyricCloudToken(.provider) / lyricMxKey / lyricAuth。
@@ -423,4 +431,11 @@ void applyPyToneOn(Settings& settings, bool on);
 bool pyToneOnOf(const Settings& settings);
 bool titleFollowSong(const KeyValueStore& store);  // 歌名页跟随，默认开
 bool setTitleFollowSong(KeyValueStore& store, bool on);
+// 画布屏幕：未存/任一键缺失/非整数/超范围 -> nullopt（= 须首次设置）。
+std::optional<CanvasSize> canvasSize(const KeyValueStore& store);
+bool needsCanvasSetup(const KeyValueStore& store);  // !canvasSize(store)
+bool setCanvasSize(KeyValueStore& store, const CanvasSize& size);  // 非法拒绝
+// 与 Settings.canvasSize（"1920x1080" 形）互转同步。
+void applyCanvasSize(Settings& settings, const CanvasSize& size);
+std::optional<CanvasSize> canvasSizeOf(const Settings& settings);
 }  // namespace lyriccore

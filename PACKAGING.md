@@ -168,19 +168,19 @@ cpack --config build/CPackConfig.cmake -C Release -B dist   # 生成器由平台
 ## 未验证项（明说）
 
 - **Win 真打包未验**：MSVC 编译、windeployqt 拷 DLL/插件、NSIS 安装包生成与
-  安装/卸载、SmartScreen 实际提示，均待 CI 首次运行 + Win 真机。
+  安装/卸载、SmartScreen 实际提示，CI 已双绿实跑（MSVC/windeployqt/NSIS 生成），安装/卸载与 SmartScreen 提示待 Win 真机。
   NSIS 快捷方式命令的转义只按 CPack 文档写，未经 makensis 实跑。
 - **Mac 真打包未验**：universal2 链接、macdeployqt、ad-hoc 签名后
   Apple Silicon 能否启动、Gatekeeper 拦截形态、zip 解压后软链接完整性，
-  均待 CI 首次运行 + Mac 真机。
+  CI 已双绿实跑（universal2/macdeployqt/ad-hoc 签名），Apple Silicon 启动与 Gatekeeper 形态待 Mac 真机。
 - install-qt-action 的 arch 名（win64_msvc2022_64 / clang_64）与 Qt 6.8.3
   组合未实跑；windows-latest 是否自带 makensis 未实测（CI 有缺失补装兜底）。
 - 应用图标已接入（2026-12-16，见白名单一节），但 Win exe/NSIS 与 Mac bundle
   的图标实际显示未验：本机 Linux 只能验图标文件内部条目与 CMake configure，
-  `.rc` 编译（MSVC rc.exe）、Finder/Dock 显示、NSIS 图标均待 CI/真机。
-- **OCR 随包 CI 生成待首跑**（[ocr-ci] 2026-12-16 接线）：Win 官方
+  `.rc` 编译 CI 已通过；Finder/Dock 显示、NSIS 图标实际显示待真机。
+- **OCR 随包 CI 已双绿**（run 49770991743，包内 HELLO 真识别）：Win 官方
   安装包解压、Mac 双架构静态构建 universal tesseract、tessdata/
-  许可证抓取、包内 OCR 冒烟与签名校验均未在 CI 实跑；本机只验了
+  许可证抓取、包内 OCR 冒烟与签名校验均已 CI 实跑；真实歌谱待真机。本机另验了
   YAML/脚本语法、包校验逻辑模拟、CMake configure 与同规则
   最小工程 install 执行位保留。
   `ocr/` 已 gitignore（CI 生成、不入仓），`dist/` 亦已忽略。
