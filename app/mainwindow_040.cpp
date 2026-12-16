@@ -439,7 +439,7 @@ QDialog* MainWindow::createAdvancedSettingsDialog() {
   btnRow->addStretch(); btnRow->addWidget(cancel); btnRow->addWidget(ok);
   outer->addLayout(btnRow);
   connect(cancel, &QPushButton::clicked, dialog, &QDialog::reject);
-  connect(ok, &QPushButton::clicked, dialog, [=, this] {
+  connect(ok, &QPushButton::clicked, dialog, [=] {
     auto& s = adv_;
     s.strokeOn = strokeOn->isChecked();
     s.strokeWidth = strokeW->value();
