@@ -14,6 +14,7 @@
 #include <QVBoxLayout>
 #include <QHBoxLayout>
 #include <algorithm>
+#include "preview_canvas.hpp"
 
 void MainWindow::setSettingsDir(const QString& dirPath) {
   settingsDir_ = dirPath;
@@ -47,6 +48,16 @@ bool MainWindow::saveSettingsNow() {
     st.remove(QStringLiteral("tqQtCanvasH"));
   }
   st.setValue(QStringLiteral("tqExportFolderPath"), dir);
+  // 0.2.0：最近文件/预览背景/窗口状态记忆
+  st.setValue(QStringLiteral("tqQtRecentFiles"), recentFiles_);
+  st.setValue(QStringLiteral("tqQtPreviewBg"), previewBgPath_);
+  st.setValue(QStringLiteral("tqQtWinGeometry"),
+              QString::fromLatin1(saveGeometry().toBase64()));
+  st.setValue(QStringLiteral("tqQtWinState"),
+              QString::fromLatin1(saveState().toBase64()));
+  st.setValue(QStringLiteral("tqQtWinW"), width());
+  st.setValue(QStringLiteral("tqQtWinH"), height());
+  st.setValue(QStringLiteral("tqQtWinMax"), isMaximized() ? "1" : "0");
   st.sync();
   // 本地 JSON：歌库 + 样式模板（tqSectionStyleTemplates 形状）
   QFile lf(dir + QStringLiteral("/library.json"));
@@ -171,7 +182,28 @@ bool MainWindow::loadSettingsNow() {
         templateList_->addItem(QString::fromUtf8(t.name));
     }
   }
+  // 0.2.0：最近文件/预览背景/窗口状态恢复；载入完成即启用自动落盘
+  recentFiles_ = st.value(QStringLiteral("tqQtRecentFiles")).toStringList();
+  rebuildRecentMenu();
+  previewBgPath_ =
+      st.value(QStringLiteral("tqQtPreviewBg")).toString();
+  if (!previewBgPath_.isEmpty() && previewCanvas_)
+    previewCanvas_->setBackgroundImage(previewBgPath_);
+  const QByteArray geo = QByteArray::fromBase64(
+      st.value(QStringLiteral("tqQtWinGeometry")).toString().toLatin1());
+  if (!geo.isEmpty()) restoreGeometry(geo);
+  const QByteArray wst = QByteArray::fromBase64(
+      st.value(QStringLiteral("tqQtWinState")).toString().toLatin1());
+  if (!wst.isEmpty()) restoreState(wst);
+  // 显式宽高兜底（offscreen/无边框环境 saveGeometry 不可靠时仍恢复）
+  const int winW = st.value(QStringLiteral("tqQtWinW"), 0).toInt();
+  const int winH = st.value(QStringLiteral("tqQtWinH"), 0).toInt();
+  if (winW >= 640 && winH >= 480) resize(winW, winH);
+  if (st.value(QStringLiteral("tqQtWinMax")).toString() == "1")
+    setWindowState(windowState() | Qt::WindowMaximized);
   refreshLibraryUi();
+  refreshPreviewCanvas();
+  autoSaveEnabled_ = true;
   return true;
 }
 
@@ -193,6 +225,7 @@ bool MainWindow::setCanvasSize(int width, int height) {
   // 校验与装饰几何随画布）；导出在构造 options 时读 canvas_。
   if (!song_.sections.empty()) repaginate();
   else refreshPreview();
+  scheduleAutoSave();
   return true;
 }
 QDialog* MainWindow::createCanvasSetupDialog() {

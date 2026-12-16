@@ -7,6 +7,7 @@
 #include <QHBoxLayout>
 #include <QLineEdit>
 #include <QListWidget>
+#include <QListView>
 #include <QPushButton>
 #include <QVBoxLayout>
 #include "lyriccore/protheme_export.hpp"
@@ -17,6 +18,10 @@ QWidget* MainWindow::buildStylePage(QWidget* stack) {
 // 样式页：内置主题列表（数据来自 core theme）
 auto* page = new QWidget(stack); auto* pl = new QVBoxLayout(page);
 themeList_ = new QListWidget(page); themeList_->setObjectName("themeList");
+themeList_->setFlow(QListView::LeftToRight);
+themeList_->setWrapping(true);
+themeList_->setResizeMode(QListView::Adjust);
+themeList_->setGridSize(QSize(190, 40));
 for (const auto& t : lyriccore::builtinThemes()) {
   auto* it = new QListWidgetItem(QString::fromUtf8(t.name), themeList_);
   it->setData(Qt::UserRole, QString::fromUtf8(t.id));
@@ -70,11 +75,13 @@ void MainWindow::setThemeId(const QString& id) {
   if (auto* t = lyriccore::themeById(id.toUtf8().toStdString()))
     fontFamily_ = QString::fromUtf8(t->fontFamily);
   refreshPreview();
+  scheduleAutoSave();
   showStatusKey(QStringLiteral("qt.appliedTheme"), {id});
 }
 void MainWindow::setDecorationKind(int kind) {
   decoration_ = static_cast<lyriccore::DecorationKind>(qBound(0, kind, 4));
   refreshPreview();
+  scheduleAutoSave();
 }
 bool MainWindow::exportProThemeTo(const QString& dirPath) {
   // 各页分别文件（不要 zip 打包多页）：每页一个 .proTheme，生效层示例
@@ -102,6 +109,7 @@ bool MainWindow::exportProThemeTo(const QString& dirPath) {
       setErrorKey(QStringLiteral("qt.cannotWriteName"), {name}); return false;
     }
   }
+  recordRecentFile(dirPath);
   showStatusKey(QStringLiteral("qt.proThemeExported"),
                 {QString::number((int)pages_.size())});
   return true;
@@ -128,6 +136,7 @@ bool MainWindow::saveStyleTemplate(const QString& name) {
     for (auto& t : templates_)
       templateList_->addItem(QString::fromUtf8(t.name));
   }
+  scheduleAutoSave();
   showStatusKey(QStringLiteral("qt.templateSaved"), {n});
   return true;
 }
@@ -159,6 +168,7 @@ bool MainWindow::deleteStyleTemplate(const QString& name) {
     for (auto& t : templates_)
       templateList_->addItem(QString::fromUtf8(t.name));
   }
+  if (templates_.size() != before) scheduleAutoSave();
   return templates_.size() != before;
 }
 QStringList MainWindow::styleTemplateNames() const {

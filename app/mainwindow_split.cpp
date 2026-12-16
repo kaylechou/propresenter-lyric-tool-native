@@ -4,6 +4,8 @@
 #include <QCheckBox>
 #include <QSpinBox>
 #include <QVBoxLayout>
+#include <QHBoxLayout>
+#include <QLabel>
 #include "lyriccore/paginate.hpp"
 
 QWidget* MainWindow::buildSplitPage(QWidget* stack) {
@@ -22,7 +24,15 @@ auto apply = [this, charsSpin, linesSpin, titleCheck] {
 connect(charsSpin, &QSpinBox::valueChanged, this, apply);
 connect(linesSpin, &QSpinBox::valueChanged, this, apply);
 connect(titleCheck, &QCheckBox::toggled, this, apply);
-pl->addWidget(charsSpin); pl->addWidget(linesSpin); pl->addWidget(titleCheck);
+auto* row = new QHBoxLayout();
+row->addWidget(charsSpin); row->addWidget(linesSpin);
+row->addWidget(titleCheck); row->addStretch();
+pl->addLayout(row);
+auto* hint = new QLabel(QStringLiteral(
+    "整行装页不拆行；原文+拼音+译文整块入画布，放不下自动缩字号。"
+    "分页结果在「分页预览」页所见即所得查看。"), page);
+hint->setObjectName("splitHint"); hint->setWordWrap(true);
+pl->addWidget(hint);
 pl->addStretch();
 return page;
 }

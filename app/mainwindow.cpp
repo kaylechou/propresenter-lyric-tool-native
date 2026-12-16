@@ -14,6 +14,12 @@
 #include <QPlainTextEdit>
 #include <QPushButton>
 #include <QResizeEvent>
+#include <QKeySequence>
+#include <QPlainTextEdit>
+#include <QCheckBox>
+#include <QComboBox>
+#include <QSpinBox>
+#include <QDoubleSpinBox>
 #include <QStackedWidget>
 #include <QStatusBar>
 #include <QVBoxLayout>
@@ -32,6 +38,8 @@ auto* nav = new QHBoxLayout();
 auto* navGroup = new QButtonGroup(central);
 navGroup->setExclusive(true);
 auto* stack = new QStackedWidget(central);
+stackWidget_ = stack;
+setAcceptDrops(true);  // 拖放导入（txt/字幕/图片/PDF/歌库 json）
 const char* modules[] = {"导入","校对","拆页","字体","段落","样式","翻译·拼音","分页预览","歌库"};
 for (int i = 0; i < 9; ++i) {
 auto* btn = new QPushButton(QString::fromUtf8(modules[i]), central);
@@ -62,52 +70,144 @@ setCentralWidget(central);
 status_ = new QLabel(this);
 status_->setObjectName("statusLabel");
 statusBar()->addWidget(status_);
-// 菜单：文件/歌词/编辑/视图/语言/帮助（文案过审叫法：备用线路/网络工具）
+// 菜单：文件/歌词/编辑/视图/语言/帮助（0.2.0 补齐空项；文案过审
+// 叫法：备用线路/网络工具）。动作 objectName 供 i18n 按名重译。
+auto mkAction = [this](QMenu* menu, const char* name, const QString& text,
+                       const QKeySequence& shortcut, auto fn) {
+  auto* a = menu->addAction(text, this, fn);
+  a->setObjectName(QLatin1String(name));
+  if (!shortcut.isEmpty()) a->setShortcut(shortcut);
+  return a;
+};
 auto* fileMenu = menuBar()->addMenu(QStringLiteral("文件"));
-fileMenu->addAction(QStringLiteral("导入文件…"), this, [this] {
+mkAction(fileMenu, "menuImport", QStringLiteral("导入文件…"),
+         QKeySequence::Open, [this] {
   const QString path = QFileDialog::getOpenFileName(
       this, uiTr(QStringLiteral("qt.importLyricsFile")), QString(),
       uiTr(QStringLiteral("qt.filterLyrics")));
   if (!path.isEmpty()) importFile(path);
 });
-fileMenu->addAction(QStringLiteral("导出.txt…"), this, [this] {
+recentMenu_ = fileMenu->addMenu(QStringLiteral("最近文件"));
+recentMenu_->setObjectName(QStringLiteral("recentMenu"));
+rebuildRecentMenu();
+fileMenu->addSeparator();
+mkAction(fileMenu, "menuExportTxt", QStringLiteral("导出.txt…"),
+         QKeySequence(), [this] {
   const QString path = QFileDialog::getSaveFileName(
       this, uiTr(QStringLiteral("qt.exportTxtBtn")), titleEdit_->text() + QStringLiteral(".txt"),
       uiTr(QStringLiteral("qt.filterText")));
   if (!path.isEmpty()) exportTxtTo(path);
 });
-fileMenu->addAction(QStringLiteral("导出.pro…"), this, [this] {
+mkAction(fileMenu, "menuExportPro", QStringLiteral("导出.pro…"),
+         QKeySequence(), [this] {
   const QString path = QFileDialog::getSaveFileName(
       this, uiTr(QStringLiteral("qt.exportProBtn")), titleEdit_->text() + QStringLiteral(".pro"),
       QStringLiteral("ProPresenter (*.pro)"));
   if (!path.isEmpty()) exportProTo(path);
 });
-fileMenu->addAction(QStringLiteral("导出.pptx…"), this, [this] {
+mkAction(fileMenu, "menuExportPptx", QStringLiteral("导出.pptx…"),
+         QKeySequence(), [this] {
   const QString path = QFileDialog::getSaveFileName(
       this, uiTr(QStringLiteral("qt.exportPptxBtn")), titleEdit_->text() + QStringLiteral(".pptx"),
       QStringLiteral("PowerPoint (*.pptx)"));
   if (!path.isEmpty()) exportPptxTo(path);
 });
-fileMenu->addAction(QStringLiteral("退出"), this, &QWidget::close);
-menuBar()->addMenu(QStringLiteral("歌词"));
-menuBar()->addMenu(QStringLiteral("编辑"));
+mkAction(fileMenu, "menuExportProTheme",
+         QStringLiteral("导出.proTheme（各页分别文件）…"), QKeySequence(),
+         [this] {
+  const QString dir = QFileDialog::getExistingDirectory(
+      this, uiTr(QStringLiteral("qt.chooseExportDir")));
+  if (!dir.isEmpty()) exportProThemeTo(dir);
+});
+fileMenu->addSeparator();
+mkAction(fileMenu, "menuQuit", QStringLiteral("退出"), QKeySequence::Quit,
+         [this] { close(); });
+// 歌词菜单（原空项补齐）
+auto* lyricsMenu = menuBar()->addMenu(QStringLiteral("歌词"));
+mkAction(lyricsMenu, "menuRunPipeline", QStringLiteral("清理并分页预览"),
+         QKeySequence(Qt::CTRL | Qt::Key_Return),
+         [this] { runPipeline(); });
+mkAction(lyricsMenu, "menuClean", QStringLiteral("智能清理"),
+         QKeySequence(), [this] { applyCleanEntry(QStringLiteral("clean")); });
+mkAction(lyricsMenu, "menuSheet", QStringLiteral("谱面过滤＋分组"),
+         QKeySequence(), [this] { applyCleanEntry(QStringLiteral("sheet")); });
+mkAction(lyricsMenu, "menuOrganize", QStringLiteral("智能整理结构"),
+         QKeySequence(),
+         [this] { applyCleanEntry(QStringLiteral("organize")); });
+lyricsMenu->addSeparator();
+mkAction(lyricsMenu, "menuCopyPaged", QStringLiteral("复制分页文本"),
+         QKeySequence(), [this] { copyPagedText(); });
+mkAction(lyricsMenu, "menuSaveLibrary", QStringLiteral("保存当前歌到歌库"),
+         QKeySequence(Qt::CTRL | Qt::Key_S),
+         [this] { saveCurrentToLibrary(); });
+mkAction(lyricsMenu, "menuDemo", QStringLiteral("载入示例"),
+         QKeySequence(), [this] { loadDemoSong(); });
+// 编辑菜单（原空项补齐）：撤销/重做/剪切/复制/粘贴/全选作用于
+// 当前焦点文本框，无焦点时作用于歌词输入框；查找/替换打开对话框。
+auto* editMenu = menuBar()->addMenu(QStringLiteral("编辑"));
+auto focusedEdit = [this]() -> QPlainTextEdit* {
+  if (auto* e = qobject_cast<QPlainTextEdit*>(focusWidget())) return e;
+  return input_;
+};
+mkAction(editMenu, "menuUndo", QStringLiteral("撤销"), QKeySequence::Undo,
+         [focusedEdit] { if (auto* e = focusedEdit()) e->undo(); });
+mkAction(editMenu, "menuRedo", QStringLiteral("重做"), QKeySequence::Redo,
+         [focusedEdit] { if (auto* e = focusedEdit()) e->redo(); });
+editMenu->addSeparator();
+mkAction(editMenu, "menuCut", QStringLiteral("剪切"), QKeySequence::Cut,
+         [focusedEdit] { if (auto* e = focusedEdit()) e->cut(); });
+mkAction(editMenu, "menuCopy", QStringLiteral("复制"), QKeySequence::Copy,
+         [focusedEdit] { if (auto* e = focusedEdit()) e->copy(); });
+mkAction(editMenu, "menuPaste", QStringLiteral("粘贴"), QKeySequence::Paste,
+         [focusedEdit] { if (auto* e = focusedEdit()) e->paste(); });
+mkAction(editMenu, "menuSelectAll", QStringLiteral("全选"),
+         QKeySequence::SelectAll,
+         [focusedEdit] { if (auto* e = focusedEdit()) e->selectAll(); });
+editMenu->addSeparator();
+mkAction(editMenu, "menuFind", QStringLiteral("查找…"), QKeySequence::Find,
+         [this] { createFindReplaceDialog()->exec(); });
+mkAction(editMenu, "menuReplace", QStringLiteral("查找替换…"),
+         QKeySequence(Qt::CTRL | Qt::Key_H),
+         [this] { createFindReplaceDialog()->exec(); });
+// 视图菜单：5 界面主题 + 预览缩放/全屏
 auto* viewMenu = menuBar()->addMenu(QStringLiteral("视图"));
 for (const auto& t : lyriccore::builtinUiThemes()) {
   const QString id = QString::fromUtf8(t.id);
-  viewMenu->addAction(QString::fromUtf8(t.nameZh), this, [this, id]{ setUiThemeId(id); });
+  auto* a = viewMenu->addAction(QString::fromUtf8(t.nameZh), this,
+                                [this, id]{ setUiThemeId(id); });
+  a->setObjectName(QStringLiteral("menuUiTheme_") + id);
 }
+viewMenu->addSeparator();
+mkAction(viewMenu, "menuZoomIn", QStringLiteral("预览放大"),
+         QKeySequence::ZoomIn,
+         [this] { setPreviewZoom(previewZoom_ * 1.2); });
+mkAction(viewMenu, "menuZoomOut", QStringLiteral("预览缩小"),
+         QKeySequence::ZoomOut,
+         [this] { setPreviewZoom(previewZoom_ / 1.2); });
+mkAction(viewMenu, "menuZoomReset", QStringLiteral("预览缩放重置"),
+         QKeySequence(Qt::CTRL | Qt::Key_0),
+         [this] { setPreviewZoom(1.0); });
+mkAction(viewMenu, "menuFullScreen", QStringLiteral("全屏"),
+         QKeySequence(Qt::Key_F11), [this] { toggleFullScreen(); });
 auto* langMenu = menuBar()->addMenu(QStringLiteral("语言"));
 for (auto lang : lyriccore::allUiLangs()) {
   const QString code = QString::fromUtf8(lyriccore::uiLangCode(lang));
   langMenu->addAction(code, this, [this, code]{ setUiLangCode(code); });
 }
 auto* helpMenu = menuBar()->addMenu(QStringLiteral("帮助"));
-auto* checkUpdateAction = helpMenu->addAction(
-    QStringLiteral("检查更新"), this, [this] { checkForUpdates(); });
-checkUpdateAction->setObjectName(QStringLiteral("checkUpdateAction"));
-auto* feedbackAction = helpMenu->addAction(
-    QStringLiteral("意见反馈"), this, [this] { openFeedbackDialog(); });
-feedbackAction->setObjectName(QStringLiteral("feedbackAction"));
+mkAction(helpMenu, "menuUsage", QStringLiteral("使用说明"),
+         QKeySequence(Qt::Key_F1),
+         [this] { createUsageDialog()->exec(); });
+mkAction(helpMenu, "menuRunLog", QStringLiteral("运行日志"),
+         QKeySequence(), [this] { createRunLogDialog()->exec(); });
+auto* checkUpdateAction = mkAction(
+    helpMenu, "checkUpdateAction", QStringLiteral("检查更新"),
+    QKeySequence(), [this] { checkForUpdates(); });
+(void)checkUpdateAction;
+mkAction(helpMenu, "feedbackAction", QStringLiteral("意见反馈"),
+         QKeySequence(), [this] { openFeedbackDialog(); });
+mkAction(helpMenu, "menuAbout", QStringLiteral("关于"),
+         QKeySequence(), [this] { createAboutDialog()->exec(); });
 setUiThemeId(uiTheme_);
 // 视觉打磨：整窗边距/间距、导航胶囊间距、内容区最小高度（对照 Electron
 // 卡片布局；offscreen 截图核对见 tests theme_shots/lang_shots）。
@@ -125,8 +225,25 @@ for (int i = 0; i < 9; ++i)
 for (auto* b : findChildren<QPushButton*>()) b->setMinimumHeight(34);
 input_->setMinimumHeight(240);
 preview_->setMinimumHeight(180);
-if (previewDetail_) previewDetail_->setMinimumHeight(130);
+if (previewDetail_) previewDetail_->setMinimumHeight(0);  // 0.2.0 画布为主预览，详情小字
 resize(1320, 800);  // 9 胶囊在 Windows 字体度量下不溢出（CI 实证）
+// 自动落盘接线：设置类控件变更防抖保存（启用前 schedule 为无操作）
+for (auto* c : findChildren<QCheckBox*>())
+  connect(c, &QCheckBox::toggled, this,
+          [this](bool) { scheduleAutoSave(); });
+for (const char* n : {"decorationCombo", "alignCombo", "fontCombo",
+                      "targetLangCombo"})
+  if (auto* cb = findChild<QComboBox*>(QLatin1String(n)))
+    connect(cb, &QComboBox::currentIndexChanged, this,
+            [this](int) { scheduleAutoSave(); });
+for (const char* n : {"maxCharsSpin", "maxLinesSpin"})
+  if (auto* sp = findChild<QSpinBox*>(QLatin1String(n)))
+    connect(sp, &QSpinBox::valueChanged, this,
+            [this](int) { scheduleAutoSave(); });
+for (const char* n : {"zhSizeSpin", "lineHeightSpin"})
+  if (auto* sp = findChild<QDoubleSpinBox*>(QLatin1String(n)))
+    connect(sp, &QDoubleSpinBox::valueChanged, this,
+            [this](double) { scheduleAutoSave(); });
 retranslateUi();
 }
 
@@ -166,5 +283,6 @@ void MainWindow::setUiThemeId(const QString& id) {
   uiTheme_ = QString::fromUtf8(t.id);
   // 对齐后的 5 主题色值/渐变/液态玻璃 chrome/胶囊按钮配套（ui_style）
   setStyleSheet(uistyle::styleSheetForTheme(t));
+  scheduleAutoSave();
 }
 

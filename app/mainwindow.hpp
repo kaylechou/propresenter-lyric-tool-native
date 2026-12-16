@@ -9,6 +9,7 @@
 #include "lyriccore/search.hpp"
 #include "lyriccore/char_format.hpp"
 #include "lyriccore/services.hpp"
+#include "lyriccore/log.hpp"
 #include <functional>
 #include <QStringList>
 class QPlainTextEdit;
@@ -28,6 +29,12 @@ class QPushButton;
 class QTextEdit;
 class QDialog;
 class QNetworkAccessManager;
+class QTimer;
+class QMenu;
+class QCloseEvent;
+class QDragEnterEvent;
+class QDropEvent;
+class PreviewCanvas;
 // 前后端连接层：界面只经本类调 core（清理/分页/拼音/导出），core 结果回填预览，
 // 错误经 statusMessage 信号 + 状态栏提示。集成测试直接驱动本类控件验证全链路。
 // 补丁 C（2026-12-16）：实现按 9 模块分文件（app/mainwindow_<模块>.cpp +
@@ -183,11 +190,39 @@ class MainWindow : public QMainWindow {
   QString statusText() const;  // 状态栏当前文案（随界面语言）
   void retranslateUi();        // 9 模块+菜单+控件+状态文案按 uiLang_ 全量刷新
   int pageCount() const { return static_cast<int>(pages_.size()); }
+
+  // ---- 0.2.0 界面批：自动落盘/最近文件/拖放/查找替换/菜单补齐 ----
+  void setAutoSaveEnabled(bool on) { autoSaveEnabled_ = on; }
+  bool autoSaveEnabled() const { return autoSaveEnabled_; }
+  void scheduleAutoSave();  // 变更后防抖自动保存（未启用时无操作）
+  QStringList recentFiles() const { return recentFiles_; }
+  void recordRecentFile(const QString& path);
+  bool handleDroppedFiles(const QStringList& paths);  // 拖放导入入口
+  int findReplaceInInput(const QString& find, const QString& repl,
+                         bool replaceAll);  // 返回替换处数；all=false 替一处
+  bool findNextInInput(const QString& find);
+  QDialog* createFindReplaceDialog();
+  QDialog* createUsageDialog();
+  QDialog* createRunLogDialog();
+  QDialog* createAboutDialog();
+  QDialog* createPreviewZoomDialog(int pageIdx);  // 页列表放大弹层
+  bool copyPagedText();       // 复制分页文本到剪贴板
+  bool loadDemoSong();        // 载入示例
+  bool setPreviewBackground(const QString& path);  // 空=清除背景图
+  QString previewBackground() const { return previewBgPath_; }
+  void setPreviewZoom(double zoom);
+  double previewZoom() const { return previewZoom_; }
+  void toggleFullScreen();
+  QString runLogText() const;
+  void gotoModule(int idx);
  signals:
   void statusMessage(const QString& msg);
   void pipelineFinished(int pageCount);
  protected:
   void resizeEvent(QResizeEvent* event) override;
+  void closeEvent(QCloseEvent* event) override;  // 关窗保存（设置/歌库/模板/窗口状态）
+  void dragEnterEvent(QDragEnterEvent* event) override;
+  void dropEvent(QDropEvent* event) override;
  private:
   // ---- 9 模块页构建（各在 mainwindow_<模块>.cpp，ctor 按索引序入栈）----
   QWidget* buildImportPage(QWidget* stack);
@@ -324,5 +359,19 @@ class MainWindow : public QMainWindow {
   lyriccore::CanvasSize canvas_{};  // 默认 1280x720 占位，未设置时不落盘
   bool canvasConfigured_ = false;
   QLabel* canvasLabel_ = nullptr;
+
+  // ---- 0.2.0 外壳（自动落盘/最近/日志/预览画布）----
+  bool autoSaveEnabled_ = false;
+  QTimer* autoSaveTimer_ = nullptr;
+  QStringList recentFiles_;
+  QMenu* recentMenu_ = nullptr;
+  void rebuildRecentMenu();
+  lyriccore::Logger logger_;
+  PreviewCanvas* previewCanvas_ = nullptr;
+  QString previewBgPath_;
+  double previewZoom_ = 1.0;
+  int currentPreviewPage_ = -1;
+  void refreshPreviewCanvas();
+  QWidget* stackWidget_ = nullptr;
   void refreshCanvasUi();
 };

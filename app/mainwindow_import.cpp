@@ -67,7 +67,9 @@ connect(exportProBtn, &QPushButton::clicked, this, [this] {
       QStringLiteral("ProPresenter (*.pro)"));
   if (!path.isEmpty()) exportProTo(path);
 });
-il->addWidget(titleEdit_); il->addWidget(artistEdit_); il->addWidget(input_);
+auto* titleRow = new QHBoxLayout();
+titleRow->addWidget(titleEdit_, 2); titleRow->addWidget(artistEdit_, 1);
+il->addLayout(titleRow); il->addWidget(input_, 1);
 auto* optRow = new QHBoxLayout();
 optRow->addWidget(pinyinCheck_); optRow->addWidget(toneCheck_); optRow->addWidget(importBtn);
 titleFollowCheck_ = new QCheckBox(QStringLiteral("歌名页跟随整首最长行规则"), importPage);
@@ -203,6 +205,8 @@ const int wr = mwdetail::writeFileBytes(
     path, txt.data(), static_cast<qint64>(txt.size()));
 if (wr == 1) { setErrorKey(QStringLiteral("qt.cannotWrite"), {path}); return false; }
 if (wr == 2) { setErrorKey(QStringLiteral("qt.writeFailed"), {path}); return false; }
+recordRecentFile(path);
+recordRecentFile(path);
 showStatusKey(QStringLiteral("qt.exported"), {path});
 return true;
 }
@@ -231,6 +235,7 @@ const int wr = mwdetail::writeFileBytes(
     path, bytes.data(), static_cast<qint64>(bytes.size()));
 if (wr == 1) { setErrorKey(QStringLiteral("qt.cannotWrite"), {path}); return false; }
 if (wr == 2) { setErrorKey(QStringLiteral("qt.writeFailed"), {path}); return false; }
+recordRecentFile(path);
 showStatusKey(QStringLiteral("qt.exported"), {path});
 return true;
 }
@@ -247,6 +252,7 @@ if (!r.title.empty()) titleEdit_->setText(QString::fromUtf8(r.title));
 else if (titleEdit_->text().trimmed().isEmpty())
   titleEdit_->setText(QFileInfo(path).completeBaseName());
 pages_.clear();
+recordRecentFile(path);
 if (r.notice.empty()) {
   showStatusKey(QStringLiteral("qt.imported"), {QFileInfo(path).fileName()});
 } else {
@@ -278,6 +284,7 @@ const int wr = mwdetail::writeFileBytes(
     path, bytes.data(), static_cast<qint64>(bytes.size()));
 if (wr == 1) { setErrorKey(QStringLiteral("qt.cannotWrite"), {path}); return false; }
 if (wr == 2) { setErrorKey(QStringLiteral("qt.writeFailed"), {path}); return false; }
+recordRecentFile(path);
 showStatusKey(QStringLiteral("qt.exported"), {path});
 return true;
 }

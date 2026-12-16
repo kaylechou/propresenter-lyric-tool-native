@@ -40,12 +40,16 @@ void MainWindow::showStatus(const QString& zh) {
   lastStatusSrc_ = StatusSource{QString(), {}, zh};
   const QString msg = renderSource(lastStatusSrc_);
   if (status_) status_->setText(msg);
+  logger_.log(lyriccore::LogLevel::Info, "status",
+              msg.toUtf8().toStdString());
   emit statusMessage(msg);
 }
 void MainWindow::showStatusKey(const QString& key, const QStringList& args) {
   lastStatusSrc_ = StatusSource{key, args, QString()};
   const QString msg = renderSource(lastStatusSrc_);
   if (status_) status_->setText(msg);
+  logger_.log(lyriccore::LogLevel::Info, "status",
+              msg.toUtf8().toStdString());
   emit statusMessage(msg);
 }
 void MainWindow::setErrorKey(const QString& key, const QStringList& args) {
@@ -53,6 +57,8 @@ void MainWindow::setErrorKey(const QString& key, const QStringList& args) {
   lastError_ = renderSource(lastErrorSrc_);
   lastStatusSrc_ = lastErrorSrc_;
   if (status_) status_->setText(lastError_);
+  logger_.log(lyriccore::LogLevel::Error, "error",
+              lastError_.toUtf8().toStdString());
   emit statusMessage(lastError_);
 }
 QString MainWindow::statusText() const {
@@ -69,7 +75,8 @@ void MainWindow::retranslateUi() {
   };
   for (int i = 0; i < 9; ++i)
     if (auto* b = findChild<QPushButton*>(QStringLiteral("nav%1").arg(i)))
-      b->setText(esc(uiTr(QString::fromUtf8(kNavKeys[i]))));
+      b->setText(QStringLiteral("%1. ").arg(i + 1) +
+                 esc(uiTr(QString::fromUtf8(kNavKeys[i]))));
   // 按钮/开关/标签：objectName -> 文案 key（core 表优先，qt.* 补充表兜底）
   static const QHash<QString, QString> kTextKeys = {
       {"pinyinCheck", "qt.pinyinPerChar"}, {"toneCheck", "qt.pinyinTone"},
@@ -118,7 +125,10 @@ void MainWindow::retranslateUi() {
       {"saveTranslateKeyBtn", "qt.saveTranslateKeyBtn"},
       {"clearTranslateKeyBtn", "qt.clearTranslateKeyBtn"},
       {"fontLabel", "qt.fontSystem"}, {"translateNote", "qt.translateNote"},
-      {"canvasSettingsBtn", "qt.canvasSettingsBtn"}};
+      {"canvasSettingsBtn", "qt.canvasSettingsBtn"},
+      {"previewZoomBtn", "qt.previewZoomBtn"},
+      {"previewBgBtn", "qt.previewBgBtn"},
+      {"previewBgClearBtn", "qt.previewBgClearBtn"}};
   for (auto it = kTextKeys.constBegin(); it != kTextKeys.constEnd(); ++it) {
     if (auto* b = findChild<QPushButton*>(it.key())) b->setText(esc(uiTr(it.value())));
     else if (auto* c = findChild<QCheckBox*>(it.key())) c->setText(esc(uiTr(it.value())));
@@ -156,7 +166,7 @@ void MainWindow::retranslateUi() {
       sp->setPrefix(uiTr(it.value()));
   }
   if (auto* sp = findChild<QSpinBox*>(QStringLiteral("previewZoom")))
-    sp->setPrefix(uiTr(QStringLiteral("previewSize")) + QLatin1Char(' '));
+    sp->setPrefix(uiTr(QStringLiteral("qt.previewZoomPrefix")));
   // 下拉项（对齐/装饰），保留选中序号
   auto reCombo = [this, esc](const QString& name, const QStringList& keys) {
     auto* cb = findChild<QComboBox*>(name);
@@ -224,28 +234,46 @@ void MainWindow::retranslateUi() {
                                      "menu.view", "menu.language", "menu.help"};
   for (int i = 0; i < top.size() && i < 6; ++i)
     top[i]->setText(esc(uiTr(QString::fromUtf8(kMenuKeys[i]))));
-  if (top.size() > 0 && top[0]->menu()) {
-    const QList<QAction*> acts = top[0]->menu()->actions();
-    const QStringList keys = {QStringLiteral("qt.importFileBtn"),
-                              QStringLiteral("qt.exportTxtBtn"),
-                              QStringLiteral("qt.exportProBtn"),
-                              QStringLiteral("qt.exportPptxBtn")};
-    for (int i = 0; i < acts.size() && i < keys.size(); ++i)
-      acts[i]->setText(esc(uiTr(keys[i])) + QStringLiteral("…"));
-    if (acts.size() > 4) acts[4]->setText(esc(uiTr(QStringLiteral("menu.quit"))));
+  // 菜单动作按 objectName 重译（0.2.0 菜单补齐后不再按序号猜）
+  static const QHash<QString, QString> kActionKeys = {
+      {"menuImport", "qt.importFileBtn"}, {"menuExportTxt", "qt.exportTxtBtn"},
+      {"menuExportPro", "qt.exportProBtn"},
+      {"menuExportPptx", "qt.exportPptxBtn"},
+      {"menuExportProTheme", "qt.menuExportProTheme"},
+      {"menuQuit", "menu.quit"}, {"menuRunPipeline", "qt.runPipeline"},
+      {"menuClean", "smartClean"}, {"menuSheet", "filterGroup"},
+      {"menuOrganize", "smartStructure"},
+      {"menuCopyPaged", "qt.menuCopyPaged"},
+      {"menuSaveLibrary", "saveCurrent"}, {"menuDemo", "qt.menuDemo"},
+      {"menuUndo", "qt.menuUndo"}, {"menuRedo", "qt.menuRedo"},
+      {"menuCut", "qt.menuCut"}, {"menuCopy", "qt.menuCopy"},
+      {"menuPaste", "qt.menuPaste"}, {"menuSelectAll", "qt.menuSelectAll"},
+      {"menuFind", "qt.menuFind"}, {"menuReplace", "qt.menuReplace"},
+      {"menuZoomIn", "qt.menuZoomIn"}, {"menuZoomOut", "qt.menuZoomOut"},
+      {"menuZoomReset", "qt.menuZoomReset"},
+      {"menuFullScreen", "qt.menuFullScreen"},
+      {"menuUsage", "qt.usageTitle"}, {"menuRunLog", "qt.runLogTitle"},
+      {"checkUpdateAction", "button.checkUpdate"},
+      {"feedbackAction", "qt.feedback"}, {"menuAbout", "qt.aboutTitle"}};
+  for (auto* a : findChildren<QAction*>()) {
+    const QString name = a->objectName();
+    if (kActionKeys.contains(name)) {
+      QString t = esc(uiTr(kActionKeys[name]));
+      if (name == QStringLiteral("menuImport") ||
+          name.startsWith(QStringLiteral("menuExport")))
+        if (!t.endsWith(QStringLiteral("…"))) t += QStringLiteral("…");
+      a->setText(t);
+    } else if (name.startsWith(QStringLiteral("menuUiTheme_"))) {
+      const QString id = name.mid(12);
+      for (const auto& t : lyriccore::builtinUiThemes())
+        if (id == QString::fromUtf8(t.id))
+          a->setText(esc(uiTr(QStringLiteral("uiTheme.") +
+                              QString::fromUtf8(t.electronKey))));
+    }
   }
-  if (top.size() > 3 && top[3]->menu()) {
-    const auto& themes = lyriccore::builtinUiThemes();
-    const QList<QAction*> acts = top[3]->menu()->actions();
-    for (int i = 0; i < acts.size() && i < (int)themes.size(); ++i)
-      acts[i]->setText(esc(uiTr(QStringLiteral("uiTheme.") +
-                                QString::fromUtf8(themes[i].electronKey))));
-  }
-  if (top.size() > 5 && top[5]->menu()) {
-    const QList<QAction*> acts = top[5]->menu()->actions();
-    if (acts.size() > 0)
-      acts[0]->setText(esc(uiTr(QStringLiteral("button.checkUpdate"))));
-    if (acts.size() > 1) acts[1]->setText(esc(uiTr(QStringLiteral("qt.feedback"))));
+  if (recentMenu_) {
+    recentMenu_->setTitle(esc(uiTr(QStringLiteral("qt.recentFiles"))));
+    rebuildRecentMenu();
   }
   // 动态区：字体提示/段落列表/歌库分类过滤/预览校验/状态与各提示
   setFontFamily(fontFamily_);
@@ -279,5 +307,6 @@ void MainWindow::setUiLangCode(const QString& code) {
   uiLang_ = QString::fromUtf8(
       lyriccore::uiLangCode(lyriccore::parseUiLang(code.toUtf8().toStdString())));
   retranslateUi();  // 9 模块+菜单+控件+状态文案实时刷新
+  scheduleAutoSave();
 }
 

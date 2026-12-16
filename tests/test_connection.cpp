@@ -445,9 +445,11 @@ CHECK(win.findChild<QListWidget*>("themeList") != nullptr);
     for (int i = 0; i < 9; ++i) {
       auto* nav = win.findChild<QPushButton*>(QStringLiteral("nav%1").arg(i));
       CHECK(nav != nullptr);
+      // 0.2.0 导航胶囊带流程步骤序号
       CHECK(QString(nav->text()).replace(QStringLiteral("&&"),
                 QStringLiteral("&")) ==
-            QString::fromUtf8(lyriccore::uiText(navKeys[i], lang)));
+            QStringLiteral("%1. ").arg(i + 1) +
+                QString::fromUtf8(lyriccore::uiText(navKeys[i], lang)));
       CHECK(nav->geometry().right() <= win.width());
       if (QFontMetrics(nav->font()).horizontalAdvance(QString(nav->text()).replace(QStringLiteral("&&"), QStringLiteral("&"))) >
           nav->width() - 12)
@@ -466,9 +468,13 @@ CHECK(win.findChild<QListWidget*>("themeList") != nullptr);
     for (int i = 0; i < 6; ++i)
       CHECK(top[i]->text() ==
             QString::fromUtf8(lyriccore::uiText(menuKeys[i], lang)));
-    CHECK(top[0]->menu()->actions().at(4)->text() ==
+    // 0.2.0 文件菜单含最近文件子菜单与 proTheme 导出，退出在末尾；
+    // 歌词/编辑菜单不再为空项。
+    CHECK(top[0]->menu()->actions().last()->text() ==
           QString::fromUtf8(lyriccore::uiText("menu.quit", lang)));
-    CHECK(top[5]->menu()->actions().at(0)->text() ==
+    CHECK(top[1]->menu()->actions().size() >= 6);
+    CHECK(top[2]->menu()->actions().size() >= 8);
+    CHECK(top[5]->menu()->actions().at(2)->text() ==
           QString::fromUtf8(lyriccore::uiText("button.checkUpdate", lang)));
     // 关键控件（core 表 + qt 补充表）
     CHECK(QString(win.findChild<QPushButton*>("runPipeline")->text())
@@ -661,16 +667,20 @@ CHECK(win.findChild<QListWidget*>("themeList") != nullptr);
 {
   // [services] 帮助菜单接线：版本单一来源、动作 objectName、反馈对话框
   // 只构造不断言打开浏览器（离线，不真提交）。
-  CHECK(win.appVersion() == QStringLiteral("0.1.2"));
+  CHECK(win.appVersion() == QStringLiteral("0.2.0"));
   CHECK(!win.updateCheckInFlight());
   const QList<QAction*> top = win.menuBar()->actions();
   CHECK(top.size() > 5 && top[5]->menu() != nullptr);
   if (top.size() > 5 && top[5]->menu()) {
     const QList<QAction*> acts = top[5]->menu()->actions();
-    CHECK(acts.size() >= 2);
-    if (acts.size() >= 2) {
-      CHECK(acts[0]->objectName() == QStringLiteral("checkUpdateAction"));
-      CHECK(acts[1]->objectName() == QStringLiteral("feedbackAction"));
+    // 0.2.0 帮助菜单：使用说明/运行日志/检查更新/意见反馈/关于
+    CHECK(acts.size() >= 5);
+    if (acts.size() >= 5) {
+      CHECK(acts[0]->objectName() == QStringLiteral("menuUsage"));
+      CHECK(acts[1]->objectName() == QStringLiteral("menuRunLog"));
+      CHECK(acts[2]->objectName() == QStringLiteral("checkUpdateAction"));
+      CHECK(acts[3]->objectName() == QStringLiteral("feedbackAction"));
+      CHECK(acts[4]->objectName() == QStringLiteral("menuAbout"));
     }
   }
   QDialog* fb = win.createFeedbackDialog();

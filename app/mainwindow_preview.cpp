@@ -13,18 +13,34 @@
 #include "lyriccore/pinyin.hpp"
 #include "lyriccore/theme.hpp"
 #include <algorithm>
+#include <QFileDialog>
+#include "preview_canvas.hpp"
 
 QWidget* MainWindow::buildPreviewPage(QWidget* stack) {
-// 分页预览页：页列表 + 选中页放大 + 整块入画布校验
+// 分页预览页（0.2.0 所见即所得）：左页列表（双击放大弹层），右主预览
+// 画布铺满整宽留边距（画主题/装饰/背景/拼音译文），下整块入画布校验
+// 与翻页/缩放/背景图/画布屏幕控件。previewDetail 保留为逐字格式文本
+// 详情（小字），画布为视觉主预览。
 auto* page = new QWidget(stack); auto* pl = new QVBoxLayout(page);
-pl->addWidget(preview_);
+auto* mainRow = new QHBoxLayout();
+preview_->setMinimumWidth(240);
+preview_->setMaximumWidth(360);
+mainRow->addWidget(preview_, 1);
+auto* rightCol = new QVBoxLayout();
+previewCanvas_ = new PreviewCanvas(page);
+rightCol->addWidget(previewCanvas_, 1);
 previewDetail_ = new QLabel(page); previewDetail_->setObjectName("previewDetail");
 previewDetail_->setWordWrap(true);
-QFont big = previewDetail_->font(); big.setPointSize(28); previewDetail_->setFont(big);
 previewDetail_->setAlignment(Qt::AlignCenter);
-pl->addWidget(previewDetail_);
+previewDetail_->setMaximumHeight(42);
+{ QFont df = previewDetail_->font(); df.setPointSize(12);
+  previewDetail_->setFont(df); }
+rightCol->addWidget(previewDetail_);
 previewFit_ = new QLabel(page); previewFit_->setObjectName("previewFit");
-pl->addWidget(previewFit_);
+previewFit_->setWordWrap(true);
+rightCol->addWidget(previewFit_);
+mainRow->addLayout(rightCol, 3);
+pl->addLayout(mainRow, 1);
 auto* pvRow = new QHBoxLayout();
 auto* prevBtn = new QPushButton(QStringLiteral("上一页"), page);
 prevBtn->setObjectName("prevPage");
@@ -34,13 +50,32 @@ auto* nextBtn = new QPushButton(QStringLiteral("下一页"), page);
 nextBtn->setObjectName("nextPage");
 connect(nextBtn, &QPushButton::clicked, this,
         [this]{ selectPreviewPage(preview_->currentRow() + 1); });
+auto* zoomBtn = new QPushButton(QStringLiteral("放大查看"), page);
+zoomBtn->setObjectName("previewZoomBtn");
+connect(zoomBtn, &QPushButton::clicked, this, [this]{
+  if (currentPreviewPage_ >= 0)
+    createPreviewZoomDialog(currentPreviewPage_)->exec(); });
 auto* zoomSpin = new QSpinBox(page); zoomSpin->setObjectName("previewZoom");
-zoomSpin->setRange(12, 72); zoomSpin->setValue(28);
-zoomSpin->setPrefix(QStringLiteral("预览字号 "));
-connect(zoomSpin, &QSpinBox::valueChanged, this, [this](int v){
-  QFont f = previewDetail_->font(); f.setPointSize(v);
-  previewDetail_->setFont(f); });
-pvRow->addWidget(prevBtn); pvRow->addWidget(nextBtn); pvRow->addWidget(zoomSpin);
+zoomSpin->setRange(40, 250); zoomSpin->setValue(100);
+zoomSpin->setSuffix(QStringLiteral("%"));
+zoomSpin->setPrefix(QStringLiteral("预览缩放 "));
+connect(zoomSpin, &QSpinBox::valueChanged, this,
+        [this](int v){ setPreviewZoom(v / 100.0); });
+auto* bgBtn = new QPushButton(QStringLiteral("预览背景图…"), page);
+bgBtn->setObjectName("previewBgBtn");
+connect(bgBtn, &QPushButton::clicked, this, [this]{
+  const QString path = QFileDialog::getOpenFileName(
+      this, uiTr(QStringLiteral("qt.previewBgTitle")), QString(),
+      QStringLiteral("Images (*.png *.jpg *.jpeg *.bmp *.webp)"));
+  if (!path.isEmpty()) setPreviewBackground(path); });
+auto* bgClearBtn = new QPushButton(QStringLiteral("清除背景"), page);
+bgClearBtn->setObjectName("previewBgClearBtn");
+connect(bgClearBtn, &QPushButton::clicked, this,
+        [this]{ setPreviewBackground(QString()); });
+pvRow->addWidget(prevBtn); pvRow->addWidget(nextBtn);
+pvRow->addWidget(zoomBtn); pvRow->addWidget(zoomSpin);
+pvRow->addWidget(bgBtn); pvRow->addWidget(bgClearBtn);
+pvRow->addStretch();
 pl->addLayout(pvRow);
 // 画布屏幕设置入口（首次向导之后在此改；改后预览/导出按新画布重算）
 auto* canvasRow = new QHBoxLayout();
@@ -56,6 +91,10 @@ canvasRow->addStretch();
 pl->addLayout(canvasRow);
 refreshCanvasUi();
 connect(preview_, &QListWidget::currentRowChanged, this, [this](int row){ selectPreviewPage(row); });
+connect(preview_, &QListWidget::itemDoubleClicked, this,
+        [this](QListWidgetItem* item){
+          if (item) createPreviewZoomDialog(preview_->row(item))->exec(); });
+refreshPreviewCanvas();
 return page;
 }
 
@@ -92,10 +131,12 @@ lines << QString::fromUtf8(page.translations[i]);
 preview_->addItem(lines.join('\n'));
 }
 if (!pages_.empty()) { preview_->setCurrentRow(0); selectPreviewPage(0); }
+else { currentPreviewPage_ = -1; refreshPreviewCanvas(); }
 }
 
 void MainWindow::selectPreviewPage(int idx) {
 if (idx < 0 || idx >= static_cast<int>(pages_.size())) return;
+currentPreviewPage_ = idx;
 if (preview_->currentRow() != idx) preview_->setCurrentRow(idx);
 const auto& page = pages_[idx];
 if (previewDetail_) {
@@ -205,6 +246,7 @@ if (m.fitsCanvas) {
 }
 renderPreviewFit();
 }
+refreshPreviewCanvas();
 }
 QString MainWindow::previewDetailText() const {
 return previewDetail_ ? previewDetail_->text() : QString();

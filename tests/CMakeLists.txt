@@ -145,3 +145,16 @@ if(TARGET translate_tests)
   set_tests_properties(translate_tests PROPERTIES LABELS
     "translate;app;connection")
 endif()
+
+# 0.2.0 界面批（菜单/预览画布/自动落盘/拖放/最近/窗口记忆/查找替换）
+if(TARGET mainwindow)
+  find_package(Qt6 COMPONENTS Test QUIET)
+  if(Qt6Test_FOUND)
+    add_executable(ui020_tests test_ui020.cpp)
+    target_link_libraries(ui020_tests PRIVATE mainwindow Qt6::Test)
+    add_test(NAME ui020_tests COMMAND ui020_tests)
+    set_tests_properties(ui020_tests PROPERTIES
+      ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+      LABELS "ui020;connection;app;i18n;ui-theme;settings;library")
+  endif()
+endif()

@@ -7,6 +7,7 @@ qt_add_library(mainwindow STATIC
   mainwindow_font.cpp mainwindow_para.cpp mainwindow_style.cpp
   mainwindow_translate.cpp mainwindow_preview.cpp mainwindow_library.cpp
   mainwindow_i18n.cpp mainwindow_settings.cpp mainwindow_services.cpp
+  mainwindow_shell.cpp preview_canvas.cpp preview_canvas.hpp
   i18n_bind.cpp i18n_bind.hpp translate_client.cpp translate_client.hpp
   search_client.cpp search_client.hpp
   ui_style.cpp ui_style.hpp)

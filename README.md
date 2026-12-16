@@ -5,17 +5,17 @@ Qt 6 / C++17 原生桌面版，Windows + macOS，与 Electron 版功能对齐（
 
 > 主线说明：Qt 版为主要版本；此前 Electron/网页嵌入版仅作为功能补缺的对照参考仓库。软件显示名统一 Pro Pages tool，GitHub 仓库名 propresenter-lyric-tool-native 暂保留；待 Qt 版确定可用后仓库去掉 native、网页版仓库加「网页嵌入版」标识（改名时同步更新检查/反馈/Release 链接并核旧链接重定向，见 DECISIONS A14）。
 
-**当前版本：0.1.2 pre-release（首个公开测试版；正式版号段 D3 待用户另行决定）**
+**当前版本：0.2.0 pre-release（界面批；正式版号段 D3 待用户另行决定）**
 
 ## 下载
 
-在 [Releases](../../releases) 下载 0.1.2 pre-release 产物（每个产物附同名 `.sha256` 校验文件）：
+在 [Releases](../../releases) 下载 0.2.0 pre-release 产物（每个产物附同名 `.sha256` 校验文件）：
 
-- Windows 安装版：`ProPagesTool-0.1.2-windows-x64.exe`（NSIS，未签名，SmartScreen 点「更多信息」→「仍要运行」）
-- Windows 便携版：`ProPagesTool-0.1.2-windows-x64.zip`（解压即用，exe 与同目录文件不要拆开）
-- macOS：`ProPagesTool-0.1.2-macos-universal.zip`（Intel / Apple Silicon 通用；未签名，右键打开，提示已损坏执行 `xattr -cr` 后再右键打开）
+- Windows 安装版：`ProPagesTool-0.2.0-windows-x64.exe`（NSIS，未签名，SmartScreen 点「更多信息」→「仍要运行」）
+- Windows 便携版：`ProPagesTool-0.2.0-windows-x64.zip`（解压即用，exe 与同目录文件不要拆开）
+- macOS：`ProPagesTool-0.2.0-macos-universal.zip`（Intel / Apple Silicon 通用；未签名，右键打开，提示已损坏执行 `xattr -cr` 后再右键打开）
 
-发版说明见 [RELEASE_NOTES_0.1.2.md](RELEASE_NOTES_0.1.2.md)（含测试版定位与已知未验证项）。
+发版说明见 [RELEASE_NOTES_0.2.0.md](RELEASE_NOTES_0.2.0.md)（含测试版定位与已知未验证项）。
 
 开发构建在 [Actions](../../actions) 的每次运行产物（artifact）里，保留 14 天。
 
@@ -35,14 +35,14 @@ Qt 6 / C++17 原生桌面版，Windows + macOS，与 Electron 版功能对齐（
 - **字体/段落**：系统字体枚举、字号/颜色/粗斜/对齐/行距；逐段/逐句/逐字格式，含歌名/歌手逐字。
 - **样式**：34 个幻灯片主题、装饰随字号与整首最长行统一缩放、防溢出自动缩字号；样式模板保存复用；歌名页可选择跟随/不跟随最长行规则，字体/渐变/描边/阴影/滚动与歌词页同步。
 - **翻译·拼音**：逐字拼音一一对应（带调可选，默认带调；繁体字表 15440 字）；翻译直连优先、备用线路兜底。
-- **分页预览**：逐页预览、翻页、字号缩放，整块入画布校验。
+- **分页预览**：所见即所得画布（主题/装饰/背景图/逐字拼音/译文紧贴，与导出同一几何），页列表双击放大、缩放，整块入画布校验。
 - **歌库**：多级分类、简繁变体搜索、文件夹按分类层级导出（版权确认包装）；与 Electron 版歌库 JSON 互通。
 - **导出**：`.txt`（段落名行）、`.pro`（ProPresenter 21.4.2 口径）、`.pptx`（真实 OOXML）、`.proTheme`（各页分别文件）。
-- **持久化**：设置/样式模板/歌库本地保存，密钥不落盘。
+- **持久化**：设置/样式模板/歌库变更自动保存+关窗保存，窗口状态记忆、最近文件、拖放导入、查找替换；密钥不落盘。
 
 使用说明五语：[简体中文](USER_GUIDE.md) · [繁體中文](USER_GUIDE.zh-TW.md) · [English](USER_GUIDE.en.md) · [日本語](USER_GUIDE.ja.md) · [한국어](USER_GUIDE.ko.md)。
 版本历史见 [CHANGELOG.md](CHANGELOG.md)；用户决策清单见 [DECISIONS.md](DECISIONS.md)；
-真机验证包见 [VERIFY_PACKAGE.md](VERIFY_PACKAGE.md)；发版说明见 [RELEASE_NOTES_0.1.2.md](RELEASE_NOTES_0.1.2.md)。
+真机验证包见 [VERIFY_PACKAGE.md](VERIFY_PACKAGE.md)；发版说明见 [RELEASE_NOTES_0.2.0.md](RELEASE_NOTES_0.2.0.md)。
 
 ## 构建
 
@@ -60,7 +60,7 @@ ctest --test-dir build --output-on-failure
 
 - `core/` 纯 C++17 业务库（零 Qt 依赖，可独立单测，为将来 Flutter FFI 共用）
 - `app/` Qt6 Widgets 界面（9 模块）
-- `tests/` 模块测试套件（`tests/CMakeLists.txt` 注册 20 个 `add_test`；发版前全量 ctest 20/20（2026-12-16 本机实跑）；ctest 标签按模块，补丁只跑相关套件）
+- `tests/` 模块测试套件（`tests/CMakeLists.txt` 注册 21 个 `add_test`；发版前全量 ctest 21/21（2026-12-16 本机实跑）；ctest 标签按模块，补丁只跑相关套件）
 - `tools/` 导出回验与数据生成脚本
 - `samples/` 真机验证样件与清单
 - [ARCHITECTURE.md](ARCHITECTURE.md) 模块架构/补丁机制；[RELEASE_CHECKLIST.md](RELEASE_CHECKLIST.md) 发版清单

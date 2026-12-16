@@ -105,6 +105,7 @@ if (draft.title.empty()) { setErrorKey(QStringLiteral("qt.titleEmptyLibrary")); 
 const std::string id = lyriccore::upsertSong(library_.songs, draft);
 if (id.empty()) { setErrorKey(QStringLiteral("qt.saveLibraryFailed")); return false; }
 refreshLibraryUi();
+scheduleAutoSave();
 showStatusKey(QStringLiteral("qt.savedLibrary"),
               {QString::number((int)library_.songs.size())});
 return true;
@@ -126,6 +127,7 @@ auto r = lyriccore::parseImport(QString::fromUtf8(f.readAll()).toUtf8().toStdStr
 if (!r.ok) { setError(QString::fromUtf8(r.error)); return false; }
 auto merged = lyriccore::mergeImport(library_, r.library);
 refreshLibraryUi();
+scheduleAutoSave();
 showStatusKey(QStringLiteral("qt.libraryImported"),
               {QString::number((int)library_.songs.size())});
 return true;
@@ -243,7 +245,7 @@ bool MainWindow::deleteLibrarySong(int visibleIdx) {
       library_.songs.end(),
       [&](const lyriccore::LibSong& s){ return s.id == id; }),
       library_.songs.end());
-  refreshLibraryUi();
+  refreshLibraryUi(); scheduleAutoSave();
   showStatusKey(QStringLiteral("qt.deletedLibrarySong"));
   return true;
 }
@@ -258,7 +260,7 @@ bool MainWindow::addCategory(const QString& name, const QString& parentId) {
   if (!addToTree(library_.categoryTree, parentId.toUtf8().toStdString(), node)) {
     setErrorKey(QStringLiteral("qt.parentCategoryNotFound")); return false;
   }
-  refreshLibraryUi();
+  refreshLibraryUi(); scheduleAutoSave();
   return true;
 }
 bool MainWindow::renameCategory(const QString& id, const QString& name) {
@@ -267,7 +269,7 @@ bool MainWindow::renameCategory(const QString& id, const QString& name) {
                     name.trimmed().toUtf8().toStdString())) {
     setErrorKey(QStringLiteral("qt.renameCategoryFailed")); return false;
   }
-  refreshLibraryUi();
+  refreshLibraryUi(); scheduleAutoSave();
   return true;
 }
 bool MainWindow::deleteCategory(const QString& id) {
@@ -279,7 +281,7 @@ bool MainWindow::deleteCategory(const QString& id) {
     cats.erase(std::remove(cats.begin(), cats.end(),
                            id.toUtf8().toStdString()), cats.end());
   }
-  refreshLibraryUi();
+  refreshLibraryUi(); scheduleAutoSave();
   return true;
 }
 bool MainWindow::setSongCategories(int visibleIdx, const QStringList& catIds) {
@@ -289,7 +291,7 @@ bool MainWindow::setSongCategories(int visibleIdx, const QStringList& catIds) {
     if (s.id != visibleSongIds_[visibleIdx]) continue;
     s.categories.clear();
     for (auto& c : catIds) s.categories.push_back(c.toUtf8().toStdString());
-    refreshLibraryUi();
+    refreshLibraryUi(); scheduleAutoSave();
     return true;
   }
   return false;

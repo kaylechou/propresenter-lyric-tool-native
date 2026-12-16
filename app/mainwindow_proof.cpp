@@ -7,14 +7,18 @@
 #include <QPlainTextEdit>
 #include <QPushButton>
 #include <QVBoxLayout>
+#include <QGridLayout>
 #include "lyriccore/library_ops.hpp"
 
 QWidget* MainWindow::buildProofPage(QWidget* stack) {
 // 校对页：六开关 + 三入口，接 core clean
 auto* page = new QWidget(stack); auto* pl = new QVBoxLayout(page);
+auto* optGrid = new QGridLayout();
+int optIdx = 0;
 auto mkOpt = [&](const char* name, const QString& label, bool on) {
   auto* cb = new QCheckBox(label, page); cb->setObjectName(name); cb->setChecked(on);
-  pl->addWidget(cb); return cb;
+  cb->setProperty("class", "pill");
+  optGrid->addWidget(cb, optIdx / 2, optIdx % 2); ++optIdx; return cb;
 };
 optNotation_ = mkOpt("optNotation", QStringLiteral("删简谱数字行"), true);
 optChords_ = mkOpt("optChords", QStringLiteral("删和弦行与谱头信息"), true);
@@ -22,6 +26,7 @@ optEdges_ = mkOpt("optEdges", QStringLiteral("去行首尾数字符号"), false)
 optSpaces_ = mkOpt("optSpaces", QStringLiteral("只去汉字间空格"), true);
 optPunct_ = mkOpt("optPunct", QStringLiteral("去除标点符号"), true);
 optStripPinyin_ = mkOpt("optStripPinyin", QStringLiteral("去括号拼音"), true);
+pl->addLayout(optGrid);
 auto* row = new QHBoxLayout();
 auto mkBtn = [&](const char* name, const QString& label, const QString& which) {
   auto* b = new QPushButton(label, page); b->setObjectName(name);
