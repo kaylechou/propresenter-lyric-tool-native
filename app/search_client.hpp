@@ -40,6 +40,14 @@ class SearchNetClient : public QObject {
     // 备用线路基址，默认空（空 = 不兜底，只直连）。
     QString fallbackBaseUrl;
     int timeoutMs = 15000;  // 每腿超时（中转 TIMEOUT_MS 同为 15s）
+    // 0.3.0 多来源：LRCLIB 直连基址（官方免费库，可注入假服务端）；
+    // 中央共享歌库基址默认空（生产端点未定案不写死，注入才查）；
+    // Musixmatch 密钥本地设置注入，无密钥不查该来源。
+    QString lrclibBaseUrl = QStringLiteral("https://lrclib.net");
+    QString centralBaseUrl;
+    QString musixmatchBaseUrl =
+        QStringLiteral("https://api.musixmatch.com/ws/1.1");
+    QString musixmatchKey;
   };
 
   explicit SearchNetClient(QObject* parent = nullptr);
@@ -80,7 +88,33 @@ class SearchNetClient : public QObject {
       int statusCode, const QByteArray& body, bool networkError,
       bool timeout);
 
+
+  // ---- 候选正文抓取 + 多来源（0.3.0 服务批，同步形状同 transport）----
+  struct BodyResult {
+    bool ok = false;
+    QString text;       // 抓到的歌词正文
+    QString error;      // 失败说明（受限/需登录/全部线路失败等）
+    bool restricted = false;  // 受限来源（不抓正文，提示查看来源）
+    int statusCode = 0;
+    QString usedRoute;  // direct / backup
+  };
+  // 点开候选抓正文：直连优先（浏览器头、重定向、charset 解码、
+  // core extractLyricsFromHtml）；网络错误/超时/5xx/提取为空才走
+  // 备用线路 {base}/fetch?url=（Electron 备用形状，默认空不兜底）；
+  // 401/403 明确拒绝不回退。受限来源直接返回 restricted 不发请求。
+  BodyResult fetchCandidateBody(const lyriccore::SearchCandidate& candidate);
+  // LRCLIB（直连优先、备用 /lrclib 兜底）+ Musixmatch（有密钥才查）
+  // + 中央库（基址注入才查）候选，全部有正文、入共识池。
+  std::vector<lyriccore::SearchCandidate> fetchExtraSources(
+      const lyriccore::SearchQuery& query);
+  // 中央库基址/Musixmatch 密钥来源：env 优先，其次 QSettings
+  // （tqQtCentralBase / tqQtMusixmatchKey），默认空。
+  static QString centralBaseFromEnvOrSettings(const QString& settingsDir);
+  static QString musixmatchKeyFromEnvOrSettings(const QString& settingsDir);
+
  private:
+  struct RawResponse { int status = 0; QByteArray body; QByteArray contentType; bool networkError = false; bool timeout = false; };
+  RawResponse performGet(const QUrl& url, bool browserHeaders);
   lyriccore::SearchTransportResponse perform(
       const lyriccore::SearchTransportRequest& request);
   Config config_;

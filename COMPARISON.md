@@ -1,10 +1,10 @@
-# Qt 版 0.2.0 与 Electron 1.8.1 功能对照表（0.1.0 基线，0.2.0 界面批更新）
+# Qt 版 0.3.0 与 Electron 1.8.1 功能对照表（0.1.0 基线，0.3.0 服务批更新）
 
 > 2026-12-16 实读 qt-native 全部文档与代码后逐项核对。状态四档：**完整**（代码+本机/CI 测试）／**部分**（有但不全）／**缺失**（没有入口或未接）／**已写未真机验**（本机/CI 验过，Win/Mac/ProPresenter/PowerPoint 真机未验）。字节一致不等于渲染正确。
 
 ## 汇总
 
-共 122 项：完整 45、部分 36、缺失 22、已写未真机验 19。（0.1.2 遗漏审计补 11 项；0.2.0 界面批：缺失→完整 8 项、缺失→部分 1 项、部分→完整 4 项）
+共 122 项：完整 55、部分 35、缺失 13、已写未真机验 19。（0.2.0 界面批后 45/36/22/19；0.3.0 服务批：缺失→完整 7 项、缺失→部分 2 项、部分→完整 3 项）
 
 结论：Qt 0.1.0 不是 Electron 1.8.1 的功能等价版。core 层（清理/分页/拼音/装饰/四导出/34 主题/五语数据）对齐度高且有新增铁律；实质缺口在搜索正文抓取、GitHub 同步/共享歌库、AI 翻译多提供方、预览背景/演示窗、菜单空项、设置自动落盘不完整；全部导出与界面渲染未真机验证。
 
@@ -16,8 +16,8 @@
 | 粘贴/剪贴板粘贴/清空 | 粘贴歌词、剪贴板、清空 | 完整 | 界面入口已接，连接测试覆盖 | USER_GUIDE.md:22-33；app/mainwindow_import.cpp |
 | 文本/字幕文件导入 | txt/md/srt/vtt/lrc/ass，内容识别 | 完整 | 多格式解析与对齐测试通过 | README.md:30；tests/test_import.cpp |
 | 文件编码 | UTF-8/UTF-16/GBK 等 | 完整 | Windows 中文路径宽字符打开已修，CI 通过 | CHANGELOG.md OCR/CI 条；tests/test_import.cpp |
-| 图片 OCR 只取歌词 | 多引擎 OCR（快速/Paddle/云端） | 部分 | 仅随包 tesseract 5.5.3 简体+英文；无繁体/日韩语言包、无 Paddle/云端引擎；Mac gif 不支持；真实歌谱未验 | OCR_PACKAGING.md:98-100,166,216-233；DECISIONS.md:46-50 |
-| PDF 歌谱提取 | PDF 提取歌词 | 部分 | 内置最小文本提取，文本型可提；加密/扫描型降级转 OCR；不做版面分栏还原；真实生成器 PDF 样本不足 | OCR_PACKAGING.md PDF 节；RELEASE_CHECKLIST.md:106 |
+| 图片 OCR 只取歌词 | 多引擎 OCR（快速/Paddle/云端） | 部分 | 随包 tesseract 简体+英文，繁体/日/韩等 12 包可选下载（帮助→OCR 语言包，钉版 tessdata_fast）；Mac gif 先转码 png 再识别；无 Paddle/云端引擎；真实歌谱未验 | OCR_PACKAGING.md:98-100,166,216-233；DECISIONS.md:46-50 |
+| PDF 歌谱提取 | PDF 提取歌词 | 部分 | 文本型内置提取；扫描型自动转 OCR（pdftoppm 渲染页图逐页识别，工具/引擎缺失如实报错）；加密不转；不做版面分栏还原 | OCR_PACKAGING.md PDF 节；RELEASE_CHECKLIST.md:106 |
 | 导入 .pro / 导入主题样式 | 菜单 importPro、导入主题/版式 | 缺失 | Qt 界面无导入 .pro、导入 .proTheme/主题样式入口（文案表有 key，功能未接） | UI_ALIGN.md:136,144,153；app/mainwindow_import.cpp 无对应入口 |
 | 载入示例 | 菜单 demo 载入示例 | 完整 | 0.2.0 歌词菜单「载入示例」，ui020 测试 | UI_ALIGN.md:136；USER_GUIDE.md:124-125 |
 
@@ -75,7 +75,7 @@
 | 拼音带调开关 | 带调拼音 | 完整 | 默认带调，可关；祢 nǐ、一/不变调 | USER_GUIDE.md:102-104 |
 | 拼音/译文紧贴整块入画布 | 对照排版 | 已写未真机验 | 整块算高、放不下缩字号，本机几何验过，真机未验 | USER_GUIDE.md:105-106 |
 | 机翻（Google/MyMemory） | 无密钥机翻 | 已写未真机验 | 直连优先、MyMemory 兜底、401 不回退；真实接口未联调 | CHANGELOG.md:66-90 |
-| AI 翻译多提供方 | 9 家 AI 提供方+模型选择 | 部分 | Qt 只有可选 API 密钥入口与注入点，无 9 家提供方/模型列表界面；无密钥降级机翻 | app/translate_client.hpp:14；CHANGELOG.md:66-90 |
+| AI 翻译多提供方 | 9 家 AI 提供方+模型选择 | 完整 | 0.3.0 九家提供方/模型下拉（照 Electron AI_PROVIDERS，Claude 走 anthropic 鉴权）、端点可改、密钥按提供方本地分存；无密钥降级机翻；真实接口未联调 | app/translate_client.hpp:14；CHANGELOG.md:66-90 |
 | 翻译目标语言 | 14 种 | 完整 | 下拉 14 语言贯通，译文可编辑填入、行数不一致拒绝；说明文档只列 4 种已过时 | CHANGELOG.md:66-90；USER_GUIDE.md:87 |
 
 ## 预览
@@ -95,9 +95,9 @@
 | 搜索含简繁变体评分 | 歌名/歌手/分类/歌词评分 | 完整 | 评分口径对齐，1200 首约 6ms/次 | CHANGELOG.md 性能条 |
 | 歌库 JSON 导入导出互通 | Electron 格式互通 | 完整 | 247 项互通测试，读入写出再读相等 | ELECTRON_RULES.md:208-280；tests/test_library.cpp |
 | 文件夹按分类导出+版权确认 | 层级导出 | 完整 | txt/pro/pptx 三格式，同名加序号 | USER_GUIDE.md:116-118 |
-| 去重（歌词为主） | 同步去重口径 | 部分 | core 同步骨架含冲突保留双方；界面去重入口未证实 | ELECTRON_RULES.md:281-288；ARCHITECTURE.md:63 |
-| GitHub 手动同步 | 手动建仓/索引拉取/冲突保留/删除不同步 | 缺失 | core 只有共享歌库同步骨架（不真发），app 界面无 GitHub 同步入口、无 PAT 设置 | core/include/lyriccore/services.hpp:10,139-144；ELECTRON_RULES.md:356-368 |
-| 中央共享歌库 | 共享歌库拉取 | 缺失 | 骨架未接生产端点，界面无入口 | ARCHITECTURE.md:63；services.hpp:139 |
+| 去重（歌词为主） | 同步去重口径 | 完整 | 0.3.0 GitHub 同步按歌词哈希（ssLyrHash 同口径）去重+冲突保留双方，假服务端测试 | ELECTRON_RULES.md:281-288；ARCHITECTURE.md:63 |
+| GitHub 手动同步 | 手动建仓/索引拉取/冲突保留/删除不同步 | 完整 | 0.3.0 歌库页/帮助入口：PAT 本地存、手动建私有仓、索引+单歌文件推送/拉取、冲突保留双方、删除不同步，只歌库；假服务端测试，真实 GitHub 未联调 | core/include/lyriccore/services.hpp:10,139-144；ELECTRON_RULES.md:356-368 |
+| 中央共享歌库 | 共享歌库拉取 | 部分 | 0.3.0 入口+搜索候选入共识池已接；生产端点默认空（未定案不写死），配置基址后可用 | ARCHITECTURE.md:63；services.hpp:139 |
 
 ## 搜索
 
@@ -105,8 +105,8 @@
 |---|---|---|---|---|
 | 四引擎直连搜索 | Bing/DDG/百度/Google 直连+浏览器头 | 已写未真机验 | 本机冒烟 DDG 稳、百度/Bing 不稳定、Google 受限；住宅 IP 稳定性未验 | CHANGELOG.md:7-40；SEARCH_ALIGN.md:151-167 |
 | 备用线路兜底 | 中转兜底 | 部分 | 注入点已备但默认空、生产路由未定案，实际只有直连 | CHANGELOG.md:7-40；DECISIONS.md:58-62 |
-| 候选正文抓取 | 点开候选抓正文三级降级 | 缺失 | needsFetch 点开抓正文未接，候选只有标题/片段，无正文不能填入 | CHANGELOG.md:34-37；core/include/lyriccore/search.hpp:43,72 |
-| 共识高亮推荐 | 多来源比对推荐只推荐不覆盖 | 部分 | 聚类口径已对齐；真实候选无正文时推荐呈现未验 | SEARCH_ALIGN.md:76-118；CHANGELOG.md:36-37 |
+| 候选正文抓取 | 点开候选抓正文三级降级 | 完整 | 0.3.0 点选/双击抓正文填入：直连优先、备用 /fetch 兜底、401 不回退、受限来源提示；正文到达重算共识；假服务端测试，真实站点未验 | CHANGELOG.md:34-37；core/include/lyriccore/search.hpp:43,72 |
+| 共识高亮推荐 | 多来源比对推荐只推荐不覆盖 | 完整 | 0.3.0 真实候选链路：网页抓正文+LRCLIB/Musixmatch/中央库入池比对推荐，离线假服务端验通；真实接口冒烟未声称生产可用 | SEARCH_ALIGN.md:76-118；CHANGELOG.md:36-37 |
 | 停止/暂停/继续 | 阶段边界生效 | 完整 | 状态机+界面接线，假服务端测试 | CHANGELOG.md:7-40 |
 | 受限提示 | 候选<3 且受限才提示 | 完整 | 界面提示接线，两情形断言 | CHANGELOG.md:7-40 |
 | 登录后抓歌词源 | 穷尽技术手段才弹登录 | 缺失 | 无登录抓取流程 | app/search_client.cpp 无登录流程 |
@@ -157,8 +157,8 @@
 
 | 功能 | Electron 1.8.1 | Qt 0.1.0 状态 | 差异与缺口 | 依据 |
 |---|---|---|---|---|
-| 更新检查 | GitHub→pluwen→备用多线路+下载 | 部分 | 只直连 GitHub Releases 提示、手动下载；无 pluwen 线路、无自动下载、备用基址默认空、真实端点未验 | USER_GUIDE.md:128；DECISIONS.md:58-62 |
-| 意见反馈 | Worker+D1+Issues 镜像+TG/邮件 | 部分 | 仅 GitHub Issues 预填浏览器提交；无 D1 主存/回执/TG 邮件；真机形态待确认 | DECISIONS.md:17 |
+| 更新检查 | GitHub→pluwen→备用多线路+下载 | 部分 | 0.3.0 GitHub 检查+自动下载+sha256 校验、备用注入点（默认空）；无 pluwen 线路；真实端点未验 | USER_GUIDE.md:128；DECISIONS.md:58-62 |
+| 意见反馈 | Worker+D1+Issues 镜像+TG/邮件 | 部分 | Issues 预填+本地回执+Issues 状态列表（0.3.0）；无 D1 主存/TG 邮件 | DECISIONS.md:17 |
 
 ## 打包
 
@@ -208,24 +208,24 @@
 | 保存捕获主题/歌名页样式 | themes/titlePage/titleStyles 随歌保存 | 部分 | Qt 保存只写歌名/歌手/歌词，不捕获三项（导入的能保留） | app/mainwindow_library.cpp:53-95 |
 | 删分类保护/歌曲归类入口 | 子树有歌拒绝删、归类 | 部分 | Qt 直接删并剥离分类 id，与 Electron 相反；归类无界面入口 | app/mainwindow_library.cpp:99-111 |
 | 文件夹导出格式选择 | txt/pro/pptx 可选 | 部分 | core 支持三格式，界面写死 txt | app/mainwindow_library.cpp:273-296 |
-| LRCLIB/Musixmatch/中央库来源 | 多来源候选入共识 | 缺失 | 只有来源名排序识别，无抓取接线 | SEARCH_ALIGN.md:81-84,115-117 |
+| LRCLIB/Musixmatch/中央库来源 | 多来源候选入共识 | 完整 | 0.3.0 LRCLIB 直连+备用兜底、Musixmatch 有密钥查、中央库注入基址查，全部入共识池 | SEARCH_ALIGN.md:81-84,115-117 |
 | 共识增量/译文对跨语言比对 | 增量到达、跨语言比对 | 部分 | 聚类已对齐，增量/分帧/译文对/中央库纳入未搬 | SEARCH_ALIGN.md:76-117 |
-| OCR 语言包数量 | 29 个语言包+Paddle+云端 | 部分 | Qt 仅 chi_sim+eng 两包 | OCR_PACKAGING.md:151-169 |
-| 扫描 PDF 自动转 OCR | 扫描版走 OCR | 部分 | 加密/扫描型直接降级报错，不自动串联 OCR | core/import.hpp:18-27,212-240 |
-| 反馈列表/回执/待提交 | 我的反馈/回执缓存 | 缺失 | 只有 Issues 预填，无列表回执队列截图 | core/services.hpp:95-142 |
-| 更新自动下载选线 | GitHub→pluwen→备用自动选 | 缺失 | 只提示+发布链接，手动下载 | app/mainwindow_services.cpp:54-152 |
+| OCR 语言包数量 | 29 个语言包+Paddle+云端 | 部分 | 随包 chi_sim+eng + 12 包可选下载清单（繁/日/韩/西文等）；非 29 包随包、无 Paddle/云端 | OCR_PACKAGING.md:151-169 |
+| 扫描 PDF 自动转 OCR | 扫描版走 OCR | 部分 | 0.3.0 自动串联（pdftoppm 渲染+逐页 OCR）；无 pdftoppm/引擎时如实报错；加密不转 | core/import.hpp:18-27,212-240 |
+| 反馈列表/回执/待提交 | 我的反馈/回执缓存 | 完整 | 0.3.0 本地回执（待提交）+Issues 状态刷新列表、双击打开 | core/services.hpp:95-142 |
+| 更新自动下载选线 | GitHub→pluwen→备用自动选 | 部分 | 0.3.0 GitHub 自动下载+sha256 校验、备用下载模板注入点默认空；无 pluwen 线路 | app/mainwindow_services.cpp:54-152 |
 
 ## 主要缺口清单（按影响排序）
 
-1. 搜索候选正文抓取未接：搜得到标题/片段，点不开正文，共识推荐在真实候选下无正文可用。
+1. ~~搜索候选正文抓取未接~~ 0.3.0 已接（抓正文+多来源入共识，真实站点/接口未验）。
 2. ~~设置/歌库/模板自动落盘不完整~~ 0.2.0 已补（防抖+关窗）。
-3. GitHub 同步与中央共享歌库只有 core 骨架，界面无入口。
+3. ~~GitHub 同步无入口~~ 0.3.0 已接；中央共享歌库生产端点默认空待定案。
 4. ~~菜单空项~~ 0.2.0 已补齐。
 5. 预览背景视频与演示窗缺失（背景图 0.2.0 已补）。
-6. AI 翻译多提供方/模型选择缺失，只有密钥入口+机翻降级。
-7. OCR 只有简体+英文 tesseract，无繁体/日韩包、无 Paddle/云端，Mac gif 不支持。
+6. ~~AI 翻译多提供方缺失~~ 0.3.0 九家已接（真实接口未联调）。
+7. OCR 随包简体+英文，繁/日/韩等可选下载；无 Paddle/云端，Mac gif 转码识别。
 8. 导入 .pro/主题、复制分页、probundle、语义错字建议缺失（.pro6 为用户决定砍掉）。
-9. 更新无自动下载、无 pluwen 线路，备用线路默认空；反馈只有 Issues 预填。
+9. 更新自动下载+校验已接，无 pluwen 线路、备用默认空；反馈回执/列表已接，无 D1/TG。
 10. 全线真机未验：Win/Mac 安装渲染、ProPresenter 导入、PowerPoint/WPS、OCR 真谱、搜索/翻译真接口。
 11. 液态玻璃/渐变渲染为近似；四语使用说明机器翻译未校对且个别内容过时。
 
@@ -237,15 +237,15 @@
 |---|---|---|
 | 拖放文件导入 | 完整 | 0.2.0 dragEnter/drop 导入文本/字幕/图片/PDF/歌库 json，ui020 测试 |
 | 业务右键菜单 | 部分 | 文本框有系统右键；页列表/歌库/段落无业务右键菜单 |
-| 文件关联/双击打开 | 缺失 | 安装包未注册 .txt/.pro 等关联，命令行参数打开未接 |
+| 文件关联/双击打开 | 完整 | 0.3.0 命令行参数+Mac QFileOpenEvent 打开；NSIS 注册 ProgId/OpenWithProgids、Mac Info.plist 文档类型；真机安装未验 |
 | 最近文件 | 完整 | 0.2.0 文件菜单最近文件（10 条，导入/导出记录，持久化，可清除） |
 | 编辑器查找/替换 | 完整 | 0.2.0 编辑菜单查找/替换对话框（Ctrl+F/Ctrl+H，全部替换计数） |
 | 窗口状态记忆 | 完整 | 0.2.0 geometry/state+显式宽高/最大化存取，ui020 测试 |
 | 高 DPI 缩放 | 部分 | Qt 自动缩放，Win/Mac 真机未验，图标小尺寸已修 |
 | 无障碍 | 部分 | 控件有文本标签；无 accessibleName/键盘全流程核对 |
 | 离线行为 | 部分 | 本地导入/分页/导出/歌库离线可用；搜索/翻译/更新需网络，降级文案有 |
-| 崩溃恢复/草稿自动保存 | 缺失 | 未保存歌词崩溃即丢，无草稿恢复 |
-| 打印 | 缺失 | 无打印入口（Electron 版亦未核到，待真机对照确认） |
+| 崩溃恢复/草稿自动保存 | 完整 | 0.3.0 输入防抖落 draft.json，启动无文件参数时恢复并提示 |
+| 打印 | 完整 | 0.3.0 文件菜单打印歌词（QPrintDialog）+打印到 PDF 验证 |
 | 系统托盘/多窗口 | 待核 | Electron 与 Qt 均未见实现证据，不计缺口，界面对齐时确认 |
 
 界面布局与 Electron 不一致（预览形态/控件位置）另见 UI_ALIGN_PLAN.md，0.2.0 主线逐模块截图对照。

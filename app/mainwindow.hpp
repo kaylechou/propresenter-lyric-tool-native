@@ -214,6 +214,69 @@ class MainWindow : public QMainWindow {
   double previewZoom() const { return previewZoom_; }
   void toggleFullScreen();
   QString runLogText() const;
+
+  // ---- 0.3.0 服务批 ----
+  // 搜索正文抓取/多来源（LRCLIB/Musixmatch/中央库入共识）
+  void setExtraSourcesEnabled(bool on) { extraSourcesEnabled_ = on; }
+  bool extraSourcesEnabled() const { return extraSourcesEnabled_; }
+  void setSearchNetConfig(const QString& fallbackBase,
+                          const QString& lrclibBase,
+                          const QString& centralBase,
+                          const QString& musixmatchKey,
+                          const QString& musixmatchBase = QString());
+  bool fetchSearchCandidateBody(int idx);  // 抓正文入候选+重算共识
+  QString searchBodyError() const { return searchBodyError_; }
+  // AI 翻译多提供方/模型（密钥按提供方本地存，端点可配置）
+  bool setAiProvider(const QString& id);
+  QString aiProviderId() const { return aiProviderId_; }
+  bool setAiModel(const QString& model);
+  QString aiModel() const { return aiModel_; }
+  void setAiEndpointOverride(const QString& endpoint);
+  QString aiEndpoint() const;  // 覆盖优先，否则注册表默认
+  // GitHub 同步（只歌库）+ 中央共享歌库入口
+  void setGithubSyncConfig(const QString& owner, const QString& repo,
+                           const QString& pat, const QString& apiBase,
+                           const QString& backupApiBase = QString());
+  bool saveGithubSyncSettings(const QString& owner, const QString& repo,
+                              const QString& pat);
+  bool githubCreateRepo();   // 手动建仓（私有）
+  bool githubSyncPush();     // 索引+单歌文件推送（删除不同步）
+  bool githubSyncPull();     // 索引拉取（冲突保留双方）
+  QString githubSyncStatus() const { return githubSyncStatus_; }
+  QDialog* createGithubSyncDialog();
+  QDialog* createCentralLibraryDialog();
+  // 更新自动下载（GitHub 线路+sha256 校验，备用注入点默认空）
+  bool downloadUpdateTo(const QString& dirPath);
+  bool downloadUpdateFile(const QString& url, const QString& sha256Url,
+                          const QString& destPath);
+  QString lastDownloadedUpdate() const { return lastDownloadedUpdate_; }
+  bool updateAvailableKnown() const { return lastUpdate_.updateAvailable; }
+  void setUpdateApiBases(const QString& directBase,
+                         const QString& backupBase);
+  // 反馈回执/列表（Issues 状态查询+本地待提交回执）
+  QDialog* createFeedbackListDialog();
+  bool refreshFeedbackIssues();
+  int feedbackIssueCount() const {
+    return static_cast<int>(feedbackIssues_.size());
+  }
+  QStringList feedbackReceipts() const;
+  void recordFeedbackReceipt(const QString& title);
+  // OCR 补包（多语言包可选下载/随包清单）
+  QDialog* createOcrPacksDialog();
+  bool downloadOcrPack(const QString& code);
+  bool ocrPackInstalled(const QString& code) const;
+  QString ocrTessdataDir() const;
+  void setOcrPackBaseUrl(const QString& base) { ocrPackBaseUrl_ = base; }
+  // 文件关联/双击打开（命令行参数）
+  bool openCommandLineFile(const QString& path);
+  // 崩溃恢复/草稿
+  bool saveDraftNow();
+  bool restoreDraft();
+  bool hasDraft() const;
+  void clearDraft();
+  // 打印（分页文本；Pdf 版供离线验证）
+  bool printLyricsToPdf(const QString& path);
+  bool printLyrics();
   void gotoModule(int idx);
  signals:
   void statusMessage(const QString& msg);
@@ -374,4 +437,32 @@ class MainWindow : public QMainWindow {
   void refreshPreviewCanvas();
   QWidget* stackWidget_ = nullptr;
   void refreshCanvasUi();
+
+  // ---- 0.3.0 服务批状态 ----
+  bool extraSourcesEnabled_ = false;  // main 启用；测试注入假基址后启用
+  QString searchBodyError_;
+  QString aiProviderId_ = QStringLiteral("gemini");
+  QString aiModel_;
+  QString aiEndpointOverride_;
+  QComboBox* aiProviderCombo_ = nullptr;
+  QComboBox* aiModelCombo_ = nullptr;
+  QLineEdit* aiEndpointEdit_ = nullptr;
+  QString ghOwner_, ghRepo_, ghPat_, ghApiBase_, ghBackupApiBase_;
+  QString githubSyncStatus_;
+  lyriccore::UpdateResult lastUpdate_;
+  QString updateDirectBase_, updateBackupBase_;
+  QString lastDownloadedUpdate_;
+  std::vector<lyriccore::FeedbackIssue> feedbackIssues_;
+  QString ocrPackBaseUrl_;  // 空=core 钉版地址；测试注入假服务端
+  QTimer* draftTimer_ = nullptr;
+  QString draftFilePath() const;
+  void scheduleDraftSave();
+  struct SyncHttpResult { int status = 0; QByteArray body; bool networkError = false; bool timeout = false; };
+  SyncHttpResult syncHttp(const QString& method, const QString& url,
+                          const QByteArray& body,
+                          const QString& bearerToken = QString());
+  SyncHttpResult githubApi(const QString& method, const QString& path,
+                           const QByteArray& body = QByteArray());
+  QString githubApiBase() const;
+  QStringList categoryNamesForSong(const lyriccore::LibSong& song) const;
 };

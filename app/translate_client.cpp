@@ -296,10 +296,15 @@ void TranslateClient::cancelAll() {
 TranslateClient::BuiltRequest TranslateClient::defaultBuildRequest(
     const QUrl& baseUrl, const QString& text, const QString& targetLang,
     const Config& config) {
+  const bool anthropic =
+      config.authStyle == QStringLiteral("anthropic");
   QUrl url = baseUrl;
   QString path = url.path();
   while (path.endsWith(QLatin1Char('/'))) path.chop(1);
-  if (!path.endsWith(QStringLiteral("/chat/completions"))) {
+  if (anthropic) {
+    if (!path.endsWith(QStringLiteral("/messages")))
+      path += QStringLiteral("/v1/messages");
+  } else if (!path.endsWith(QStringLiteral("/chat/completions"))) {
     path += QStringLiteral("/chat/completions");
   }
   url.setPath(path);
@@ -308,9 +313,15 @@ TranslateClient::BuiltRequest TranslateClient::defaultBuildRequest(
   request.setHeader(QNetworkRequest::ContentTypeHeader,
                     QStringLiteral("application/json"));
   if (!config.apiKey.trimmed().isEmpty()) {
-    request.setRawHeader("Authorization",
-                         QByteArrayLiteral("Bearer ") +
-                             config.apiKey.trimmed().toUtf8());
+    if (anthropic) {
+      // Claude：x-api-key + anthropic-version（Electron aiChatText 口径）
+      request.setRawHeader("x-api-key", config.apiKey.trimmed().toUtf8());
+      request.setRawHeader("anthropic-version", "2023-06-01");
+    } else {
+      request.setRawHeader("Authorization",
+                           QByteArrayLiteral("Bearer ") +
+                               config.apiKey.trimmed().toUtf8());
+    }
   }
 
   // 系统提示词照 Electron 版 aiTranslateText 原文（逐行对应、只出译文）。
@@ -321,18 +332,31 @@ TranslateClient::BuiltRequest TranslateClient::defaultBuildRequest(
           "line per input line, no explanations, no numbering, no extra "
           "lines.")
           .arg(langNameFor(targetLang));
-  const QJsonObject body{
-      {QStringLiteral("model"), config.model},
-      {QStringLiteral("messages"),
-       QJsonArray{
-           QJsonObject{{QStringLiteral("role"), QStringLiteral("system")},
-                       {QStringLiteral("content"), systemPrompt}},
-           QJsonObject{{QStringLiteral("role"), QStringLiteral("user")},
-                       {QStringLiteral("content"), text}},
-       }},
-      {QStringLiteral("temperature"), 0},
-      {QStringLiteral("max_tokens"), 4096},
-  };
+  const QJsonObject body =
+      anthropic
+          ? QJsonObject{
+                {QStringLiteral("model"), config.model},
+                {QStringLiteral("system"), systemPrompt},
+                {QStringLiteral("messages"),
+                 QJsonArray{QJsonObject{
+                     {QStringLiteral("role"), QStringLiteral("user")},
+                     {QStringLiteral("content"), text}}}},
+                {QStringLiteral("max_tokens"), 4096},
+            }
+          : QJsonObject{
+                {QStringLiteral("model"), config.model},
+                {QStringLiteral("messages"),
+                 QJsonArray{
+                     QJsonObject{{QStringLiteral("role"),
+                                  QStringLiteral("system")},
+                                 {QStringLiteral("content"), systemPrompt}},
+                     QJsonObject{{QStringLiteral("role"),
+                                  QStringLiteral("user")},
+                                 {QStringLiteral("content"), text}},
+                 }},
+                {QStringLiteral("temperature"), 0},
+                {QStringLiteral("max_tokens"), 4096},
+            };
   return {request, QJsonDocument(body).toJson(QJsonDocument::Compact)};
 }
 
@@ -474,4 +498,59 @@ bool TranslateClient::defaultParseResponse(const QByteArray& body,
   }
   if (outTranslated) *outTranslated = out;
   return true;
+}
+
+QVector<TranslateClient::AiProvider> TranslateClient::aiProviders() {
+  // 照 Electron AI_PROVIDERS + AI_PROVIDER_ORDER（index.html L19609 起）；
+  // 模型列表为当时口径，界面允许自定义模型名覆盖。
+  auto mk = [](const char* id, const char* name, const char* endpoint,
+               const char* auth, const char* storageKey,
+               std::initializer_list<const char*> models) {
+    AiProvider p;
+    p.id = QString::fromUtf8(id); p.name = QString::fromUtf8(name);
+    p.endpoint = QString::fromUtf8(endpoint);
+    p.authStyle = QString::fromUtf8(auth);
+    p.storageKey = QString::fromUtf8(storageKey);
+    for (const char* m : models) p.models << QString::fromUtf8(m);
+    return p;
+  };
+  return {
+      mk("gemini", "Gemini",
+         "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
+         "bearer", "lyricCloudToken",
+         {"gemini-3.5-flash-lite", "gemini-3.8-flash", "gemini-3.6-flash",
+          "gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-2.5-pro"}),
+      mk("zhipu", "智谱",
+         "https://open.bigmodel.cn/api/paas/v4/chat/completions", "bearer",
+         "lyricCloudToken.zhipu", {"glm-4.6v-flash", "glm-4v-flash"}),
+      mk("qwen", "通义",
+         "https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions",
+         "bearer", "lyricCloudToken.qwen",
+         {"qwen3-vl-plus", "qwen-vl-plus"}),
+      mk("siliconflow", "硅基流动",
+         "https://api.siliconflow.cn/v1/chat/completions", "bearer",
+         "lyricCloudToken.siliconflow", {"THUDM/GLM-4.1V-9B-Thinking"}),
+      mk("deepseek", "DeepSeek",
+         "https://api.deepseek.com/v1/chat/completions", "bearer",
+         "lyricCloudToken.deepseek", {"deepseek-chat", "deepseek-reasoner"}),
+      mk("kimi", "Kimi", "https://api.moonshot.cn/v1/chat/completions",
+         "bearer", "lyricCloudToken.kimi",
+         {"moonshot-v1-8k", "moonshot-v1-32k", "moonshot-v1-128k"}),
+      mk("doubao", "豆包",
+         "https://ark.cn-beijing.volces.com/api/v3/chat/completions",
+         "bearer", "lyricCloudToken.doubao",
+         {"doubao-seed-1-6", "doubao-1-5-pro-32k"}),
+      mk("openai", "OpenAI", "https://api.openai.com/v1/chat/completions",
+         "bearer", "lyricCloudToken.openai", {"gpt-4o-mini", "gpt-4o"}),
+      mk("claude", "Claude", "https://api.anthropic.com/v1/messages",
+         "anthropic", "lyricCloudToken.claude",
+         {"claude-haiku-4-5", "claude-sonnet-4-5"}),
+  };
+}
+const TranslateClient::AiProvider* TranslateClient::aiProviderById(
+    const QString& id) {
+  static const QVector<AiProvider> providers = aiProviders();
+  for (const auto& p : providers)
+    if (p.id == id) return &p;
+  return nullptr;
 }

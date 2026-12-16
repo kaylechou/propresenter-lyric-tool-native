@@ -35,13 +35,74 @@ QString MainWindow::translateSettingsIniPath() const {
   return dir + QStringLiteral("/settings.ini");
 }
 
+namespace {
+QString providerKeySettingsKey(const QString& providerId) {
+  // gemini 沿用旧键（0.1/0.2 已存密钥不丢），其余按提供方分键，
+  // 对齐 Electron storageKey 分开保存口径。
+  if (providerId.isEmpty() || providerId == QStringLiteral("gemini"))
+    return QStringLiteral("tqQtTranslateApiKey");
+  return QStringLiteral("tqQtTranslateApiKey.") + providerId;
+}
+}  // namespace
 void MainWindow::loadTranslateApiKeyOnce() {
-  if (translateKeyLoaded_) return;
   translateKeyLoaded_ = true;
   QSettings st(translateSettingsIniPath(), QSettings::IniFormat);
   translateApiKey_ =
-      st.value(QString::fromUtf8(kTranslateApiKeySettingsKey)).toString();
+      st.value(providerKeySettingsKey(aiProviderId_)).toString();
   refreshTranslateKeyState();
+}
+bool MainWindow::setAiProvider(const QString& id) {
+  const auto* provider = TranslateClient::aiProviderById(id);
+  if (!provider) return false;
+  aiProviderId_ = id;
+  if (!provider->models.contains(aiModel_))
+    aiModel_ = provider->models.isEmpty() ? QString()
+                                          : provider->models.first();
+  aiEndpointOverride_.clear();
+  loadTranslateApiKeyOnce();
+  if (aiProviderCombo_) {
+    const int idx = aiProviderCombo_->findData(id);
+    if (idx >= 0) {
+      aiProviderCombo_->blockSignals(true);
+      aiProviderCombo_->setCurrentIndex(idx);
+      aiProviderCombo_->blockSignals(false);
+    }
+  }
+  if (aiModelCombo_) {
+    aiModelCombo_->blockSignals(true);
+    aiModelCombo_->clear();
+    aiModelCombo_->addItems(provider->models);
+    aiModelCombo_->setCurrentText(aiModel_);
+    aiModelCombo_->blockSignals(false);
+  }
+  if (aiEndpointEdit_) {
+    aiEndpointEdit_->blockSignals(true);
+    aiEndpointEdit_->clear();
+    aiEndpointEdit_->setPlaceholderText(provider->endpoint);
+    aiEndpointEdit_->blockSignals(false);
+  }
+  scheduleAutoSave();
+  return true;
+}
+bool MainWindow::setAiModel(const QString& model) {
+  if (model.trimmed().isEmpty()) return false;
+  aiModel_ = model.trimmed();  // 允许自定义模型名（豆包接入点等）
+  if (aiModelCombo_) aiModelCombo_->setCurrentText(aiModel_);
+  scheduleAutoSave();
+  return true;
+}
+void MainWindow::setAiEndpointOverride(const QString& endpoint) {
+  aiEndpointOverride_ = endpoint.trimmed();
+  if (aiEndpointEdit_) aiEndpointEdit_->setText(aiEndpointOverride_);
+  scheduleAutoSave();
+}
+QString MainWindow::aiEndpoint() const {
+  if (!aiEndpointOverride_.trimmed().isEmpty())
+    return aiEndpointOverride_.trimmed();
+  if (!translateDirectUrl_.trimmed().isEmpty())
+    return translateDirectUrl_.trimmed();  // 测试注入优先
+  const auto* provider = TranslateClient::aiProviderById(aiProviderId_);
+  return provider ? provider->endpoint : QString();
 }
 
 void MainWindow::refreshTranslateKeyState() {
@@ -57,10 +118,10 @@ bool MainWindow::saveTranslateApiKey(const QString& key) {
   QDir().mkpath(QFileInfo(path).absolutePath());
   QSettings st(path, QSettings::IniFormat);
   if (key.trimmed().isEmpty()) {
-    st.remove(QString::fromUtf8(kTranslateApiKeySettingsKey));
+    st.remove(providerKeySettingsKey(aiProviderId_));
     translateApiKey_.clear();
   } else {
-    st.setValue(QString::fromUtf8(kTranslateApiKeySettingsKey), key.trimmed());
+    st.setValue(providerKeySettingsKey(aiProviderId_), key.trimmed());
     translateApiKey_ = key.trimmed();
   }
   st.sync();
@@ -150,6 +211,34 @@ QWidget* MainWindow::buildTranslatePage(QWidget* stack) {
           !lastTranslatedText_.trimmed().isEmpty());
   });
 
+  auto* providerLabel = new QLabel(
+      QStringLiteral("AI 提供方 / 模型（无密钥自动降级机翻）"), page);
+  providerLabel->setObjectName("aiProviderLabel");
+  aiProviderCombo_ = new QComboBox(page);
+  aiProviderCombo_->setObjectName("aiProviderCombo");
+  for (const auto& provider : TranslateClient::aiProviders())
+    aiProviderCombo_->addItem(provider.name, provider.id);
+  aiModelCombo_ = new QComboBox(page);
+  aiModelCombo_->setObjectName("aiModelCombo");
+  aiModelCombo_->setEditable(true);  // 自定义模型名可填
+  aiEndpointEdit_ = new QLineEdit(page);
+  aiEndpointEdit_->setObjectName("aiEndpointEdit");
+  aiEndpointEdit_->setPlaceholderText(
+      QStringLiteral("默认端点（留空用提供方默认，可改）"));
+  connect(aiProviderCombo_, &QComboBox::currentIndexChanged, this,
+          [this](int idx) {
+            if (idx >= 0)
+              setAiProvider(aiProviderCombo_->itemData(idx).toString());
+          });
+  connect(aiModelCombo_, &QComboBox::currentTextChanged, this,
+          [this](const QString& text) {
+            if (!text.trimmed().isEmpty()) aiModel_ = text.trimmed();
+          });
+  connect(aiEndpointEdit_, &QLineEdit::textChanged, this,
+          [this](const QString& text) {
+            aiEndpointOverride_ = text.trimmed();
+          });
+  setAiProvider(aiProviderId_);
   auto* keyLabel = new QLabel(
       QStringLiteral("可选 API 密钥（留空走无密钥机翻）"), page);
   keyLabel->setObjectName("translateKeyLabel");
@@ -195,6 +284,10 @@ QWidget* MainWindow::buildTranslatePage(QWidget* stack) {
   pl->addWidget(resultLabel);
   pl->addWidget(translateResult_);
   pl->addWidget(applyTranslationBtn_);
+  pl->addWidget(providerLabel);
+  pl->addWidget(aiProviderCombo_);
+  pl->addWidget(aiModelCombo_);
+  pl->addWidget(aiEndpointEdit_);
   pl->addWidget(keyLabel);
   pl->addWidget(translateApiKeyEdit_);
   pl->addLayout(keyRow);
@@ -251,10 +344,14 @@ bool MainWindow::translateCurrent() {
   loadTranslateApiKeyOnce();
   ensureTranslateClient();
   TranslateClient::Config cfg;
-  cfg.directBaseUrl = QUrl(translateDirectUrl_);
+  cfg.directBaseUrl = QUrl(aiEndpoint());
   cfg.fallbackBaseUrl = QUrl(translateBackupBase());  // 默认空
   cfg.apiKey = translateApiKey_;
-  cfg.model = translateModel_;
+  cfg.model = !translateModel_.trimmed().isEmpty() ? translateModel_
+                                                   : aiModel_;
+  if (const auto* provider =
+          TranslateClient::aiProviderById(aiProviderId_))
+    cfg.authStyle = provider->authStyle;
   cfg.machineDirectBaseUrl = QUrl(translateMachineDirectUrl_);
   cfg.machineFallbackBaseUrl = QUrl(translateMachineFallbackUrl_);
   cfg.allowMachineFallback = true;  // 无密钥优雅降级走无密钥机翻

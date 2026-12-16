@@ -1,5 +1,14 @@
 # CHANGELOG
 
+## 0.3.0（2026-12-16，pre-release 服务批）
+- [search] 候选正文抓取：点选/双击 needsFetch 候选抓正文填入（直连优先、备用线路 /fetch 兜底、401/403 不回退、受限来源 Apple Music/LyricFind 提示查看来源）；core extractLyricsFromHtml 正文提取；正文到达重算共识。LRCLIB（直连+备用 /lrclib）、Musixmatch（有密钥才查）、中央共享歌库（基址注入才查、默认空）候选入共识池，真实候选链路离线假服务端验通。
+- [translate] AI 多提供方：九家提供方/模型下拉（照 Electron AI_PROVIDERS 顺序与端点，Claude anthropic 鉴权 x-api-key）、默认端点可改、自定义模型名、密钥按提供方本地分存不回显；无密钥优雅降级机翻（Google 直连/MyMemory 兜底）。
+- [library] GitHub 同步入口（歌库页/帮助）：PAT 本地存、手动建私有仓、library-index.json+单歌文件推送/索引拉取、歌词哈希去重、冲突保留双方、删除不同步，只歌库；中央共享歌库入口（搜索填入，端点默认空）。
+- [import] OCR 补包：语言包目录随包清单（简体+英文随包，繁/日/韩等 12 包可选下载钉版 tessdata_fast）、扫描 PDF 自动转 OCR（pdftoppm 渲染逐页识别，缺工具如实报错，加密不转）、Mac gif 先转码 png 再识别。
+- [services] 更新自动下载：GitHub 检查后下载附件并校验同名 .sha256（校验不过不落盘）、备用下载模板注入点默认空；反馈回执/列表：本地待提交回执+Issues 状态刷新、双击打开。
+- [shell] 文件关联/双击打开（命令行参数、Mac QFileOpenEvent、NSIS ProgId 注册、Mac Info.plist 文档类型）；崩溃恢复/草稿（输入防抖落 draft.json、启动恢复）；打印（文件菜单 QPrintDialog、打印到 PDF）。
+- [test] 新增 services030_tests（82 checks，离线假服务端），全量 ctest 22/22。版本 0.2.0→0.3.0。对照表 122 项：完整 45→55、部分 36→35、缺失 22→13、已写未真机验 19 不变。真实搜索/翻译/GitHub/中央库接口只冒烟不声称生产可用，备用线路默认空、生产路由未改；Win/Mac/ProPresenter 真机仍未验。
+
 ## 0.2.0（2026-12-16，pre-release 界面批）
 - [界面] 逐模块布局对齐 Electron：导航胶囊加流程步骤序号；导入歌名/歌手同行；校对六开关两列胶囊网格；拆页参数同行+整块入画布说明；样式 34 主题网格排布。offscreen 逐模块截图留档 docs/screenshots-0.2.0/（9 张）。
 - [预览] 所见即所得画布 PreviewCanvas：按导出同一几何（fitBlock+fitDecorationCentered）画主题文字色/字体/粗斜/描边/阴影/渐变、装饰图形、预览背景图（可选/清除/持久化）、逐字拼音居中于每字正上方、译文紧贴；左页列表+右主预览铺满，双击页列表或「放大查看」弹层放大（可翻页），预览缩放百分比。

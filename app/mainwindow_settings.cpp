@@ -1,6 +1,7 @@
 // 补丁 C（2026-12-16）：mainwindow 按 9 模块分文件实现同一类，行为不变；
 // 共享状态集中在 mainwindow.hpp，本文件只实现本模块 builder + 方法。
 #include "mainwindow_internal.hpp"
+#include <QLineEdit>
 #include <QListWidget>
 #include <QCheckBox>
 #include <QDialog>
@@ -50,6 +51,9 @@ bool MainWindow::saveSettingsNow() {
   st.setValue(QStringLiteral("tqExportFolderPath"), dir);
   // 0.2.0：最近文件/预览背景/窗口状态记忆
   st.setValue(QStringLiteral("tqQtRecentFiles"), recentFiles_);
+  st.setValue(QStringLiteral("tqQtAiProvider"), aiProviderId_);
+  st.setValue(QStringLiteral("tqQtAiModel"), aiModel_);
+  st.setValue(QStringLiteral("tqQtAiEndpoint"), aiEndpointOverride_);
   st.setValue(QStringLiteral("tqQtPreviewBg"), previewBgPath_);
   st.setValue(QStringLiteral("tqQtWinGeometry"),
               QString::fromLatin1(saveGeometry().toBase64()));
@@ -130,6 +134,13 @@ bool MainWindow::loadSettingsNow() {
       st.value(QStringLiteral("tqQtTitleFollows"), "1").toString() != "0");
   setDecorationKind(st.value(QStringLiteral("tqQtDecoration"),
                              decorationKind()).toInt());
+  if (st.contains(QStringLiteral("tqQtAiProvider")))
+    setAiProvider(st.value(QStringLiteral("tqQtAiProvider")).toString());
+  if (st.contains(QStringLiteral("tqQtAiModel")))
+    setAiModel(st.value(QStringLiteral("tqQtAiModel")).toString());
+  aiEndpointOverride_ =
+      st.value(QStringLiteral("tqQtAiEndpoint")).toString().trimmed();
+  if (aiEndpointEdit_) aiEndpointEdit_->setText(aiEndpointOverride_);
   // 画布记录：两键齐全且过 core 校验才算已设置，否则首启走向导。
   canvasConfigured_ = false;
   if (st.contains(QStringLiteral("tqQtCanvasW")) &&

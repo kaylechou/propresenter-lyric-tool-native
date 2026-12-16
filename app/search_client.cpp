@@ -373,3 +373,230 @@ SearchTransportResponse SearchNetClient::perform(
                    << timer.elapsed();
   return mapped;
 }
+
+// ---- 候选正文抓取 + 多来源（0.3.0 服务批）----
+// 线路口径同文件头：直连优先、网络错误/超时/5xx 才走备用线路、
+// 401/403 明确拒绝不回退；备用基址默认空（生产路由未定案）。
+namespace {
+QString stripSlash(QString s) {
+  while (s.endsWith(QLatin1Char('/'))) s.chop(1);
+  return s;
+}
+QString settingsValue(const QString& settingsDir, const char* envName,
+                      const char* key) {
+  const QString env = qEnvironmentVariable(envName).trimmed();
+  if (!env.isEmpty()) return env;
+  QString dir = settingsDir;
+  if (dir.isEmpty())
+    dir = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
+  if (dir.isEmpty()) return QString();
+  QSettings st(dir + QStringLiteral("/settings.ini"), QSettings::IniFormat);
+  return st.value(QString::fromUtf8(key)).toString().trimmed();
+}
+}  // namespace
+
+QString SearchNetClient::centralBaseFromEnvOrSettings(
+    const QString& settingsDir) {
+  return settingsValue(settingsDir, "LYRICTOOL_CENTRAL_BASE",
+                       "tqQtCentralBase");
+}
+QString SearchNetClient::musixmatchKeyFromEnvOrSettings(
+    const QString& settingsDir) {
+  return settingsValue(settingsDir, "LYRICTOOL_MUSIXMATCH_KEY",
+                       "tqQtMusixmatchKey");
+}
+
+SearchNetClient::RawResponse SearchNetClient::performGet(
+    const QUrl& url, bool browserHeaders) {
+  RawResponse out;
+  if (!url.isValid() || url.scheme().isEmpty()) {
+    out.networkError = true;
+    return out;
+  }
+  const int timeoutMs = config_.timeoutMs >= 100 ? config_.timeoutMs : 15000;
+  QNetworkRequest request(url);
+  if (browserHeaders) applyBrowserHeaders(request);
+  else request.setRawHeader("User-Agent", "ProPagesTool");
+  request.setTransferTimeout(timeoutMs);
+  request.setAttribute(QNetworkRequest::RedirectPolicyAttribute,
+                       QNetworkRequest::NoLessSafeRedirectPolicy);
+  request.setMaximumRedirectsAllowed(5);
+  QNetworkReply* reply = nam_->get(request);
+  bool timedOut = false;
+  QTimer watchdog;
+  watchdog.setSingleShot(true);
+  QObject::connect(&watchdog, &QTimer::timeout, reply, [&] {
+    timedOut = true;
+    reply->abort();
+  });
+  watchdog.start(timeoutMs);
+  QEventLoop loop;
+  QObject::connect(reply, &QNetworkReply::finished, &loop, &QEventLoop::quit);
+  loop.exec();
+  watchdog.stop();
+  out.status =
+      reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+  out.timeout = timedOut;
+  out.networkError = !timedOut &&
+                     reply->error() != QNetworkReply::NoError &&
+                     out.status < 400;
+  out.body = timedOut ? QByteArray() : reply->readAll();
+  out.contentType =
+      reply->header(QNetworkRequest::ContentTypeHeader).toByteArray();
+  reply->deleteLater();
+  return out;
+}
+
+SearchNetClient::BodyResult SearchNetClient::fetchCandidateBody(
+    const lyriccore::SearchCandidate& candidate) {
+  BodyResult result;
+  const QString url = QString::fromUtf8(candidate.url).trimmed();
+  if (!candidate.text.empty()) {
+    result.ok = true;
+    result.text = QString::fromUtf8(candidate.text);
+    result.usedRoute = QStringLiteral("direct");
+    return result;
+  }
+  const std::string restricted =
+      lyriccore::restrictedCandidateKind(candidate.url);
+  if (!restricted.empty()) {
+    result.restricted = true;
+    result.error = QStringLiteral("来源受限，不能直接抓取正文；请点「查看来源」打开后复制回来。");
+    return result;
+  }
+  if (!url.startsWith(QStringLiteral("http"))) {
+    result.error = QStringLiteral("候选没有可抓取的链接。");
+    return result;
+  }
+  // 直连腿
+  RawResponse direct = performGet(QUrl(url), true);
+  result.statusCode = direct.status;
+  if (direct.status == 401 || direct.status == 403) {
+    result.error = QStringLiteral("来源拒绝访问（HTTP %1），可能需要登录；请打开来源页复制歌词。")
+                       .arg(direct.status);
+    return result;  // 明确拒绝不回退
+  }
+  if (!direct.networkError && !direct.timeout && direct.status >= 200 &&
+      direct.status < 300) {
+    const std::string html = decodeBody(direct.body, direct.contentType);
+    const std::string text =
+        lyriccore::extractLyricsFromHtml(html, candidate.url);
+    if (!text.empty()) {
+      result.ok = true;
+      result.text = QString::fromUtf8(text);
+      result.usedRoute = QStringLiteral("direct");
+      return result;
+    }
+  }
+  // 备用线路腿：{base}/fetch?url=<编码>，响应 {ok,text,title} 或 HTML
+  const QString base = stripSlash(config_.fallbackBaseUrl.trimmed());
+  if (!base.isEmpty()) {
+    const QUrl fetchUrl(base + QStringLiteral("/fetch?url=") +
+                        QString::fromUtf8(QUrl::toPercentEncoding(url)));
+    RawResponse backup = performGet(fetchUrl, false);
+    result.statusCode = backup.status;
+    if (backup.status == 401 || backup.status == 403) {
+      result.error = QStringLiteral("备用线路拒绝访问（HTTP %1）。")
+                         .arg(backup.status);
+      return result;
+    }
+    if (!backup.networkError && !backup.timeout && backup.status >= 200 &&
+        backup.status < 300) {
+      const QJsonDocument doc = QJsonDocument::fromJson(backup.body);
+      QString text;
+      if (doc.isObject()) {
+        const QJsonObject root = doc.object();
+        if (root.value(QStringLiteral("ok")).toBool())
+          text = root.value(QStringLiteral("text")).toString();
+      }
+      if (text.trimmed().isEmpty()) {
+        const std::string html = decodeBody(backup.body, backup.contentType);
+        text = QString::fromUtf8(
+            lyriccore::extractLyricsFromHtml(html, candidate.url));
+      }
+      if (!text.trimmed().isEmpty()) {
+        result.ok = true;
+        result.text = text;
+        result.usedRoute = QStringLiteral("backup");
+        return result;
+      }
+    }
+  }
+  result.error = QStringLiteral(
+      "正文没抓到。点「查看来源」打开，复制回来粘到下方框里编辑生成预览。");
+  return result;
+}
+
+std::vector<lyriccore::SearchCandidate> SearchNetClient::fetchExtraSources(
+    const lyriccore::SearchQuery& query) {
+  std::vector<lyriccore::SearchCandidate> out;
+  const QString title = QString::fromUtf8(query.title).trimmed();
+  const QString artist = QString::fromUtf8(query.artist).trimmed();
+  const QString q = (title + QLatin1Char(' ') + artist).trimmed();
+  auto appendUnique = [&out](std::vector<lyriccore::SearchCandidate> cs) {
+    for (auto& c : cs) {
+      bool dup = false;
+      for (const auto& e : out)
+        if (e.text == c.text && e.source == c.source) dup = true;
+      if (!dup) out.push_back(c);
+    }
+  };
+  // LRCLIB 直连（Electron wmFetchLRCLIBDirect 第一式）
+  const QString lrclibBase = stripSlash(config_.lrclibBaseUrl.trimmed());
+  bool lrclibGot = false;
+  if (!lrclibBase.isEmpty() && !q.isEmpty()) {
+    QString u = lrclibBase + QStringLiteral("/api/search?q=") +
+                QString::fromUtf8(QUrl::toPercentEncoding(q));
+    if (!title.isEmpty())
+      u += QStringLiteral("&track_name=") +
+           QString::fromUtf8(QUrl::toPercentEncoding(title));
+    RawResponse r = performGet(QUrl(u), false);
+    if (!r.networkError && !r.timeout && r.status >= 200 && r.status < 300) {
+      auto cs = lyriccore::parseLrclibCandidates(
+          r.body.toStdString(), "LRCLIB 歌词库", query.title, u.toStdString());
+      lrclibGot = !cs.empty();
+      appendUnique(cs);
+    }
+    // 直连失败/无结果才走备用 /lrclib（401 不回退）
+    const QString base = stripSlash(config_.fallbackBaseUrl.trimmed());
+    if (!lrclibGot && !base.isEmpty() && r.status != 401 && r.status != 403) {
+      const QUrl bu(base + QStringLiteral("/lrclib?q=") +
+                    QString::fromUtf8(QUrl::toPercentEncoding(q)));
+      RawResponse br = performGet(bu, false);
+      if (!br.networkError && !br.timeout && br.status >= 200 &&
+          br.status < 300)
+        appendUnique(lyriccore::parseLrclibCandidates(
+            br.body.toStdString(), "LRCLIB 歌词库 · 备用线路", query.title,
+            bu.toString().toStdString()));
+    }
+  }
+  // Musixmatch（有密钥才查；无密钥不发请求）
+  if (!config_.musixmatchKey.trimmed().isEmpty() && !title.isEmpty()) {
+    const QString base = stripSlash(config_.musixmatchBaseUrl.trimmed());
+    const QUrl u(base + QStringLiteral("/matcher.lyrics.get?q_track=") +
+                 QString::fromUtf8(QUrl::toPercentEncoding(title)) +
+                 QStringLiteral("&q_artist=") +
+                 QString::fromUtf8(QUrl::toPercentEncoding(artist)) +
+                 QStringLiteral("&apikey=") +
+                 QString::fromUtf8(QUrl::toPercentEncoding(
+                     config_.musixmatchKey.trimmed())));
+    RawResponse r = performGet(u, false);
+    if (!r.networkError && !r.timeout && r.status >= 200 && r.status < 300)
+      appendUnique(lyriccore::parseMusixmatchCandidates(
+          r.body.toStdString(), query.title, query.artist));
+  }
+  // 中央共享歌库（基址注入才查，默认空不发请求）
+  const QString central = stripSlash(config_.centralBaseUrl.trimmed());
+  if (!central.isEmpty() && !q.isEmpty()) {
+    const QUrl u(central + QStringLiteral("/search?title=") +
+                 QString::fromUtf8(QUrl::toPercentEncoding(title)) +
+                 QStringLiteral("&artist=") +
+                 QString::fromUtf8(QUrl::toPercentEncoding(artist)));
+    RawResponse r = performGet(u, false);
+    if (!r.networkError && !r.timeout && r.status >= 200 && r.status < 300)
+      appendUnique(lyriccore::parseCentralCandidates(r.body.toStdString(),
+                                                     "中央共享歌库"));
+  }
+  qCInfo(lcSearch) << "extra sources candidates" << int(out.size());
+  return out;
+}

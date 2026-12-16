@@ -92,6 +92,15 @@ connect(folderBtn, &QPushButton::clicked, this, [this] {
   if (!dir.isEmpty()) exportLibraryFolderTo(dir, QStringLiteral("txt"), false);
 });
 row2->addWidget(expBtn); row2->addWidget(impBtn); row2->addWidget(folderBtn);
+auto* ghBtn = new QPushButton(QStringLiteral("GitHub 同步"), page);
+ghBtn->setObjectName("githubSyncBtn");
+connect(ghBtn, &QPushButton::clicked, this,
+        [this] { createGithubSyncDialog()->exec(); });
+auto* centralBtn = new QPushButton(QStringLiteral("中央共享歌库"), page);
+centralBtn->setObjectName("centralLibraryBtn");
+connect(centralBtn, &QPushButton::clicked, this,
+        [this] { createCentralLibraryDialog()->exec(); });
+row2->addWidget(ghBtn); row2->addWidget(centralBtn);
 pl->addLayout(row2);
 return page;
 }

@@ -7,11 +7,11 @@ qt_add_library(mainwindow STATIC
   mainwindow_font.cpp mainwindow_para.cpp mainwindow_style.cpp
   mainwindow_translate.cpp mainwindow_preview.cpp mainwindow_library.cpp
   mainwindow_i18n.cpp mainwindow_settings.cpp mainwindow_services.cpp
-  mainwindow_shell.cpp preview_canvas.cpp preview_canvas.hpp
+  mainwindow_shell.cpp mainwindow_services030.cpp preview_canvas.cpp preview_canvas.hpp
   i18n_bind.cpp i18n_bind.hpp translate_client.cpp translate_client.hpp
   search_client.cpp search_client.hpp
   ui_style.cpp ui_style.hpp)
-target_link_libraries(mainwindow PUBLIC lyriccore Qt6::Widgets Qt6::Network)
+target_link_libraries(mainwindow PUBLIC lyriccore Qt6::Widgets Qt6::Network Qt6::PrintSupport)
 # 版本号单一来源：根 CMake project VERSION -> 编译定义注入 app 层
 # （更新检查/反馈页脚共用；代码内有 fallback，见 mainwindow_services.cpp）。
 target_compile_definitions(mainwindow PUBLIC
@@ -36,6 +36,9 @@ set_target_properties(ProPagesTool PROPERTIES
 # Mac：icons/app.icns 随 bundle 进 Contents/Resources/，随 install(TARGETS
 #      BUNDLE) 一并进包，不需要单独 install 规则（白名单不变）。
 # Linux：不接（桌面文件图标将来再说），图标文件只在源码树里。
+configure_file(Info.plist.in ${CMAKE_CURRENT_BINARY_DIR}/Info.plist @ONLY)
+set_target_properties(ProPagesTool PROPERTIES
+  MACOSX_BUNDLE_INFO_PLIST ${CMAKE_CURRENT_BINARY_DIR}/Info.plist)
 if(WIN32)
   target_sources(ProPagesTool PRIVATE app.rc)
 elseif(APPLE)

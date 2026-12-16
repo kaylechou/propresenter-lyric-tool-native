@@ -2,7 +2,7 @@ add_library(lyriccore STATIC
   src/utf8.cpp src/model.cpp src/clean.cpp src/paginate.cpp
   src/txt_export.cpp src/pinyin.cpp src/rtf.cpp src/pro_export.cpp src/log.cpp
   src/json.cpp src/library.cpp src/pptx_export.cpp src/zip.cpp src/theme.cpp
-  src/protheme_export.cpp src/search.cpp)
+  src/protheme_export.cpp src/search.cpp src/search_body.cpp src/services_sync.cpp)
 target_include_directories(lyriccore PUBLIC include)
 if(MSVC)
   target_compile_options(lyriccore PRIVATE /utf-8 /W4)

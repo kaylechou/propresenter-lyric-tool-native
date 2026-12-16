@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(ProPagesTool VERSION 0.2.0 LANGUAGES CXX)
+project(ProPagesTool VERSION 0.3.0 LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_AUTOMOC ON)
@@ -10,7 +10,7 @@ option(LYRICTOOL_BUILD_APP "Build Qt Widgets app (needs Qt6)" ON)
 enable_testing()
 add_subdirectory(core)
 if(LYRICTOOL_BUILD_APP)
-  find_package(Qt6 COMPONENTS Widgets Network QUIET)
+  find_package(Qt6 COMPONENTS Widgets Network PrintSupport QUIET)
   if(Qt6_FOUND)
     add_subdirectory(app)
   else()
@@ -74,6 +74,23 @@ if(TARGET ProPagesTool)
     "Delete \\\"$SMPROGRAMS\\\\Pro Pages tool.lnk\\\""
     "Delete \\\"$DESKTOP\\\\ProPagesToolNative.lnk\\\""
     "Delete \\\"$SMPROGRAMS\\\\ProPagesToolNative.lnk\\\"")
+
+  # 文件关联（0.3.0）：双击歌词文本/字幕/PDF/图片用本工具打开。
+  # ProgId 注册 + 各扩展名 OpenWithProgids（不抢默认打开方式，
+  # 用户右键「打开方式」可选；卸载时删 ProgId）。
+  set(CPACK_NSIS_EXTRA_INSTALL_COMMANDS
+    "WriteRegStr HKCU \\\"Software\\\\Classes\\\\ProPagesTool.LyricFile\\\" \\\"\\\" \\\"Pro Pages tool 歌词文件\\\""
+    "WriteRegStr HKCU \\\"Software\\\\Classes\\\\ProPagesTool.LyricFile\\\\DefaultIcon\\\" \\\"\\\" \\\"$INSTDIR\\\\Pro Pages tool.exe,0\\\""
+    "WriteRegStr HKCU \\\"Software\\\\Classes\\\\ProPagesTool.LyricFile\\\\shell\\\\open\\\\command\\\" \\\"\\\" \\\"\\\\\\\"$INSTDIR\\\\Pro Pages tool.exe\\\\\\\" \\\\\\\"%1\\\\\\\"\\\""
+    "WriteRegStr HKCU \\\"Software\\\\Classes\\\\.txt\\\\OpenWithProgids\\\" \\\"ProPagesTool.LyricFile\\\" \\\"\\\""
+    "WriteRegStr HKCU \\\"Software\\\\Classes\\\\.md\\\\OpenWithProgids\\\" \\\"ProPagesTool.LyricFile\\\" \\\"\\\""
+    "WriteRegStr HKCU \\\"Software\\\\Classes\\\\.lrc\\\\OpenWithProgids\\\" \\\"ProPagesTool.LyricFile\\\" \\\"\\\""
+    "WriteRegStr HKCU \\\"Software\\\\Classes\\\\.srt\\\\OpenWithProgids\\\" \\\"ProPagesTool.LyricFile\\\" \\\"\\\""
+    "WriteRegStr HKCU \\\"Software\\\\Classes\\\\.vtt\\\\OpenWithProgids\\\" \\\"ProPagesTool.LyricFile\\\" \\\"\\\""
+    "WriteRegStr HKCU \\\"Software\\\\Classes\\\\.ass\\\\OpenWithProgids\\\" \\\"ProPagesTool.LyricFile\\\" \\\"\\\""
+    "WriteRegStr HKCU \\\"Software\\\\Classes\\\\.pdf\\\\OpenWithProgids\\\" \\\"ProPagesTool.LyricFile\\\" \\\"\\\"")
+  set(CPACK_NSIS_EXTRA_UNINSTALL_COMMANDS
+    "DeleteRegKey HKCU \\\"Software\\\\Classes\\\\ProPagesTool.LyricFile\\\"")
   # 未签名：NSIS 安装包与 exe 均无代码签名，SmartScreen 首次拦截属预期，
   # 说明文案见 PACKAGING.md。将来有证书时在此加 CPACK_NSIS_SIGN_COMMAND。
 

@@ -318,4 +318,31 @@ class SearchClient {
   std::string error_;
 };
 
+
+// ---- 候选正文抓取与多来源候选（0.3.0 服务批）----
+// 正文提取（离线纯函数）：剥 script/style/nav/header/footer/aside，
+// br/p/div/li/tr/h* 换行，实体解码，折叠空行；Musixmatch 页优先取
+// lyrics__content__ok 容器。提取不到歌词行返回空（调用方降级提示，
+// 不拿片段冒充正文）。口径对齐 Electron wmExtractLyricsFromPage /
+// wmStreamMusixmatch 的可离线部分；登录墙/受限判定见下。
+std::string extractLyricsFromHtml(const std::string& html,
+                                  const std::string& url = "");
+// 受限来源（Apple Music / LyricFind 等不抓正文）：返回类别，空=可抓。
+std::string restrictedCandidateKind(const std::string& url);
+// LRCLIB 搜索响应（数组，plainLyrics）-> 有正文候选（Electron
+// wmLrclibCandidates 口径：无 plainLyrics 跳过、按 id 去重）。
+// 备用线路形状 {ok,results:[{title,artist,lyrics,sourceUrl}]} 同样接受。
+std::vector<SearchCandidate> parseLrclibCandidates(
+    const std::string& json, const std::string& sourceLabel,
+    const std::string& fallbackTitle = "", const std::string& url = "");
+// Musixmatch API 响应 message.body.lyrics.lyrics_body -> 候选；
+// 剥离其自带版权声明尾行（Electron 口径）。无正文返回空。
+std::vector<SearchCandidate> parseMusixmatchCandidates(
+    const std::string& json, const std::string& fallbackTitle = "",
+    const std::string& fallbackArtist = "");
+// 中央共享歌库搜索响应：数组或 {ok,results|items|songs:[{id,title,
+// artist,lyrics|text}]} -> 有正文候选，来源标中央库（入共识池）。
+std::vector<SearchCandidate> parseCentralCandidates(
+    const std::string& json, const std::string& sourceLabel);
+
 }  // namespace lyriccore

@@ -237,4 +237,21 @@ FileImportResult importPdfFile(const std::string& path,
 FileImportResult importFile(const std::string& path, const ImportOptions& opt = {},
                         OcrEngine* ocrEngine = nullptr);
 
+
+// ---- OCR 语言包目录（0.3.0 补包）----
+// 随包必备 chi_sim+eng；其余为可选下载包（钉版 tessdata_fast commit
+// 与 CI fetch_ocr_data.py 同一 commit，下载后放 ocr/tessdata/）。
+// Electron 29 包口径的子集：繁体/日/韩 + 常用西文，体积为约数。
+struct OcrLanguagePack {
+  std::string code;      // tesseract 语言码，如 chi_tra
+  std::string nameZh;
+  bool bundled = false;  // 随包（chi_sim/eng）
+};
+std::vector<OcrLanguagePack> ocrLanguagePacks();
+// 可选包下载地址（钉版 commit raw 文件）；未知码返回空。
+std::string ocrPackDownloadUrl(const std::string& code);
+// 扫描型 PDF 判定：文本提取失败/无文本层时应自动转 OCR（app 层串联
+// 渲染页图后 recognize）；加密 PDF 不转（明确报错）。
+bool pdfShouldFallbackToOcr(const PdfTextResult& r);
+
 }  // namespace lyriccore

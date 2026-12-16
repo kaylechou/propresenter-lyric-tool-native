@@ -48,6 +48,7 @@
 #include <QObject>
 #include <QString>
 #include <QUrl>
+#include <QStringList>
 #include <QVector>
 #include <functional>
 #include <memory>
@@ -67,6 +68,7 @@ class TranslateClient : public QObject {
     QUrl fallbackBaseUrl;
     QString apiKey;                 // 可空（无密钥接口或未配置）
     QString model;                  // AI 翻译模型名；默认构造器需要
+    QString authStyle;              // bearer（默认）/ anthropic（Claude）
     bool requiresApiKey = true;     // AI 接口是否需要密钥
     int timeoutMs = 15000;          // 每腿超时（Electron 机翻 15s、AI 30s）
     // 无密钥机翻两腿的基址注入点（离线测试注入假服务端用）；空 =
@@ -113,6 +115,17 @@ class TranslateClient : public QObject {
   void translate(const QString& text, const QString& targetLang);
   // 取消全部在途请求（不发 finished 信号）。
   void cancelAll();
+
+
+  // AI 提供方注册表（0.3.0）：9 家照 Electron AI_PROVIDERS（端点/模型/
+  // 鉴权/密钥存储键），顺序照 AI_PROVIDER_ORDER。默认端点可配置：
+  // 界面端点框覆盖 endpoint，留空用注册表默认。
+  struct AiProvider {
+    QString id, name, endpoint, authStyle, storageKey;
+    QStringList models;
+  };
+  static QVector<AiProvider> aiProviders();
+  static const AiProvider* aiProviderById(const QString& id);
 
   // 目标语言集：照 Electron AI_LANG_NAMES（index.html 约 19626 行）
   // 14 种（code, 原生名）；界面下拉与校验共用此单一来源。

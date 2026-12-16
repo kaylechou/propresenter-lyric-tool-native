@@ -1812,4 +1812,31 @@ FileImportResult importFile(const std::string& path, const ImportOptions& opt,
   return importTextBytes(bytes, path, opt);
 }
 
+
+// ---- OCR 语言包目录与扫描 PDF 判定（0.3.0）----
+std::vector<OcrLanguagePack> ocrLanguagePacks() {
+  return {{"chi_sim", "简体中文", true}, {"eng", "英文", true},
+          {"chi_tra", "繁体中文", false}, {"jpn", "日文", false},
+          {"kor", "韩文", false}, {"fra", "法文", false},
+          {"deu", "德文", false}, {"spa", "西班牙文", false},
+          {"rus", "俄文", false}, {"por", "葡萄牙文", false},
+          {"ita", "意大利文", false}, {"ara", "阿拉伯文", false},
+          {"heb", "希伯来文", false}, {"ell", "希腊文", false}};
+}
+std::string ocrPackDownloadUrl(const std::string& code) {
+  for (const auto& pack : ocrLanguagePacks())
+    if (pack.code == code)
+      // 钉版 commit 与 tools/ci/fetch_ocr_data.py / OCR_PACKAGING.md 一致
+      return "https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/"
+             "87416418657359cb625c412a48b6e1d6d41c29bd/" +
+             code + ".traineddata";
+  return "";
+}
+bool pdfShouldFallbackToOcr(const PdfTextResult& r) {
+  if (r.ok) return false;
+  // 加密 PDF 转 OCR 也读不了，明确报错不串联；其余无文本层走 OCR。
+  if (r.error.find("加密") != std::string::npos) return false;
+  return true;
+}
+
 }  // namespace lyriccore

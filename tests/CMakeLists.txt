@@ -158,3 +158,19 @@ if(TARGET mainwindow)
       LABELS "ui020;connection;app;i18n;ui-theme;settings;library")
   endif()
 endif()
+
+# 0.3.0 服务批（搜索正文/多来源/AI 提供方/GitHub 同步/更新下载/
+# 反馈列表/OCR 补包/草稿/打印，离线假服务端）
+if(TARGET mainwindow)
+  find_package(Qt6 COMPONENTS Test QUIET)
+  if(Qt6Test_FOUND)
+    add_executable(services030_tests test_services030.cpp)
+    target_link_libraries(services030_tests PRIVATE mainwindow Qt6::Test)
+    target_compile_definitions(services030_tests PRIVATE
+      LYRIC_FIXTURES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures")
+    add_test(NAME services030_tests COMMAND services030_tests)
+    set_tests_properties(services030_tests PROPERTIES
+      ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+      LABELS "services030;services;search;translate;connection;app;library;import")
+  endif()
+endif()

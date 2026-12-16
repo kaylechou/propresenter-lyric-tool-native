@@ -119,6 +119,8 @@ mkAction(fileMenu, "menuExportProTheme",
       this, uiTr(QStringLiteral("qt.chooseExportDir")));
   if (!dir.isEmpty()) exportProThemeTo(dir);
 });
+mkAction(fileMenu, "menuPrint", QStringLiteral("打印歌词…"),
+         QKeySequence::Print, [this] { printLyrics(); });
 fileMenu->addSeparator();
 mkAction(fileMenu, "menuQuit", QStringLiteral("退出"), QKeySequence::Quit,
          [this] { close(); });
@@ -206,6 +208,20 @@ auto* checkUpdateAction = mkAction(
 (void)checkUpdateAction;
 mkAction(helpMenu, "feedbackAction", QStringLiteral("意见反馈"),
          QKeySequence(), [this] { openFeedbackDialog(); });
+mkAction(helpMenu, "menuDownloadUpdate", QStringLiteral("下载更新"),
+         QKeySequence(), [this] {
+           const QString dir = QFileDialog::getExistingDirectory(
+               this, QStringLiteral("选择更新包保存文件夹"));
+           if (!dir.isEmpty()) downloadUpdateTo(dir);
+         });
+mkAction(helpMenu, "menuFeedbackList", QStringLiteral("我的反馈 / 回执"),
+         QKeySequence(), [this] { createFeedbackListDialog()->exec(); });
+mkAction(helpMenu, "menuOcrPacks", QStringLiteral("OCR 语言包"),
+         QKeySequence(), [this] { createOcrPacksDialog()->exec(); });
+mkAction(helpMenu, "menuGithubSync", QStringLiteral("GitHub 歌库同步"),
+         QKeySequence(), [this] { createGithubSyncDialog()->exec(); });
+mkAction(helpMenu, "menuCentralLibrary", QStringLiteral("中央共享歌库"),
+         QKeySequence(), [this] { createCentralLibraryDialog()->exec(); });
 mkAction(helpMenu, "menuAbout", QStringLiteral("关于"),
          QKeySequence(), [this] { createAboutDialog()->exec(); });
 setUiThemeId(uiTheme_);

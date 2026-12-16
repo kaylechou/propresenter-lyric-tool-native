@@ -368,3 +368,123 @@ void MainWindow::refreshPreviewCanvas() {
       lyriccore::themeById(themeId_.toUtf8().toStdString()), decoration_,
       canvas_, opt);
 }
+
+// ---- 0.3.0：崩溃恢复/草稿、打印、文件关联打开 ----
+#include <QDir>
+#include <QFile>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QPrintDialog>
+#include <QPrinter>
+#include <QStandardPaths>
+#include <QTextDocument>
+
+QString MainWindow::draftFilePath() const {
+  QString dir = settingsDir_;
+  if (dir.isEmpty())
+    dir = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
+  return dir + QStringLiteral("/draft.json");
+}
+void MainWindow::scheduleDraftSave() {
+  if (!autoSaveEnabled_) return;
+  if (!draftTimer_) {
+    draftTimer_ = new QTimer(this);
+    draftTimer_->setSingleShot(true);
+    draftTimer_->setInterval(800);
+    connect(draftTimer_, &QTimer::timeout, this, [this] { saveDraftNow(); });
+  }
+  draftTimer_->start();
+}
+bool MainWindow::saveDraftNow() {
+  const QString text = input_ ? input_->toPlainText() : QString();
+  if (text.trimmed().isEmpty() &&
+      (!titleEdit_ || titleEdit_->text().trimmed().isEmpty())) {
+    clearDraft();
+    return true;
+  }
+  QDir().mkpath(QFileInfo(draftFilePath()).absolutePath());
+  QJsonObject obj;
+  obj[QStringLiteral("title")] = titleEdit_ ? titleEdit_->text() : QString();
+  obj[QStringLiteral("artist")] =
+      artistEdit_ ? artistEdit_->text() : QString();
+  obj[QStringLiteral("lyrics")] = text;
+  obj[QStringLiteral("savedAt")] =
+      QDateTime::currentDateTime().toString(Qt::ISODate);
+  QFile f(draftFilePath());
+  if (!f.open(QIODevice::WriteOnly)) return false;
+  const QByteArray data = QJsonDocument(obj).toJson();
+  const bool ok = f.write(data) == data.size();
+  f.close();
+  return ok;
+}
+bool MainWindow::hasDraft() const {
+  QFile f(draftFilePath());
+  if (!f.open(QIODevice::ReadOnly)) return false;
+  const QJsonObject obj = QJsonDocument::fromJson(f.readAll()).object();
+  return !obj.value(QStringLiteral("lyrics")).toString().trimmed().isEmpty() ||
+         !obj.value(QStringLiteral("title")).toString().trimmed().isEmpty();
+}
+bool MainWindow::restoreDraft() {
+  QFile f(draftFilePath());
+  if (!f.open(QIODevice::ReadOnly)) return false;
+  const QJsonObject obj = QJsonDocument::fromJson(f.readAll()).object();
+  const QString lyrics = obj.value(QStringLiteral("lyrics")).toString();
+  if (lyrics.trimmed().isEmpty() &&
+      obj.value(QStringLiteral("title")).toString().trimmed().isEmpty())
+    return false;
+  if (titleEdit_)
+    titleEdit_->setText(obj.value(QStringLiteral("title")).toString());
+  if (artistEdit_)
+    artistEdit_->setText(obj.value(QStringLiteral("artist")).toString());
+  if (input_) input_->setPlainText(lyrics);
+  pages_.clear();
+  showStatus(QStringLiteral("已恢复未保存草稿（%1）。")
+                 .arg(obj.value(QStringLiteral("savedAt")).toString()));
+  return true;
+}
+void MainWindow::clearDraft() { QFile::remove(draftFilePath()); }
+
+bool MainWindow::openCommandLineFile(const QString& path) {
+  if (path.trimmed().isEmpty() || !QFileInfo::exists(path)) return false;
+  const bool ok = path.endsWith(QStringLiteral(".json"),
+                                Qt::CaseInsensitive)
+                      ? importLibraryFrom(path)
+                      : importFile(path);
+  if (ok) gotoModule(0);
+  return ok;
+}
+
+bool MainWindow::printLyricsToPdf(const QString& path) {
+  if (pages_.empty() && !runPipeline()) return false;
+  QPrinter printer(QPrinter::HighResolution);
+  printer.setOutputFormat(QPrinter::PdfFormat);
+  printer.setOutputFileName(path);
+  printer.setDocName(titleEdit_ ? titleEdit_->text() : QString());
+  QTextDocument doc;
+  QString html = QStringLiteral("<h1>%1</h1>")
+                     .arg((titleEdit_ ? titleEdit_->text() : QString())
+                              .toHtmlEscaped());
+  if (artistEdit_ && !artistEdit_->text().trimmed().isEmpty())
+    html += QStringLiteral("<p>%1</p>")
+                .arg(artistEdit_->text().toHtmlEscaped());
+  html += QStringLiteral("<pre>%1</pre>")
+              .arg(previewText().toHtmlEscaped());
+  doc.setHtml(html);
+  doc.print(&printer);
+  const bool ok = QFileInfo(path).size() > 0;
+  if (ok) showStatus(QStringLiteral("已打印到 PDF：%1").arg(path));
+  return ok;
+}
+bool MainWindow::printLyrics() {
+  if (pages_.empty() && !runPipeline()) return false;
+  QPrinter printer(QPrinter::HighResolution);
+  QPrintDialog dialog(&printer, this);
+  dialog.setWindowTitle(QStringLiteral("打印歌词"));
+  if (dialog.exec() != QDialog::Accepted) return false;
+  QTextDocument doc;
+  doc.setPlainText((titleEdit_ ? titleEdit_->text() : QString()) +
+                   QStringLiteral("\n\n") + previewText());
+  doc.print(&printer);
+  showStatus(QStringLiteral("已发送到打印机。"));
+  return true;
+}

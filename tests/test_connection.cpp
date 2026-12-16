@@ -667,7 +667,7 @@ CHECK(win.findChild<QListWidget*>("themeList") != nullptr);
 {
   // [services] 帮助菜单接线：版本单一来源、动作 objectName、反馈对话框
   // 只构造不断言打开浏览器（离线，不真提交）。
-  CHECK(win.appVersion() == QStringLiteral("0.2.0"));
+  CHECK(win.appVersion() == QStringLiteral("0.3.0"));
   CHECK(!win.updateCheckInFlight());
   const QList<QAction*> top = win.menuBar()->actions();
   CHECK(top.size() > 5 && top[5]->menu() != nullptr);
@@ -680,7 +680,9 @@ CHECK(win.findChild<QListWidget*>("themeList") != nullptr);
       CHECK(acts[1]->objectName() == QStringLiteral("menuRunLog"));
       CHECK(acts[2]->objectName() == QStringLiteral("checkUpdateAction"));
       CHECK(acts[3]->objectName() == QStringLiteral("feedbackAction"));
-      CHECK(acts[4]->objectName() == QStringLiteral("menuAbout"));
+      // 0.3.0 帮助菜单新增下载更新/反馈列表/OCR 包/GitHub 同步/中央库
+      CHECK(acts[4]->objectName() == QStringLiteral("menuDownloadUpdate"));
+      CHECK(acts.last()->objectName() == QStringLiteral("menuAbout"));
     }
   }
   QDialog* fb = win.createFeedbackDialog();

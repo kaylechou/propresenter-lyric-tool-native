@@ -14,6 +14,12 @@
 #include <QPushButton>
 #include <QVBoxLayout>
 #include <QListWidget>
+#include <QImage>
+#include <QProcess>
+#include <QSettings>
+#include <QStandardPaths>
+#include <QTemporaryDir>
+#include <QDir>
 #include <QTextEdit>
 #include "search_client.hpp"
 #include "lyriccore/import.hpp"
@@ -157,8 +163,16 @@ il->addLayout(searchApplyRow);
 // 真实 transport 默认接线：直连四引擎，备用线路基址经环境变量/
 // QSettings 注入、默认空（生产路由未定案，不写死端点）。
 searchNet_ = new SearchNetClient(this);
-searchNet_->setConfig(SearchNetClient::Config{
-    SearchNetClient::fallbackBaseFromEnvOrSettings(settingsDir_), 15000});
+{
+  SearchNetClient::Config cfg;
+  cfg.fallbackBaseUrl =
+      SearchNetClient::fallbackBaseFromEnvOrSettings(settingsDir_);
+  cfg.centralBaseUrl =
+      SearchNetClient::centralBaseFromEnvOrSettings(settingsDir_);
+  cfg.musixmatchKey =
+      SearchNetClient::musixmatchKeyFromEnvOrSettings(settingsDir_);
+  searchNet_->setConfig(cfg);
+}
 searchClient_.setConfig(SearchNetClient::defaultSearchConfig(
     searchNet_->config().fallbackBaseUrl));
 searchClient_.setTransport(searchNet_->transport());
@@ -241,27 +255,100 @@ return true;
 }
 
 bool MainWindow::importFile(const QString& path) {
-// OCR 随包优先：makeTesseractEngine(程序目录) 解析 ocr/ 随包引擎，
-// 缺失/缺语言包走降级文案（OCR_PACKAGING.md），绝不假装可用。
-auto ocr = lyriccore::makeTesseractEngine(
-    QCoreApplication::applicationDirPath().toUtf8().toStdString());
-auto r = lyriccore::importFile(path.toUtf8().toStdString(), {}, &ocr);
-if (!r.ok) { setError(QString::fromUtf8(r.error)); return false; }
-input_->setPlainText(QString::fromUtf8(r.text));
-if (!r.title.empty()) titleEdit_->setText(QString::fromUtf8(r.title));
-else if (titleEdit_->text().trimmed().isEmpty())
-  titleEdit_->setText(QFileInfo(path).completeBaseName());
-pages_.clear();
-recordRecentFile(path);
-if (r.notice.empty()) {
-  showStatusKey(QStringLiteral("qt.imported"), {QFileInfo(path).fileName()});
-} else {
-  // core 提示为中文动态文案，经 translateDynamic 翻译后显示
-  showStatusKey(QStringLiteral("qt.importedNotice"),
-                {QFileInfo(path).fileName(),
-                 dynTr(QString::fromUtf8(r.notice))});
-}
-return true;
+  // OCR 语言：设置 tqQtOcrLanguages（默认 chi_sim+eng；下载的语言包
+  // 在 ocr/tessdata 或数据目录 ocr-tessdata，makeTesseractEngine 解析）。
+  QString ocrLangs = QStringLiteral("chi_sim+eng");
+  {
+    QString dir = settingsDir_;
+    if (dir.isEmpty())
+      dir = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
+    QSettings st(dir + QStringLiteral("/settings.ini"), QSettings::IniFormat);
+    const QString v =
+        st.value(QStringLiteral("tqQtOcrLanguages")).toString().trimmed();
+    if (!v.isEmpty()) ocrLangs = v;
+  }
+  auto ocr = lyriccore::makeTesseractEngine(
+      QCoreApplication::applicationDirPath().toUtf8().toStdString(),
+      ocrLangs.toUtf8().toStdString());
+  QString effectivePath = path;
+  QTemporaryDir tmpDir;
+  const QString ext = QFileInfo(path).suffix().toLower();
+  // Mac 随包 tesseract 未编 giflib：gif 先经 QImage 转码 png 再 OCR
+  // （全平台统一，Win 亦无害）。
+  if (ext == QStringLiteral("gif")) {
+    QImage img(path);
+    if (!img.isNull() && tmpDir.isValid()) {
+      const QString png = tmpDir.path() + QStringLiteral("/page.png");
+      if (img.save(png, "PNG")) effectivePath = png;
+    }
+  }
+  auto r = lyriccore::importFile(effectivePath.toUtf8().toStdString(), {},
+                                 &ocr);
+  // 扫描型 PDF 自动转 OCR：无文本层时渲染页图（pdftoppm 可用时）
+  // 逐页识别；加密 PDF 不转、工具缺失如实报错，不假装已识别。
+  if (!r.ok && ext == QStringLiteral("pdf")) {
+    QFile pf(path);
+    if (pf.open(QIODevice::ReadOnly)) {
+      const QByteArray bytes = pf.readAll();
+      auto pdf = lyriccore::extractPdfText(
+          std::vector<uint8_t>(bytes.begin(), bytes.end()));
+      if (lyriccore::pdfShouldFallbackToOcr(pdf)) {
+        const QString tool =
+            QStandardPaths::findExecutable(QStringLiteral("pdftoppm"));
+        if (!tool.isEmpty() && tmpDir.isValid() && ocr.available()) {
+          QProcess proc;
+          proc.start(tool, {QStringLiteral("-png"), QStringLiteral("-r"),
+                            QStringLiteral("200"), path,
+                            tmpDir.path() + QStringLiteral("/page")});
+          if (proc.waitForFinished(120000) && proc.exitCode() == 0) {
+            QStringList pages = QDir(tmpDir.path())
+                                    .entryList({QStringLiteral("page*.png")},
+                                               QDir::Files, QDir::Name);
+            QStringList texts;
+            for (const QString& pg : pages) {
+              auto page = lyriccore::importImageFile(
+                  (tmpDir.path() + QLatin1Char('/') + pg)
+                      .toUtf8()
+                      .toStdString(),
+                  &ocr, {});
+              if (page.ok) texts << QString::fromUtf8(page.text);
+            }
+            if (!texts.isEmpty()) {
+              r.ok = true;
+              r.source = lyriccore::ImportSource::Pdf;
+              r.text = texts.join(QStringLiteral("\n\n"))
+                           .toUtf8()
+                           .toStdString();
+              r.notice = "扫描型 PDF 已自动转 OCR 识别，请人工校对。";
+              r.error.clear();
+            }
+          }
+        }
+        if (!r.ok)
+          r.error = QStringLiteral(
+                        "这是扫描型 PDF（无文本层），自动转 OCR 需要 "
+                        "pdftoppm 与可用 OCR 引擎；当前未能识别，"
+                        "请把页面导出为图片后导入。")
+                        .toUtf8()
+                        .toStdString();
+      }
+    }
+  }
+  if (!r.ok) { setError(QString::fromUtf8(r.error)); return false; }
+  input_->setPlainText(QString::fromUtf8(r.text));
+  if (!r.title.empty()) titleEdit_->setText(QString::fromUtf8(r.title));
+  else if (titleEdit_->text().trimmed().isEmpty())
+    titleEdit_->setText(QFileInfo(path).completeBaseName());
+  pages_.clear();
+  recordRecentFile(path);
+  if (r.notice.empty()) {
+    showStatusKey(QStringLiteral("qt.imported"), {QFileInfo(path).fileName()});
+  } else {
+    showStatusKey(QStringLiteral("qt.importedNotice"),
+                  {QFileInfo(path).fileName(),
+                   dynTr(QString::fromUtf8(r.notice))});
+  }
+  return true;
 }
 
 bool MainWindow::exportPptxTo(const QString& path) {
@@ -308,6 +395,26 @@ bool MainWindow::runSearch(const QString& title, const QString& artist) {
   searchRunning_ = true;
   refreshSearchUi();
   auto outcome = searchClient_.search(q);
+  // 0.3.0 多来源：LRCLIB/Musixmatch/中央库有正文候选入共识池，
+  // 与网页候选一起比对（只推荐不覆盖）。测试默认关，注入假基址后开。
+  if (extraSourcesEnabled_ && searchNet_ &&
+      outcome.state != lyriccore::SearchState::Paused &&
+      outcome.state != lyriccore::SearchState::Stopped) {
+    auto extra = searchNet_->fetchExtraSources(q);
+    for (auto& c : extra) {
+      bool dup = false;
+      for (const auto& e : outcome.candidates)
+        if (!c.text.empty() && e.text == c.text && e.source == c.source)
+          dup = true;
+      if (!dup) outcome.candidates.push_back(c);
+    }
+    if (!extra.empty()) {
+      outcome.comparison =
+          lyriccore::compareSearchCandidates(outcome.candidates);
+      outcome.restrictedHint = lyriccore::shouldShowSearchRestrictedHint(
+          outcome.candidates.size(), outcome.anyEngineRestricted);
+    }
+  }
   searchRunning_ = false;
   applySearchOutcome(outcome);
   return outcome.state == lyriccore::SearchState::Completed ||
@@ -339,15 +446,54 @@ QString MainWindow::searchRecommendText() const {
     return QString::fromUtf8(lastSearchOutcome_.comparison->recommendedText);
   return QString();
 }
-bool MainWindow::applySearchCandidate(int idx) {
-  // 只推荐不覆盖：用户点选才填入；无正文候选不拿片段冒充歌词。
-  if (idx < 0 || idx >= (int)lastSearchOutcome_.candidates.size())
+void MainWindow::setSearchNetConfig(const QString& fallbackBase,
+                                    const QString& lrclibBase,
+                                    const QString& centralBase,
+                                    const QString& musixmatchKey,
+                                    const QString& musixmatchBase) {
+  if (!searchNet_) return;
+  auto cfg = searchNet_->config();
+  cfg.fallbackBaseUrl = fallbackBase;
+  if (!lrclibBase.isEmpty()) cfg.lrclibBaseUrl = lrclibBase;
+  cfg.centralBaseUrl = centralBase;
+  cfg.musixmatchKey = musixmatchKey;
+  if (!musixmatchBase.isEmpty()) cfg.musixmatchBaseUrl = musixmatchBase;
+  searchNet_->setConfig(cfg);
+  searchClient_.setConfig(
+      SearchNetClient::defaultSearchConfig(fallbackBase));
+  searchClient_.setTransport(searchNet_->transport());
+}
+bool MainWindow::fetchSearchCandidateBody(int idx) {
+  if (idx < 0 || idx >= (int)lastSearchOutcome_.candidates.size() ||
+      !searchNet_)
     return false;
-  const auto& c = lastSearchOutcome_.candidates[(size_t)idx];
-  if (c.text.empty()) {
-    showStatusKey(QStringLiteral("qt.searchNeedsFetch"));
+  auto& c = lastSearchOutcome_.candidates[(size_t)idx];
+  if (!c.text.empty()) return true;
+  showStatus(QStringLiteral("正在抓取这个网页的歌词正文…"));
+  auto r = searchNet_->fetchCandidateBody(c);
+  if (!r.ok) {
+    searchBodyError_ = r.error;
+    showStatus(r.error);
     return false;
   }
+  c.text = r.text.toUtf8().toStdString();
+  c.needsFetch = false;
+  searchBodyError_.clear();
+  // 正文到达后重算共识（真实候选链路：抓取->入池->推荐更新）
+  lastSearchOutcome_.comparison =
+      lyriccore::compareSearchCandidates(lastSearchOutcome_.candidates);
+  refreshSearchUi();
+  return true;
+}
+bool MainWindow::applySearchCandidate(int idx) {
+  // 只推荐不覆盖：用户点选才填入；无正文候选先抓正文，抓不到
+  // 如实提示（受限/需登录/全部线路失败），不拿片段冒充歌词。
+  if (idx < 0 || idx >= (int)lastSearchOutcome_.candidates.size())
+    return false;
+  if (lastSearchOutcome_.candidates[(size_t)idx].text.empty() &&
+      !fetchSearchCandidateBody(idx))
+    return false;
+  const auto& c = lastSearchOutcome_.candidates[(size_t)idx];
   input_->setPlainText(QString::fromUtf8(c.text));
   showStatusKey(QStringLiteral("qt.searchApplied"));
   return true;

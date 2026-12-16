@@ -52,12 +52,19 @@ std::string defaultUpdateRepo();
 UpdateConfig defaultUpdateConfig(const std::string& currentVersion,
                                  const std::string& platform = "",
                                  const std::string& backupApiBase = "");
+struct ReleaseAsset {
+  std::string name;
+  std::string downloadUrl;
+};
 struct UpdateResult {
   bool ok = false;               // 是否拿到可解析的发布信息
   bool updateAvailable = false;  // 最新版 > 当前版
   std::string latestVersion;     // 去掉 v 前缀的 tag
   std::string releaseUrl;        // html_url
   std::string downloadUrl;       // 选中附件 browser_download_url（无则空）
+  std::string downloadName;      // 选中附件名
+  std::string sha256Url;         // 同名 .sha256 附件地址（无则空）
+  std::vector<ReleaseAsset> assets;  // 全部附件（自动下载选线/校验用）
   std::string usedRoute;         // "direct" / "backup" / ""（未成功）
   std::string error;
   std::vector<std::string> attemptedUrls;  // 实际尝试顺序（测试/日志用）
@@ -69,10 +76,6 @@ UpdateResult checkForUpdate(const UpdateConfig& config,
 
 // 发布附件（名称 + 下载地址）；平台附件选择与发布 JSON 解析抽为纯函数，
 // app 层异步网络拿到响应体后复用同一口径，不必阻塞 UI 走同步 transport。
-struct ReleaseAsset {
-  std::string name;
-  std::string downloadUrl;
-};
 // 选附件：platform 非空时先找名称/地址匹配平台的（windows/win/.exe、
 // macos/mac/osx/darwin/.dmg、linux，或提示本身作子串，大小写不敏感），
 // 无匹配或 platform 为空时取首个非空地址；全空返回空串。
@@ -156,4 +159,56 @@ struct SharedSyncResult {
 };
 SharedSyncResult mergeSharedLibrary(Library& local, const Library& remote,
                                     const IdGen& gen = {});
+
+// ---- 更新自动下载校验（0.3.0）----
+// 解析 .sha256 文件内容（"<hex>  <name>" 或纯 hex）取期望哈希；
+// assetName 非空且文件含多行时按名匹配。取不到返回空。
+std::string parseSha256File(const std::string& text,
+                            const std::string& assetName = "");
+bool isSha256Hex(const std::string& s);
+
+// ---- base64（GitHub Contents API 用）----
+std::string base64Encode(const std::string& data);
+std::string base64Decode(const std::string& data);  // 忽略空白，非法返回空
+
+// ---- GitHub 歌库同步（0.3.0，只歌库）----
+// 形状对齐 Electron ssGh*：仓库内 library-index.json（{version:1,
+// updatedAt,songs:[{id,title,artist,lyrHash,categories,updatedAt,sha,
+// lastDevice}]}）+ songs/<id>.json 单歌文件（categories 存分类名）。
+// 删除不同步、冲突保留双方（mergeSharedLibrary）、去重以歌词哈希为主。
+std::string lyricHash(const std::string& lyrics);  // ssLyrHash 双32位，空歌词空串
+struct GithubSyncEntry {
+  std::string id, title, artist, lyrHash, sha, lastDevice;
+  std::vector<std::string> categories;
+  double updatedAt = 0;
+};
+JsonValue buildLibraryIndex(const Library& lib, double updatedAtMs,
+                            const std::string& lastDevice = "");
+std::vector<GithubSyncEntry> parseLibraryIndex(const std::string& json);
+// 单歌同步文件 JSON 文本（categories 为分类名）；解析回 LibSong
+// （categories 原样为名，normalizeLibrary 时映射回 id）。
+std::string serializeSongSyncFile(const LibSong& song,
+                                  const std::vector<std::string>& catNames);
+std::optional<LibSong> parseSongSyncFile(const std::string& json);
+// Contents API：路径/建仓/写文件 payload 与响应解析（纯组装不发请求）。
+std::string githubContentsPath(const std::string& owner,
+                               const std::string& repo,
+                               const std::string& path);
+JsonValue buildGithubCreateRepoPayload(const std::string& name,
+                                       bool isPrivate = true);
+JsonValue buildGithubPutFilePayload(const std::string& message,
+                                    const std::string& contentUtf8,
+                                    const std::string& sha = "");
+struct GithubFile { bool ok = false; std::string sha; std::string content; };
+GithubFile parseGithubContentsFile(const std::string& json);
+bool validGithubOwnerRepo(const std::string& owner, const std::string& repo);
+
+// ---- 反馈回执/列表（0.3.0，Issues 状态查询）----
+struct FeedbackIssue {
+  long long number = 0;
+  std::string title, state, htmlUrl, createdAt, updatedAt;
+  bool isPullRequest = false;
+};
+std::vector<FeedbackIssue> parseFeedbackIssues(const std::string& json);
+
 }  // namespace lyriccore

@@ -66,7 +66,11 @@ void MainWindow::checkForUpdates() {
   if (updateInFlight_) return;  // 防连点重复发请求
   lyriccore::UpdateConfig cfg = lyriccore::defaultUpdateConfig(
       appVersion().toStdString(), platformCode().toStdString(),
-      updateBackupApiBase().toStdString());
+      updateBackupBase_.trimmed().isEmpty()
+          ? updateBackupApiBase().toStdString()
+          : updateBackupBase_.trimmed().toStdString());
+  if (!updateDirectBase_.trimmed().isEmpty())
+    cfg.directApiBase = updateDirectBase_.trimmed().toStdString();
   updateInFlight_ = true;
   showStatusKey(QStringLiteral("qt.updateChecking"));
   startUpdateLeg(cfg, /*useBackup=*/false);
@@ -139,6 +143,7 @@ void MainWindow::startUpdateLeg(const lyriccore::UpdateConfig& cfg,
                                                   cfg.currentVersion,
                                                   cfg.platform);
             updateInFlight_ = false;
+            lastUpdate_ = r;  // 自动下载用（附件+sha256 地址）
             if (!r.ok) {
               showStatusKey(QStringLiteral("qt.updateFailed"),
                             {dynTr(QString::fromUtf8(r.error))});
@@ -236,6 +241,7 @@ QDialog* MainWindow::createFeedbackDialog() {
               error->setText(uiTr(QStringLiteral("qt.feedbackOpenFailed")));
               return;
             }
+            recordFeedbackReceipt(QString::fromUtf8(form.title));
             showStatusKey(QStringLiteral("qt.feedbackOpened"));
             dialog->accept();
           });

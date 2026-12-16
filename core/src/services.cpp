@@ -104,9 +104,14 @@ UpdateConfig defaultUpdateConfig(const std::string& currentVersion,
 }
 std::string selectReleaseAssetUrl(const std::vector<ReleaseAsset>& assets,
                                   const std::string& platform) {
+  auto isChecksum = [](const ReleaseAsset& a) {
+    return toLowerAscii(a.name).size() >= 7 &&
+           toLowerAscii(a.name).substr(toLowerAscii(a.name).size() - 7) ==
+               ".sha256";
+  };
   std::string first;
   for (const auto& a : assets)
-    if (!a.downloadUrl.empty()) { first = a.downloadUrl; break; }
+    if (!a.downloadUrl.empty() && !isChecksum(a)) { first = a.downloadUrl; break; }
   std::string hint = toLowerAscii(trim(platform));
   if (hint.empty()) return first;
   std::vector<std::string> tokens;
@@ -120,7 +125,7 @@ std::string selectReleaseAssetUrl(const std::vector<ReleaseAsset>& assets,
   else
     tokens = {hint};  // 任意提示作子串匹配（如 "arm64"）
   for (const auto& a : assets) {
-    if (a.downloadUrl.empty()) continue;
+    if (a.downloadUrl.empty() || isChecksum(a)) continue;
     std::string hay = toLowerAscii(a.name + " " + a.downloadUrl);
     for (const auto& t : tokens)
       if (hay.find(t) != std::string::npos) return a.downloadUrl;
@@ -158,7 +163,14 @@ UpdateResult parseUpdateReleaseJson(const std::string& body,
         a.downloadUrl = dl->stringValue;
       list.push_back(a);
     }
+    result.assets = list;
     result.downloadUrl = selectReleaseAssetUrl(list, platform);
+    for (const auto& a : list)
+      if (a.downloadUrl == result.downloadUrl) result.downloadName = a.name;
+    for (const auto& a : list)
+      if (!result.downloadName.empty() &&
+          a.name == result.downloadName + ".sha256")
+        result.sha256Url = a.downloadUrl;
   }
   return result;
 }
