@@ -25,6 +25,7 @@
 #include <QVBoxLayout>
 #include "lyriccore/i18n.hpp"
 #include "lyriccore/ui_theme.hpp"
+#include "help_tip.hpp"
 #include "ui_style.hpp"
 
 // 外壳：导航/页栈/菜单/状态栏/整窗打磨 + 界面主题。9 页构建与各模块
@@ -312,12 +313,25 @@ for (const char* n : {"zhSizeSpin", "lineHeightSpin"})
             [this](double) { scheduleAutoSave(); });
 setupContextMenusAndAccessibility();
 retranslateUi();
+// ❓ 悬浮教程（1.1.0）：九模块+各页主要功能按钮后加问号，悬浮/点击
+// 显示五语说明；全局监听让之后打开的对话框（OCR 设置/高级设置等）
+// 自动接入。语言提供者读 uiLang_，切语言后下一次悬浮即新语言。
+helptip::installGlobal([this] { return uiLang_; });
+helptip::installAll(this, [this] { return uiLang_; });
+// ❓ 包装后导航胶囊可收缩，避免最小窗口宽被 9 个问号撑大（窗口记忆 1111 宽可恢复）
+for (int i = 0; i < 9; ++i)
+  if (auto* b = findChild<QPushButton*>(QStringLiteral("nav%1").arg(i))) {
+    b->setMinimumWidth(0);
+    b->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
+    if (auto* w = b->parentWidget()) w->setMinimumWidth(0);
+  }
 }
 
 void MainWindow::fitNavText() {
   // 胶囊导航不溢出：长语言（en/ja/ko 模块名）按可用宽缩字号，下限 7pt（Windows 度量更宽），
   // 全文保留在 tooltip。可用宽按窗口宽均分 9 格估算（边距+间距扣除）。
-  const int avail = qMax(60, (width() - 24 - 8 * 8) / 9 - 20);
+  // 每格另扣 ❓ 按钮宽（24+间距4），避免长语言模块名溢出胶囊。
+  const int avail = qMax(60, (width() - 24 - 8 * 8 - 9 * 28) / 9 - 20);
   int pt = 13;
   for (; pt > 7; --pt) {
     QFont f = font();

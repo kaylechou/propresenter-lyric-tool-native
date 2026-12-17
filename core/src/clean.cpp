@@ -4,6 +4,7 @@
 // 星平面字符如 emoji 会差 1）；大小写不敏感匹配只折 ASCII/拉丁-1/希腊/西里尔
 // 大写字母（JS /i 的完整 Unicode 折叠未全量复制）；正则均手写等价判定。
 #include "lyriccore/clean.hpp"
+#include "lyriccore/model.hpp"  // 段落标记单表（1.1.0 三层同源）
 #include "lyriccore/utf8.hpp"
 #include <algorithm>
 #include <cctype>
@@ -201,12 +202,6 @@ int findSubU(const U& hay, const char32_t* n, size_t nn, bool ci) {
     if (eqAt(hay, i, n, nn, ci)) return (int)i;
   return -1;
 }
-bool containsU(const U& hay, const U& n, bool ci = false) {
-  return findSubU(hay, n.data(), n.size(), ci) >= 0;
-}
-bool startsWithAtU(const U& u, size_t pos, const U& n, bool ci = false) {
-  return eqAt(u, pos, n.data(), n.size(), ci);
-}
 // 子串查找（needle 为 UTF-8 字面量）；ci=true 大小写不敏感。返回码点下标或 -1。
 int findSub(const U& hay, const std::string& needle, bool ci) {
   NeedleBuf nb(needle);
@@ -380,87 +375,12 @@ void noteGarble(std::vector<GarbleHit>* g, const std::string& orig,
 const std::pair<char32_t,char32_t> kToneMap[] = {{0x101,'a'}, {0xE1,'a'}, {0x1CE,'a'}, {0xE0,'a'}, {0x113,'e'}, {0xE9,'e'}, {0x11B,'e'}, {0xE8,'e'}, {0xEA,'e'}, {0x12B,'i'}, {0xED,'i'}, {0x1D0,'i'}, {0xEC,'i'}, {0x14D,'o'}, {0xF3,'o'}, {0x1D2,'o'}, {0xF2,'o'}, {0x16B,'u'}, {0xFA,'u'}, {0x1D4,'u'}, {0xF9,'u'}, {0x1D6,'v'}, {0x1D8,'v'}, {0x1DA,'v'}, {0x1DC,'v'}, {0xFC,'v'}, {0x144,'n'}, {0x148,'n'}, {0x1F9,'n'}, {0x1E3F,'m'}};
 // PINYIN_SYLLABLES: Electron L3937 verbatim (414 syllables)
 const char* kPinyinSyllables[] = {"a", "ai", "an", "ang", "ao", "ba", "bai", "ban", "bang", "bao", "bei", "ben", "beng", "bi", "bian", "biao", "bie", "bin", "bing", "bo", "bu", "ca", "cai", "can", "cang", "cao", "ce", "cen", "ceng", "cha", "chai", "chan", "chang", "chao", "che", "chen", "cheng", "chi", "chong", "chou", "chu", "chua", "chuai", "chuan", "chuang", "chui", "chun", "chuo", "ci", "cong", "cou", "cu", "cuan", "cui", "cun", "cuo", "da", "dai", "dan", "dang", "dao", "de", "dei", "den", "deng", "di", "dia", "dian", "diao", "die", "ding", "diu", "dong", "dou", "du", "duan", "dui", "dun", "duo", "e", "ei", "en", "eng", "er", "fa", "fan", "fang", "fei", "fen", "feng", "fo", "fou", "fu", "ga", "gai", "gan", "gang", "gao", "ge", "gei", "gen", "geng", "gong", "gou", "gu", "gua", "guai", "guan", "guang", "gui", "gun", "guo", "ha", "hai", "han", "hang", "hao", "he", "hei", "hen", "heng", "hong", "hou", "hu", "hua", "huai", "huan", "huang", "hui", "hun", "huo", "ji", "jia", "jian", "jiang", "jiao", "jie", "jin", "jing", "jiong", "jiu", "ju", "juan", "jue", "jun", "ka", "kai", "kan", "kang", "kao", "ke", "ken", "keng", "kong", "kou", "ku", "kua", "kuai", "kuan", "kuang", "kui", "kun", "kuo", "la", "lai", "lan", "lang", "lao", "le", "lei", "leng", "li", "lia", "lian", "liang", "liao", "lie", "lin", "ling", "liu", "long", "lou", "lu", "luan", "lue", "lun", "luo", "lv", "lve", "ma", "mai", "man", "mang", "mao", "me", "mei", "men", "meng", "mi", "mian", "miao", "mie", "min", "ming", "miu", "mo", "mou", "mu", "na", "nai", "nan", "nang", "nao", "ne", "nei", "nen", "neng", "ni", "nian", "niang", "niao", "nie", "nin", "ning", "niu", "nong", "nou", "nu", "nuan", "nue", "nuo", "nv", "nve", "o", "ou", "pa", "pai", "pan", "pang", "pao", "pei", "pen", "peng", "pi", "pian", "piao", "pie", "pin", "ping", "po", "pou", "pu", "qi", "qia", "qian", "qiang", "qiao", "qie", "qin", "qing", "qiong", "qiu", "qu", "quan", "que", "qun", "ran", "rang", "rao", "re", "ren", "reng", "ri", "rong", "rou", "ru", "ruan", "rui", "run", "ruo", "sa", "sai", "san", "sang", "sao", "se", "sen", "seng", "sha", "shai", "shan", "shang", "shao", "she", "shei", "shen", "sheng", "shi", "shou", "shu", "shua", "shuai", "shuan", "shuang", "shui", "shun", "shuo", "si", "song", "sou", "su", "suan", "sui", "sun", "suo", "ta", "tai", "tan", "tang", "tao", "te", "teng", "ti", "tian", "tiao", "tie", "ting", "tong", "tou", "tu", "tuan", "tui", "tun", "tuo", "wa", "wai", "wan", "wang", "wei", "wen", "weng", "wo", "wu", "xi", "xia", "xian", "xiang", "xiao", "xie", "xin", "xing", "xiong", "xiu", "xu", "xuan", "xue", "xun", "ya", "yan", "yang", "yao", "ye", "yi", "yin", "ying", "yo", "yong", "you", "yu", "yuan", "yue", "yun", "za", "zai", "zan", "zang", "zao", "ze", "zei", "zen", "zeng", "zha", "zhai", "zhan", "zhang", "zhao", "zhe", "zhei", "zhen", "zheng", "zhi", "zhong", "zhou", "zhu", "zhua", "zhuai", "zhuan", "zhuang", "zhui", "zhun", "zhuo", "zi", "zong", "zou", "zu", "zuan", "zui", "zun", "zuo", "m", "n", "ng", "hm", "hng"};
-// markerClass word lists: Electron L4306-L4312 verbatim, order preserved.
-struct MarkerClassWords{const char* cls; std::vector<std::string> words;};
-const std::vector<MarkerClassWords> kMarkerClass = {
-  {"prechorus", {"pre[-\\s]?chorus", "pré-refrain", "pre-estribillo", "pré-refrão", "プリコーラス", "Bメロ", "프리코러스", "导歌", "预副歌", "前副歌", "副歌预热"}},
-  {"chorus", {"chorus", "refrain", "副歌", "サビ", "コーラス", "リフレイン", "후렴", "코러스", "estribillo", "refrão", "ritornello", "припев", "приспів", "refrein", "refren", "refräng", "refreng", "kertosäe", "refrén", "ρεφρέν", "nakarat", "reff", "korus", "điệp khúc", "ฮุก", "اللازمة", "मुखड़ा", "פזמון", "hook"}},
-  {"verse", {"verse", "主歌", "バース", "ヴァース", "Aメロ", "벌스", "[0-9]+절", "couplet", "strophe", "estrofa", "estrofe", "verso", "strofa", "куплет", "zwrotka", "vers", "säkeistö", "sloka", "strofă", "verze", "στροφή", "kıta", "bait", "المقطع", "अंतरा", "בית"}},
-  {"bridge", {"bridge", "桥段", "^桥$", "ブリッジ", "Cメロ", "브릿지", "pont", "ponte", "puente", "бридж", "brug", "brygga", "γέφυρα", "köprü", "บริดจ์", "גשר"}},
-  {"intro", {"intro", "前奏", "イントロ", "인트로", "전주", "giriş", "dạo đầu", "อินโทร"}},
-  {"interlude", {"interlude", "间奏", "間奏", "간주", "Zwischenspiel", "interludio", "interlúdio", "проигрыш", "tussenspel", "mellomspill", "gian tấu"}},
-  {"outro", {"outro", "tag", "ending", "尾声", "结尾", "尾句", "尾奏", "アウトロ", "아웃트로", "coda", "çıkış", "kết thúc", "เอาท์โทร", "خاتمة", "аутро"}},
-};
-// markerLang word lists: Electron L4318-L4349 verbatim, order preserved (special vers rule handled in code).
-struct MarkerLangWords{const char* lang; std::vector<std::string> words;};
-const std::vector<MarkerLangWords> kMarkerLang = {
-  {"ja", {"バース", "ヴァース", "Aメロ", "Bメロ", "プリコーラス", "サビ", "コーラス", "リフレイン", "ブリッジ", "Cメロ", "イントロ", "アウトロ", "間奏"}},
-  {"ko", {"벌스", "프리코러스", "후렴", "코러스", "브릿지", "인트로", "전주", "간주", "아웃트로", "[0-9]+절"}},
-  {"zh", {"主歌", "副歌", "导歌", "桥段", "桥", "尾声", "结尾", "前奏", "间奏"}},
-  {"es", {"estrofa", "estribillo", "puente", "pre-estribillo"}},
-  {"pt", {"estrofe", "verso", "refrão", "ponte", "pré-refrão", "interlúdio"}},
-  {"it", {"strofa", "ritornello", "interludio"}},
-  {"ru", {"припев", "куплет", "бридж", "интро", "проигрыш", "аутро"}},
-  {"uk", {"приспів"}},
-  {"nl", {"refrein", "brug", "tussenspel"}},
-  {"pl", {"zwrotka"}},
-  {"sv", {"refräng", "brygga", "mellomspill"}},
-  {"no", {"refreng"}},
-  {"fi", {"säkeistö", "kertosäe"}},
-  {"cs", {"sloka", "refrén"}},
-  {"ro", {"strofă"}},
-  {"hu", {"verze"}},
-  {"el", {"στροφή", "ρεφρέν", "γέφυρα"}},
-  {"tr", {"kıta", "nakarat", "köprü", "giriş", "çıkış"}},
-  {"id", {"reff"}},
-  {"ms", {"korus"}},
-  {"vi", {"điệp khúc", "dạo đầu", "gian tấu", "kết thúc"}},
-  {"th", {"ฮุก", "บริดจ์", "อินโทร", "เอาท์โทร"}},
-  {"ar", {"المقطع", "اللازمة", "خاتمة"}},
-  {"hi", {"अंतरा", "मुखड़ा"}},
-  {"he", {"בית", "פזמון", "גשר"}},
-  {"fr", {"pré-refrain", "pont"}},
-  {"de", {"Zwischenspiel", "strophe"}},
-  {"fr", {"couplet"}},
-  {"pl", {"refren"}},
-  {"it", {"coda"}},
-  {"id", {"bait"}},
-  {"sv", {"vers/i.test(t) && !/verse"}},
-};
-// LABEL_RE word list: Electron L10655 verbatim (113 alternatives; Pre[-\s]?Chorus and [0-9]+절 handled in code).
-const char* kLabelWords[] = {"主歌", "副歌", "导歌", "桥段", "桥", "尾声", "结尾", "前奏", "间奏", "序曲", "重复", "Verse", "Chorus", "Bridge", "Pre[-\\s]?Chorus", "Intro", "Outro", "Tag", "Refrain", "間奏", "Interlude", "Hook", "Coda", "バース", "ヴァース", "Aメロ", "Bメロ", "プリコーラス", "サビ", "コーラス", "リフレイン", "ブリッジ", "Cメロ", "イントロ", "アウトロ", "벌스", "프리코러스", "후렴구", "후렴", "코러스", "브릿지", "인트로", "전주", "간주", "아웃트로", "[0-9]+절", "couplet", "Strophe", "estrofa", "estrofe", "verso", "strofa", "куплет", "zwrotka", "vers", "säkeistö", "sloka", "strofă", "verze", "στροφή", "kıta", "bait", "المقطع", "अंतरा", "בית", "pré-refrain", "pre-estribillo", "pré-refrão", "estribillo", "refrão", "ritornello", "припев", "приспів", "refrein", "refren", "refräng", "refreng", "kertosäe", "refrén", "ρεφρέν", "nakarat", "reff", "korus", "điệp khúc", "ฮุก", "اللازمة", "मुखड़ा", "פזמון", "pont", "ponte", "puente", "бридж", "brug", "brygga", "γέφυρα", "köprü", "บริดจ์", "גשר", "giriş", "dạo đầu", "อินโทร", "Zwischenspiel", "interludio", "interlúdio", "проигрыш", "tussenspel", "mellomspill", "gian tấu", "çıkış", "kết thúc", "เอาท์โทร", "خاتمة", "аутро"};
-// LABEL_WORDS: Electron L4352-L4381 verbatim.
-struct LabelWords{const char* lang; const char* verse; const char* prechorus; const char* chorus; const char* bridge; const char* intro; const char* interlude; const char* outro;};
-const LabelWords kLabelWordsTable[] = {
-  {"zh", "主歌", "导歌", "副歌", "桥段", "前奏", "间奏", "尾声"},
-  {"en", "Verse", "Pre-Chorus", "Chorus", "Bridge", "Intro", "Interlude", "Outro"},
-  {"ja", "Aメロ", "Bメロ", "サビ", "Cメロ", "イントロ", "間奏", "アウトロ"},
-  {"ko", "벌스", "프리코러스", "후렴", "브릿지", "인트로", "간주", "아웃트로"},
-  {"fr", "couplet", "pré-refrain", "refrain", "pont", "intro", "interlude", "outro"},
-  {"de", "Strophe", "Pre-Chorus", "Refrain", "Bridge", "Intro", "Zwischenspiel", "Outro"},
-  {"es", "estrofa", "pre-estribillo", "estribillo", "puente", "intro", "interludio", "outro"},
-  {"pt", "verso", "pré-refrão", "refrão", "ponte", "intro", "interlúdio", "outro"},
-  {"it", "strofa", "Pre-Chorus", "ritornello", "ponte", "intro", "interludio", "outro"},
-  {"ru", "куплет", "Pre-Chorus", "припев", "бридж", "интро", "проигрыш", "аутро"},
-  {"uk", "куплет", "Pre-Chorus", "приспів", "бридж", "Intro", "Interlude", "Outro"},
-  {"nl", "couplet", "Pre-Chorus", "refrein", "brug", "intro", "tussenspel", "outro"},
-  {"pl", "zwrotka", "Pre-Chorus", "refren", "Bridge", "Intro", "Interlude", "Outro"},
-  {"sv", "vers", "Pre-Chorus", "refräng", "brygga", "Intro", "mellomspill", "Outro"},
-  {"no", "vers", "Pre-Chorus", "refreng", "brygga", "Intro", "mellomspill", "Outro"},
-  {"fi", "säkeistö", "Pre-Chorus", "kertosäe", "Bridge", "Intro", "Interlude", "Outro"},
-  {"cs", "sloka", "Pre-Chorus", "refrén", "Bridge", "Intro", "Interlude", "Outro"},
-  {"ro", "strofă", "Pre-Chorus", "refren", "Bridge", "Intro", "Interlude", "Outro"},
-  {"hu", "verze", "Pre-Chorus", "refrén", "Bridge", "Intro", "Interlude", "Outro"},
-  {"el", "στροφή", "Pre-Chorus", "ρεφρέν", "γέφυρα", "Intro", "Interlude", "Outro"},
-  {"tr", "kıta", "Pre-Chorus", "nakarat", "köprü", "giriş", "Interlude", "çıkış"},
-  {"id", "bait", "Pre-Chorus", "reff", "Bridge", "Intro", "Interlude", "Outro"},
-  {"ms", "bait", "Pre-Chorus", "korus", "Bridge", "Intro", "Interlude", "Outro"},
-  {"ar", "المقطع", "Pre-Chorus", "اللازمة", "Bridge", "Intro", "Interlude", "خاتمة"},
-  {"hi", "अंतरा", "Pre-Chorus", "मुखड़ा", "Bridge", "Intro", "Interlude", "Outro"},
-  {"he", "בית", "Pre-Chorus", "פזמון", "גשר", "Intro", "Interlude", "Outro"},
-  {"vi", "Verse", "Pre-Chorus", "điệp khúc", "Bridge", "dạo đầu", "gian tấu", "kết thúc"},
-  {"th", "Verse", "Pre-Chorus", "ฮุก", "บริดจ์", "อินโทร", "Interlude", "เอาท์โทร"},
-};
+// 段落标记词表已统一到 model.cpp 单表 kSectionClasses（1.1.0）：
+// markerClass / isLabelLine(LABEL_RE) / inferLabel 规范名 / .pro 快捷键
+// 全部由 classifySectionLabel/classifySectionMarker/sectionCanonicalLabel
+// 生成。旧 Electron 三表（markerClass L4306、markerLang L4318、
+// LABEL_RE L10655、LABEL_WORDS L4352）的别名已全量并入单表并扩
+// 繁体/Rap 多语言/后副歌/Dメロ/ラスサビ等审计清单，勿在此另写词表。
 } // namespace
 
 // ---------- §1.1-4 简谱行 isNotationLine（L3909-L3920）----------
@@ -558,7 +478,7 @@ return true;
 namespace {
 std::string stripBracketPinyinFromLine(const std::string& line) { // L3965
 // 快路径：无括号时无论是否段落名结果都是原行（规范 UTF-8 前提），
-// 免逐行 isLabelLine 扫 113 词 + 整行 decode/encode。
+// 免逐行 isLabelLine 扫单表 + 整行 decode/encode。
 if (line.find('(') == std::string::npos &&
 line.find("（") == std::string::npos && isCanonicalUtf8(line))
 return line;
@@ -612,151 +532,27 @@ for (auto& l: lines) l = stripBracketPinyinFromLine(l);
 return joinStr(lines, "\n");
 }
 
-// ---------- §1.8a 整行段落名 LABEL_RE（L10655）----------
-namespace {
-// 词表预解码（性能 2026-12-16）：旧版逐行对 113 个标签词逐个构造
-// std::string + decode + 拷贝前缀小写比较。现词表只解码一次（static），
-// 逐行原地比较 + 首码点快速拒绝（多数歌词行首字不在标签首字集）。
-// kind: 0 普通词 / 1 Pre[-\s]?Chorus / 2 [0-9]+절 / 3 ^桥$（仅 marker）
-struct DecodedWord { U u; int kind; };
-DecodedWord decodeWord(const std::string& w) {
-if (w == "Pre[-\\s]?Chorus" || w == "pre[-\\s]?chorus") return {U{}, 1};
-if (w == "[0-9]+절") return {U{}, 2};
-if (w == "^桥$") return {U{}, 3};
-return {toU(w), 0};
-}
-const std::vector<DecodedWord>& labelWordsDecoded() {
-static const std::vector<DecodedWord> table = [] {
-std::vector<DecodedWord> v;
-for (const char* w : kLabelWords) v.push_back(decodeWord(w));
-return v;
-}();
-return table;
-}
-} // namespace
-
+// ---------- §1.8 段落标记（1.1.0 单表生成，源 model.cpp）----------
+// (a) 整行段落名 LABEL_RE 口径 -> classifySectionLabel（锚定全行，
+//     装饰/前缀修饰/编号/x2 重复均认，段落名不上屏）
+// (b) markerClass 子串口径 -> classifySectionMarker（长>24 返回空，
+//     核心词子串、易混词只整行；拉丁词界防 grape/stage 误命中）
 bool isLabelLine(const std::string& line) {
-U u = trimU(toU(line));
-size_t i = 0;
-if (i < u.size() && (u[i] == 0xFF08 || u[i] == '(' || u[i] == '[' || u[i] == 0x3010)) ++i;
-while (i < u.size() && isJsSpace(u[i])) ++i;
-if (i >= u.size()) return false;
-// 首码点快速拒绝：标签词首字（小写折叠）集合 + 数字（[0-9]+절）
-static const std::vector<char32_t> firstCps = [] {
-std::vector<char32_t> v;
-for (auto& dw : labelWordsDecoded()) {
-if (dw.kind == 1) v.push_back('p');
-else if (dw.kind == 0 && !dw.u.empty()) v.push_back(lowerCp(dw.u[0]));
+return classifySectionLabel(line).found;
 }
-std::sort(v.begin(), v.end());
-v.erase(std::unique(v.begin(), v.end()), v.end());
-return v;
-}();
-if (!isDigit(u[i]) &&
-!std::binary_search(firstCps.begin(), firstCps.end(), lowerCp(u[i])))
-return false;
-static const U nums = toU("一二三四五六七八九十");
-static const U kPre = toU("pre");
-static const U kChorus = toU("chorus");
-static const U kJeol = toU("절");
-// 词后须为：\s* [一二三四五六七八九十0-9]* \s* [）)\]】]? \s* [:：]? $
-auto tailOk = [&](size_t p) {
-while (p < u.size() && isJsSpace(u[p])) ++p;
-while (p < u.size() && (inSet(u[p], nums) || isDigit(u[p]))) ++p;
-while (p < u.size() && isJsSpace(u[p])) ++p;
-if (p < u.size() && (u[p] == 0xFF09 || u[p] == ')' || u[p] == ']' || u[p] == 0x3011)) ++p;
-while (p < u.size() && isJsSpace(u[p])) ++p;
-if (p < u.size() && (u[p] == ':' || u[p] == 0xFF1A)) ++p;
-return p == u.size();
-};
-for (auto& dw : labelWordsDecoded()) {
-if (dw.kind == 1) { // pre + 可选[-/空白] + chorus
-if (startsWithAtU(u, i, kPre, true)) {
-size_t p = i + 3;
-if (p < u.size() && (u[p] == '-' || isJsSpace(u[p]))) ++p;
-if (startsWithAtU(u, p, kChorus, true) && tailOk(p + 6)) return true;
-}
-continue;
-}
-if (dw.kind == 2) {
-size_t p = i;
-while (p < u.size() && isDigit(u[p])) ++p;
-if (p > i && startsWithAtU(u, p, kJeol) && tailOk(p + 1)) return true;
-continue;
-}
-if (startsWithAtU(u, i, dw.u, true) && tailOk(i + dw.u.size())) return true;
-}
-return false;
-}
-
-// ---------- §1.8b markerClass / markerLang（L4303-L4351，子串匹配）----------
-namespace {
-// 词表中的特殊模式：pre[-\s]?chorus、^桥$、[0-9]+절；其余为大小写不敏感子串。
-// 词表预解码一次（同 labelWordsDecoded 理由），逐行不再 decode 每个词。
-bool markerWordHit(const U& t, const DecodedWord& dw) {
-static const U kPre = toU("pre");
-static const U kChorus = toU("chorus");
-static const U kJeol = toU("절");
-static const U kBridge = toU("桥");
-if (dw.kind == 1) {
-for (size_t i = 0; i + 3 <= t.size(); ++i) {
-if (!startsWithAtU(t, i, kPre, true)) continue;
-size_t p = i + 3;
-if (p < t.size() && (t[p] == '-' || isJsSpace(t[p]))) ++p;
-if (startsWithAtU(t, p, kChorus, true)) return true;
-}
-return false;
-}
-if (dw.kind == 3) return t == kBridge;
-if (dw.kind == 2) {
-for (size_t i = 0; i < t.size(); ++i) {
-if (!isDigit(t[i])) continue;
-size_t p = i;
-while (p < t.size() && isDigit(t[p])) ++p;
-if (startsWithAtU(t, p, kJeol)) return true;
-i = p - 1;
-}
-return false;
-}
-return containsU(t, dw.u, true);
-}
-struct DecodedMarkerGroup { const char* name; std::vector<DecodedWord> words; };
-template <typename Src>
-std::vector<DecodedMarkerGroup> decodeMarkerGroups(const Src& src,
-                                                   const char* Src::value_type::*nameField) {
-std::vector<DecodedMarkerGroup> out;
-for (auto& g : src) {
-DecodedMarkerGroup dg{g.*nameField, {}};
-for (auto& w : g.words) dg.words.push_back(decodeWord(w));
-out.push_back(std::move(dg));
-}
-return out;
-}
-} // namespace
 
 std::string markerClass(const std::string& t0) {
 std::string t = trimJs(t0);
-U u = toU(t);
-if (u.empty() || u.size() > 24) return "";
-static const std::vector<DecodedMarkerGroup> table =
-decodeMarkerGroups(kMarkerClass, &MarkerClassWords::cls);
-for (auto& cw : table)
-for (auto& w : cw.words)
-if (markerWordHit(u, w)) return cw.name;
-return "";
+if (t.empty()) return "";
+SectionLabelInfo info = classifySectionMarker(t);
+return info.found ? info.classId : "";
 }
 
 std::string markerLang(const std::string& t0) {
 std::string t = trimJs(t0);
 if (t.empty()) return "";
-U u = toU(t);
-static const std::vector<DecodedMarkerGroup> table =
-decodeMarkerGroups(kMarkerLang, &MarkerLangWords::lang);
-for (auto& lw : table)
-for (auto& w : lw.words)
-if (markerWordHit(u, w)) return lw.name;
-if (contains(u, "vers", true) && !contains(u, "verse", true)) return "sv"; // L4349
-return "en";
+SectionLabelInfo info = classifySectionMarker(t);
+return info.found ? info.lang : "en";
 }
 
 std::string cleanMarkerText(const std::string& t) { // L4399
@@ -766,47 +562,28 @@ return trimJs(toS(u));
 }
 
 bool isBareVerseLabel(const std::string& label) { // L4394
-if (label.empty() || markerClass(label)!= "verse") return false;
+if (label.empty() || markerClass(label) != "verse") return false;
+SectionLabelInfo info = classifySectionLabel(label);
+if (info.found) return info.number == 0;
 U u = trimU(toU(label));
 if (u.empty()) return true;
 char32_t last = u.back();
 const U nums = toU("一二三四五六七八九十");
-return!(inSet(last, nums) || isDigit(last) || last == toU("절")[0]);
+return !(inSet(last, nums) || isDigit(last) || last == toU("절")[0]);
 }
 
-std::string inferLabel(const std::string& cls, int verseNo, const std::string& lang) { // L4383
-const LabelWords* w = nullptr;
-const LabelWords* en = nullptr;
-for (auto& e: kLabelWordsTable) {
-if (lang == e.lang) w = &e;
-if (std::string(e.lang) == "en") en = &e;
-}
-if (!w) w = en;
-auto pick = [&](const LabelWords* t) -> std::string {
-if (!t) return "";
-if (cls == "verse") return t->verse;
-if (cls == "prechorus") return t->prechorus;
-if (cls == "chorus") return t->chorus;
-if (cls == "bridge") return t->bridge;
-if (cls == "intro") return t->intro;
-if (cls == "interlude") return t->interlude;
-if (cls == "outro") return t->outro;
-return "";
-};
-if (cls == "verse") {
-if (!verseNo) return pick(w);
-if (lang == "zh") {
+std::string inferLabel(const std::string& cls, int verseNo, const std::string& lang) { // L4383，规范名由单表生成
+if (cls == "verse" && verseNo) {
+if (lang == "zh" || lang == "zh-TW") {
 static const char* cn[] = {"一","二","三","四","五","六","七","八","九","十"};
-return std::string("主歌") + (verseNo >= 1 && verseNo <= 10? cn[verseNo - 1]
+return std::string("主歌") + (verseNo >= 1 && verseNo <= 10 ? cn[verseNo - 1]
 : std::to_string(verseNo));
 }
 if (lang == "en") return "Verse " + std::to_string(verseNo);
 if (lang == "ko") return std::to_string(verseNo) + "절";
-return pick(w);
 }
-std::string r = pick(w);
-if (r.empty()) r = pick(en);
-return r.empty()? cls: r;
+std::string r = sectionCanonicalLabel(cls, lang);
+return r.empty() ? cls : r;
 }
 
 // ---------- §1.5 和弦识别（L4160-L4182）----------
@@ -1216,36 +993,82 @@ size_t j = i + 1;
 while (j < u.size() &&!(u[j] == ']' || u[j] == 0x3011 || u[j] == 0xFF09 || u[j] == ')')) ++j;
 if (j >= u.size()) break; // 无闭括号，后面也不会有完整匹配
 U inner = trimU(subU(u, i + 1, j));
-if (inner.size() < 1 || inner.size() > 20) continue; // 试下一个开括号
+if (inner.size() < 1 || inner.size() > 32) continue; // 试下一个开括号（1.1.0 长别名 Final Chorus x2）
 std::string label = toS(inner);
-if (!markerClass(label).empty()) {
+if (!markerClass(label).empty() || isLabelLine("[" + label + "]")) {
 std::string rest = toS(subU(u, 0, i)) + " " + toS(subU(u, j + 1, u.size()));
-return {true, cleanMarkerText(label), trimJs(collapseSpaces(rest))};
+SectionLabelInfo li = classifySectionLabel(label);
+return {true, li.found ? li.normalized : cleanMarkerText(label),
+trimJs(collapseSpaces(rest))};
 }
 break; // JS 只取第一个括号匹配，分类为空就不再试后面的括号
 }
-// 2) 无括号英文关键词混在行中
-static const char* kws[] = {"pre-chorus", "pre chorus", "prechorus", "chorus",
-"refrain", "verse", "bridge", "intro", "outro"};
+// 2) 无括号英文关键词混在行中：关键词由单表生成（en + 子串旗标，
+// 含 Post-Chorus/Rap/Solo/Hook/Instrumental 等），拉丁词界防误命中；
+// 跨度向后吞编号/重复（Rap 1 / Chorus x2）、向前吞 Final/Last 修饰。
 int bestPos = -1;
 size_t bestKwLen = 0;
 std::string bestKw;
-for (const char* kw: kws) {
-int p = findSub(u, kw, true);
-if (p < 0) continue;
-if (bestPos < 0 || p < bestPos || (p == bestPos && std::string(kw).size() > bestKw.size())) {
-bestPos = p;
-bestKwLen = std::string(kw).size(); // kw 全 ASCII，字节数=码点数
-bestKw = toS(subU(u, p, p + bestKwLen)); // 保留原文大小写/分隔符
+for (auto& sa : sectionAliases()) {
+if (sa.lang != "en" || !(sa.flags & 1)) continue;
+NeedleBuf nb(sa.alias);
+for (size_t off = 0; off < u.size();) {
+U tailU = subU(u, off, u.size());
+int rel = findSubU(tailU, nb.p, nb.n, true);
+if (rel < 0) break;
+size_t pos = off + size_t(rel);
+size_t end = pos + nb.n;
+bool leftOk = pos == 0 || !isLatin(u[pos - 1]);
+bool rightOk = end >= u.size() || !isLatin(u[end]);
+if (leftOk && rightOk) {
+if (bestPos < 0 || int(pos) < bestPos ||
+(int(pos) == bestPos && nb.n > bestKwLen)) {
+bestPos = int(pos);
+bestKwLen = nb.n;
+bestKw = toS(subU(u, pos, end));
+}
+break;  // 该别名只取首个合法出现
+}
+off = pos + 1;
 }
 }
-if (bestPos >= 0 &&!markerClass(bestKw).empty()) {
-size_t kwLen = bestKwLen;
-U restU = subU(u, 0, bestPos);
-U tail = subU(u, bestPos + kwLen, u.size());
+if (bestPos >= 0 && !markerClass(bestKw).empty()) {
+size_t spanB = size_t(bestPos), spanE = spanB + bestKwLen;
+// 向前吞 Final/Last 修饰
+for (const char* mod : {"final", "last"}) {
+size_t mlen = std::string(mod).size();
+if (spanB > mlen && isJsSpace(u[spanB - 1])) {
+size_t mb = spanB - 1 - mlen;
+if (startsWithAt(u, mb, mod, true) &&
+(mb == 0 || !isLatin(u[mb - 1]))) {
+std::string cand = toS(subU(u, mb, spanE));
+if (classifySectionLabel(cand).found) { spanB = mb; break; }
+}
+}
+}
+// 向后吞编号/重复 token（须拼上后整段仍是合法段落名）
+while (spanE < u.size()) {
+size_t q = spanE;
+while (q < u.size() && (isJsSpace(u[q]) || u[q] == '-')) ++q;
+size_t tokE = q;
+while (tokE < u.size() &&
+(isDigit(u[tokE]) || isLatin(u[tokE]) ||
+(u[tokE] >= 0x2460 && u[tokE] <= 0x2473) ||
+inSet(u[tokE], toU("一二三四五六七八九十两遍次"))))
+++tokE;
+if (tokE == q) break;
+// 单字母 token 不吞：D Chorus A/C# 的 A 是和弦不是段落变体
+if (tokE == q + 1 && isLatin(u[q])) break;
+std::string cand = toS(subU(u, spanB, tokE));
+if (!classifySectionLabel(cand).found) break;
+spanE = tokE;
+}
+bestKw = toS(subU(u, spanB, spanE));
+U restU = subU(u, 0, spanB);
+U tail = subU(u, spanE, u.size());
 restU.insert(restU.end(), ' ');
 restU.insert(restU.end(), tail.begin(), tail.end());
-for (auto& c: restU)
+for (auto& c : restU)
 if (c == 0x3010 || c == '[' || c == 0xFF08 || c == '(' || c == 0xFF09 || c == ')' ||
 c == ']' || c == 0x3011)
 c = ' ';
@@ -1255,14 +1078,8 @@ return {true, bestKw, ""};
 if (looksLyricLine(restKw)) return {true, bestKw, restKw};
 }
 // 3) 整行段落名
-if (isLabelLine(line)) {
-U o;
-for (char32_t c: u)
-if (!(c == 0x3010 || c == '[' || c == 0xFF08 || c == '(' || c == 0xFF09 || c == ')' ||
-c == ']' || c == 0x3011 || c == ':' || c == 0xFF1A))
-o.push_back(c);
-return {true, trimJs(toS(o)), ""};
-}
+SectionLabelInfo whole = classifySectionLabel(line);
+if (whole.found) return {true, whole.normalized, ""};
 return {};
 }
 
@@ -2050,22 +1867,7 @@ OrganizeResult organizeLyrics(const std::string& text, const CleanOptions& opt) 
     if (line.empty()) continue;
     if (isLabelLine(line)) {
       pushSec();
-      U u = toU(line);
-      size_t b = 0, e = u.size();
-      if (b < e && (u[b] == 0xFF08 || u[b] == '(' || u[b] == '[' || u[b] == 0x3010)) {
-        ++b;
-        while (b < e && isJsSpace(u[b])) ++b;
-      }
-      // /\s*[）)\]】]\s*[:：]?$/：从尾部剥
-      size_t ee = e;
-      if (ee > b && (u[ee - 1] == ':' || u[ee - 1] == 0xFF1A)) --ee;
-      size_t e2 = ee;
-      while (e2 > b && isJsSpace(u[e2 - 1])) --e2;
-      if (e2 > b && (u[e2 - 1] == 0xFF09 || u[e2 - 1] == ')' || u[e2 - 1] == ']' || u[e2 - 1] == 0x3011)) {
-        ee = e2 - 1;
-        while (ee > b && isJsSpace(u[ee - 1])) --ee;
-      }
-      cur.label = toS(subU(u, b, ee));
+      cur.label = classifySectionLabel(line).normalized;
       curHas = true;
       continue;
     }
@@ -2304,7 +2106,13 @@ OrganizeResult organizeSheetLyrics(const std::string& text, const CleanOptions& 
     for (auto& s : sections) {
       if (markerClass(s.label) == "chorus") {
         std::vector<std::string> ord;
-        outSecs.push_back({inferLabel("chorus", 0, lang),
+        // Final Chorus/大副歌/副歌二/副歌x2 保留原名分组，不压成副歌
+        SectionLabelInfo ci = classifySectionLabel(s.label);
+        std::string keep = (ci.found && (!ci.modifier.empty() || ci.number ||
+                                         ci.repeat))
+                               ? ci.normalized
+                               : inferLabel("chorus", 0, lang);
+        outSecs.push_back({keep,
                            chorusPassOrder(s.lines, &ord) ? ord : s.lines});
         continue;
       }

@@ -17,6 +17,7 @@
 #include "lyriccore/import.hpp"
 #include <map>
 #include <functional>
+#include <QMap>
 #include <QStringList>
 class QPlainTextEdit;
 class QListWidget;
@@ -301,18 +302,39 @@ class MainWindow : public QMainWindow {
   void recordFeedbackReceipt(const QString& title);
   // OCR 多引擎（默认快速 tesseract；Paddle/云端可选，找不到明确降级）
   // 设置键：tqQtOcrEngine/tqQtOcrLanguages/tqQtPaddleExe/
-  // tqQtPaddleModelDir/tqQtCloudOcrEndpoint/tqQtCloudOcrModel；
-  // 云端密钥独立键 tqQtCloudOcrApiKey（不回显、不进日志）。
+  // tqQtPaddleModelDir/tqQtCloudOcrProvider，云端端点/模型/密钥按提供方
+  // 分键 tqQtCloudOcr{Endpoint,Model,ApiKey}.<provider>（旧无后缀键为
+  // 当前生效值兼容层）。密钥经 secret_store 保护后落盘（Win DPAPI/
+  // Mac Keychain/其它本机绑定混淆），不明文、不回显、不进日志。
+  // 待集成契约（core/import 子任务）：CloudOcrConfig 尚无 provider/
+  // protocol 字段，现由 app 层读 tqQtCloudOcrProvider 决定请求协议
+  // （generic/openai/gemini）；core 加字段后 loadOcrEngineConfig 透传
+  // 即可，UI 与设置键不变。
   QDialog* createOcrEngineDialog();
   QString ocrEngineKind() const;  // "tesseract"/"paddle"/"cloud"
+  QString cloudOcrProvider() const;  // custom/openai/qwen/doubao/gemini/...
   bool saveOcrEngineSettings(const QString& kind, const QString& languages,
                              const QString& paddleExe,
                              const QString& paddleModelDir,
                              const QString& cloudEndpoint,
                              const QString& cloudModel,
-                             const QString& cloudApiKey);  // 密钥空=不改
-  bool clearOcrCloudKey();
+                             const QString& cloudApiKey,  // 密钥空=不改
+                             const QString& cloudProvider = QString());
+  bool clearOcrCloudKey();  // 清当前提供方密钥（含旧兼容键）
   bool hasOcrCloudKey() const;
+  // 云端连接测试结果：真实极小图请求的状态反馈（成功/失败原因/额度）。
+  struct CloudOcrTestResult {
+    bool ok = false;
+    int httpStatus = 0;
+    qint64 latencyMs = 0;
+    QString message;  // 五语状态文案（按当前界面语言）
+    QString quota;    // 服务端返回的额度信息；无则为未返回说明
+  };
+  // key 空时用已保存密钥；不保存任何输入。
+  CloudOcrTestResult testCloudOcrConnection(const QString& provider,
+                                            const QString& endpoint,
+                                            const QString& model,
+                                            const QString& apiKey);
   QString pdfRendererStatusText() const;  // pdftoppm 随包/PATH/缺失
   // OCR 补包（29 语言包可选下载/随包清单）
   QDialog* createOcrPacksDialog();
@@ -556,7 +578,7 @@ class MainWindow : public QMainWindow {
   QTimer* draftTimer_ = nullptr;
   QString draftFilePath() const;
   void scheduleDraftSave();
-  struct SyncHttpResult { int status = 0; QByteArray body; bool networkError = false; bool timeout = false; };
+  struct SyncHttpResult { int status = 0; QByteArray body; bool networkError = false; bool timeout = false; QMap<QString, QString> headers; };
   SyncHttpResult syncHttp(
       const QString& method, const QString& url, const QByteArray& body,
       const QString& bearerToken = QString(),

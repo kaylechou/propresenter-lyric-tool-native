@@ -1,6 +1,7 @@
 # User Guide — Lyric Conversion Tool, Qt edition (English)
 
-> Status: 1.0.0. This guide covers implemented features only.
+> Status: 1.1.0 (in preparation). This guide covers implemented features only; items marked "1.1.0" take effect with the 1.1.0 release.
+> Proofreading note: the five language versions were proofread for consistent terminology, not by native speakers. The tool connects to nine AI providers, but no usable credentials were available on this machine, so no AI proofreading was used this time.
 > Items marked "real-device verification pending" are verified locally and in CI,
 > not yet on real hardware; real-device behaviour is not guaranteed.
 > Export targets ProPresenter 21.4.2. No .pro6. ProPresenter 7.16 is not considered.
@@ -25,7 +26,7 @@
 - Paste lyrics, paste from the clipboard, or import a file.
 - Text, subtitles, and PDF text extraction are supported. Two-column text PDFs are ordered by column: the left column first, then the right, with spanning titles first and footers last.
 - Image recognition keeps lyrics only. Fast recognition (tesseract, bundled Simplified Chinese + English, runs locally) is the default; real sheet music is pending real-device verification.
-- Help → "OCR engine settings" can select Enhanced recognition (PaddleOCR, local; needs the bundled or your own program and models) or Cloud recognition (uploads the image only when you select it; endpoint and key required). If the selected engine is missing or unconfigured, fast recognition is used instead and you are told.
+- Help → "OCR engine settings" can select Enhanced recognition (PaddleOCR, local; from 1.1.0 the program and models are bundled, or you can supply your own) or Cloud recognition (bring your own API endpoint and key; the image is uploaded only when you select it). If the selected engine is missing or unconfigured, fast recognition is used instead and you are told.
 - Help → "OCR language packs" lists 29 packs: Simplified Chinese and English are bundled, the other 27 are optional downloads. After downloading, set the recognition language in engine settings, e.g. chi_tra+eng.
 - Scanned PDFs (no text layer) are rendered to page images and recognised automatically: the pdftoppm renderer bundled with the app is used first, a system-installed one second; if neither exists you are told to install Poppler or export pages as images. Encrypted PDFs are not recognised.
 - Search lyrics across the web. Direct connection first; if that fails, the backup route is used.
@@ -65,6 +66,7 @@
 ### 5. Paragraph
 
 - Paragraph list: rename, move up, move down, delete, add.
+- Section recognition covers Intro, Verse, Pre-Chorus, Chorus, Post-Chorus, Bridge, Rap, Interlude, and Outro; a Rap section (1.1.0) forms its own group, with group hotkey R.
 - Per-paragraph alignment and line spacing.
 - Per-sentence formatting, one value for the whole line.
 - Per-character formatting: pick line number, start character, end character, and colour.
@@ -82,14 +84,15 @@
 - Decorations expand automatically to enclose the text; if they still cannot fit, the font size shrinks automatically.
 - Text never overflows the decoration or the canvas.
 - Export .proTheme as one separate file per page, not a single bundle.
+- The .proTheme has 15 example slides: title page, pinyin, translation, decorations, and every section (Verse/Chorus/Bridge/Rap and more) have example lines and styles (detailed in 1.1.0).
 - Real-device .proTheme import is pending verification.
 - Style templates: name and save, apply any time, delete when done.
 - Templates survive restarts; see "Saving and persistence".
 
 ### 7. Translate · Pinyin
 
-- Translate the current lyrics. 14 target languages (English, Japanese, Korean, Traditional Chinese and more).
-- Nine AI providers and models to choose from, endpoint editable; with no key, machine translation is used automatically.
+- Translate the current lyrics. 14 target languages: English, Japanese, Korean, Traditional Chinese, Simplified Chinese, Spanish, French, German, Russian, Portuguese, Italian, Arabic, Hebrew, and Greek.
+- Nine AI providers to choose from (Gemini, Zhipu, Qwen, SiliconFlow, DeepSeek, Kimi, Doubao, OpenAI, Claude) and their models, endpoint editable; with no key, machine translation is used automatically.
 - Direct connection first; if that fails, the backup route is used.
 - When the service explicitly refuses (for example a wrong key), the backup route is not used.
 - The real translation service is pending real-device verification.
@@ -125,6 +128,8 @@
 
 Menu order follows the app itself: File, Lyrics, Edit, View, Language, Help.
 
+- ❓ hints in the interface (1.1.0): open one to see a short explanation of that setting or feature, without affecting your current editing.
+
 - **File**: import file, recent files, export .txt/.pro/.pptx/.proTheme, import .pro, import theme style, export .probundle, print lyrics, quit.
 - **Lyrics**: clean and paginate, the three tidy-up entries, copy paginated text, save to library, suspected-typo check, advanced settings, settings presets, load example.
 - **Edit**: undo, redo, cut, copy, paste, select all, find, find and replace.
@@ -144,7 +149,7 @@ Menu order follows the app itself: File, Lyrics, Edit, View, Language, Help.
 - **.pptx**: a real PowerPoint file. The canvas ratio follows the selected output screen.
 - Each page's notes contain the section name, song title, and page number.
 - Real-device opening is pending verification.
-- **.proTheme**: exported from the Style page, one file per page.
+- **.proTheme**: exported from the Style page, one file per page. The 15 slides include title page, pinyin, translation, decoration, and section examples (1.1.0).
 - Real-device import is pending verification.
 
 ## Title page, two modes
@@ -171,7 +176,7 @@ Menu order follows the app itself: File, Lyrics, Edit, View, Language, Help.
 - An explicit refusal from the service does not fall back to the backup route.
 - Logs never record song titles, lyrics, or search terms.
 
-## Unsigned app notice (1.0.0)
+## Unsigned app notice (1.1.0)
 
 - On Windows, SmartScreen may appear on first run: click "More info", then "Run anyway".
 - On Mac, drag the app to Applications, then right-click it and choose "Open" the first time (double-clicking is blocked by Gatekeeper).
@@ -194,3 +199,11 @@ Menu order follows the app itself: File, Lyrics, Edit, View, Language, Help.
 - Settings presets: save/apply/delete, with a new-song default.
 - Pagination modes: by chars+lines / lines only / chars only, by section / continuous fill, section label as tag on/off.
 - Offline: import, pagination, export, library and presenting work offline; search, translation and updates need a network.
+
+## New in 1.1.0 (reserved; takes effect with the 1.1.0 release)
+
+- Enhanced recognition (PaddleOCR) bundled: program and models ship with the installer and run locally, never uploading images; supplying your own program and models still works.
+- Cloud recognition with your own API: enter your own service's API endpoint and key; images upload only when you manually select cloud recognition, and the key stays on this device.
+- ❓ hints: open a ❓ in the interface for a short explanation.
+- Rap sections: Rap is recognised as its own section and group, with group hotkey R; the full section list covers Intro, Verse, Pre-Chorus, Chorus, Post-Chorus, Bridge, Interlude, and Outro.
+- Detailed .proTheme: the 15 example slides now cover the title page, pinyin, translation, decorations, and example lines and styles for every section.

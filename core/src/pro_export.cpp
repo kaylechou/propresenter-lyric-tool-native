@@ -898,47 +898,92 @@ std::vector<uint8_t> exportPro(const Song& song, const std::vector<Page>& pages,
   // CueGroups: 按分组名聚合（Group {1 uuid,2 name,6 application_group_name}）
   std::vector<std::string> groupNames;
   for (auto& c : cues) if (std::find(groupNames.begin(), groupNames.end(), c.group) == groupNames.end()) groupNames.push_back(c.group);
-  // 分组颜色+快捷键（真实样件口径：主歌/主歌一=A、主歌二=S、主歌三=D、
-  // 副歌=C；其余结构段按类分配字母，冲突时顺延未用字母）
-  auto groupStyle = [](const std::string& g, Rgb* color, int* key) {
-    auto has = [&](const char* w){ return g.find(w) != std::string::npos; };
-    *color = Rgb{0.5, 0.5, 0.5}; *key = 0;
-    if (g == "歌名") { *color = Rgb{0.3,0.3,0.3}; return; }
-    if (has("预副歌") || has("前副歌") || has("副歌预热") || has("导歌") ||
-        has("Pre") || has("pre")) { *color = Rgb{0.9,0.5,0.1}; *key = 16; return; }  // P
-    if (has("副歌") || has("Chorus") || has("chorus")) { *color = Rgb{0.8,0,0.31}; *key = 3; return; }  // C #CC004E
-    if (has("主歌二") || has("主歌2") || has("Verse 2") || has("Verse2")) { *color = Rgb{0,0.35,0.6}; *key = 19; return; }  // S
-    if (has("主歌三") || has("主歌3") || has("Verse 3") || has("Verse3")) { *color = Rgb{0,0.24,0.4}; *key = 4; return; }  // D
-    if (has("主歌") || has("Verse") || has("verse")) { *color = Rgb{0,0.47,0.8}; *key = 1; return; }  // A
-    if (has("桥") || has("Bridge") || has("bridge")) { *color = Rgb{0.2,0.7,0.3}; *key = 2; return; }  // B
-    if (has("前奏") || has("Intro") || has("intro")) { *color = Rgb{0.4,0.4,0.9}; *key = 9; return; }  // I
-    if (has("间奏") || has("Interlude")) { *color = Rgb{0.3,0.6,0.9}; *key = 14; return; }  // N
-    if (has("结尾") || has("尾") || has("Outro") || has("Tag") || has("Ending")) { *color = Rgb{0.6,0.2,0.7}; *key = 15; return; }  // O
-    if (has("独唱") || has("Solo")) { *color = Rgb{0.9,0.7,0.1}; *key = 12; return; }  // L
-    if (has("合唱")) { *color = Rgb{0.8,0.3,0.5}; *key = 8; return; }  // H
-    if (has("说唱") || has("Rap")) { *color = Rgb{0.9,0.3,0.1}; *key = 18; return; }  // R
-  };
-  std::vector<int> usedKeys;
+  // 分组颜色+快捷键（1.1.0 单表生成，源 model.cpp kSectionClasses）：
+  // 真实样件口径保留（主歌 A/主歌二 S/主歌三 D/副歌 C/预副歌 P/桥 B/
+  // 前奏 I/间奏 N/尾声 O/独唱 L/合唱 H/说唱 R），主歌四起 F/G/H/J…，
+  // Post-Chorus 独立 T（旧版含 Chorus 子串误落 C 再顺延，已修），
+  // Rap 多语言/繁体/新段类各有默认字母。冲突分配先预留全部默认键，
+  // 重复组（Rap1/Rap2、副歌/Final Chorus）挑未用字母，不级联挤占
+  // 他人默认键（旧 ++ 顺延会把 Rap2 挤到主歌二的 S）。
+  struct GroupStyle { Rgb color{0.5, 0.5, 0.5}; int preferredKey = 0; bool userKey = false; };
+  std::vector<GroupStyle> groupStyles;
+  for (auto& gname : groupNames) {
+    GroupStyle st;
+    if (gname == "歌名") {
+      st.color = Rgb{0.3, 0.3, 0.3};
+    } else {
+      double r = 0.5, g = 0.5, bcol = 0.5;
+      if (sectionColorForLabel(gname, &r, &g, &bcol)) {
+        // 主歌二/三颜色渐深（真实样件口径），其余类用单表原色
+        SectionLabelInfo info = classifySectionLabel(gname);
+        if (info.found && info.classId == "verse" && info.number >= 2) {
+          double f = info.number == 2 ? 0.74 : info.number == 3 ? 0.51 : 0.45;
+          r *= f; g *= f; bcol *= f;
+        }
+        st.color = Rgb{r, g, bcol};
+      }
+      st.preferredKey = sectionHotKeyForLabel(gname);
+    }
+    if (auto lc = opt.labelColors.find(gname); lc != opt.labelColors.end())
+      st.color = lc->second;
+    if (auto hk = opt.labelHotKeys.find(gname);
+        hk != opt.labelHotKeys.end() && hk->second.size() == 1) {
+      char c = hk->second[0];
+      if (c >= 'a' && c <= 'z') c = char(c - 'a' + 'A');
+      if (c >= 'A' && c <= 'Z') { st.preferredKey = c - 'A' + 1; st.userKey = true; }
+    }
+    groupStyles.push_back(st);
+  }
+  std::vector<int> assignedKeys(groupNames.size(), 0);
+  {
+    std::vector<int> reserved, used;
+    for (auto& st : groupStyles)
+      if (st.preferredKey) reserved.push_back(st.preferredKey);
+    auto takePreferred = [&](bool userOnly) {
+      for (size_t i = 0; i < groupNames.size(); ++i) {
+        int k = groupStyles[i].preferredKey;
+        if (!k || assignedKeys[i]) continue;
+        if (userOnly != groupStyles[i].userKey) continue;
+        if (std::find(used.begin(), used.end(), k) != used.end()) continue;
+        assignedKeys[i] = k;
+        used.push_back(k);
+      }
+    };
+    takePreferred(true);   // 用户显式快捷键优先
+    takePreferred(false);  // 其次单表默认键
+    // 重复默认键的组挑未用字母（避开全部预留键，键盘行优先）
+    static const int kFallback[] = {1, 19, 4, 6, 7, 8, 10, 11, 12,
+                                    17, 23, 5, 18, 20, 25, 21, 9, 15, 16,
+                                    26, 24, 3, 22, 2, 14, 13};
+    for (size_t i = 0; i < groupNames.size(); ++i) {
+      if (!groupStyles[i].preferredKey || assignedKeys[i]) continue;
+      for (int k : kFallback) {
+        if (std::find(reserved.begin(), reserved.end(), k) != reserved.end())
+          continue;
+        if (std::find(used.begin(), used.end(), k) != used.end()) continue;
+        assignedKeys[i] = k;
+        used.push_back(k);
+        break;
+      }
+      if (!assignedKeys[i])  // 预留占满时退而求其次：任一未用字母
+        for (int k = 1; k <= 26; ++k)
+          if (std::find(used.begin(), used.end(), k) == used.end()) {
+            assignedKeys[i] = k;
+            used.push_back(k);
+            break;
+          }
+    }
+  }
   std::vector<std::pair<std::string, std::string>> groupUuids;  // 名->uuid
   std::vector<Bytes> cueGroupMsgs;
-  for (auto& gname : groupNames) {
+  for (size_t gi = 0; gi < groupNames.size(); ++gi) {
+    const std::string& gname = groupNames[gi];
     std::string groupUuid = ids.next();
     groupUuids.push_back({gname, groupUuid});
     Bytes group; lenField(group, 1, uuidMsg(groupUuid)); strField(group, 2, gname);
-    Rgb gcolor; int gkey = 0; groupStyle(gname, &gcolor, &gkey);
-    if (auto lc = opt.labelColors.find(gname); lc != opt.labelColors.end())
-      gcolor = lc->second;
-    if (auto hk = opt.labelHotKeys.find(gname); hk != opt.labelHotKeys.end() &&
-        hk->second.size() == 1) {
-      char c = hk->second[0];
-      if (c >= 'a' && c <= 'z') c = char(c - 'a' + 'A');
-      if (c >= 'A' && c <= 'Z') gkey = c - 'A' + 1;
-    }
-    lenField(group, 3, colorMsg(gcolor, 1.0));
-    if (gkey) {
-      while (std::find(usedKeys.begin(), usedKeys.end(), gkey) != usedKeys.end() && gkey < 26) ++gkey;
-      usedKeys.push_back(gkey);
-      Bytes hot; varField(hot, 1, gkey); lenField(group, 4, hot);
+    lenField(group, 3, colorMsg(groupStyles[gi].color, 1.0));
+    if (assignedKeys[gi]) {
+      Bytes hot; varField(hot, 1, assignedKeys[gi]); lenField(group, 4, hot);
     }
     strField(group, 6, gname);
     Bytes cg; lenField(cg, 1, group);

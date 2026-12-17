@@ -103,11 +103,12 @@ bool isPinyinBracketContent(const std::string& raw);
 std::vector<std::string> splitLongLineByPunct(const std::string& line);   // §1.3，弱标点阈值 28
 std::vector<std::string> splitLineByStrongPunct(const std::string& line); // 只按 。；！？
 
-// 段落标记三套口径，勿合并：
-// (a) 整行段落名 LABEL_RE（L10655）
+// 段落标记单表（1.1.0，model.cpp kSectionClasses 三层同源）：
+// (a) 整行段落名 LABEL_RE 口径 = classifySectionLabel 锚定全行
 bool isLabelLine(const std::string& line);
-// (b) 标记分类 markerClass（L4303，子串匹配，长>24 返回空串）；
-//     返回 verse/prechorus/chorus/bridge/intro/interlude/outro 或 ""
+// (b) 标记分类 markerClass = classifySectionMarker（子串口径，长>24
+//     返回空串）；返回 verse/prechorus/chorus/postchorus/bridge/intro/
+//     interlude/outro/rap/solo/…（全类见 model.hpp）或 ""
 std::string markerClass(const std::string& t);
 std::string markerLang(const std::string& t);  // 无命中默认 "en"，空串返回 ""
 std::string cleanMarkerText(const std::string& t);

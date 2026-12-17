@@ -61,9 +61,55 @@ struct Page {
   ParaFormat format{};                                // 所属段落格式透传（歌名页默认）
   bool blank() const { return lines.empty(); }
 };
+// ---- 段落标记单表（1.1.0）----
+// 全工程唯一段落别名表在 model.cpp（kSectionClasses，按类分组）：
+// 主表 isSectionLabel、clean 的 markerClass/isLabelLine（LABEL_RE）、
+// .pro 分组颜色/快捷键、inferLabel 规范名全部由此表生成，不再各写一份。
+// 新增别名只改该表一行，三层自动同源。
+struct SectionAlias {
+  std::string alias;    // 别名原文（如 后副歌 / Post-Chorus / ラップ）
+  std::string classId;  // verse/prechorus/chorus/postchorus/bridge/intro/
+                        // interlude/outro/rap/solo/instrumental/breakdown/
+                        // build/drop/vamp/turnaround/modulation/chant/
+                        // worship/improv/declaration/response/repeat/
+                        // ensemble/spoken/liturgy/doxology/reprise/section
+  std::string lang;     // zh/zh-TW/en/ja/ko/es/…（markerLang/inferLabel 用）
+  int hotKey = 0;       // .pro 分组默认快捷键 1=A…26=Z，0=无（section 类按字母）
+  double r = 0.5, g = 0.5, b = 0.5;  // .pro 分组默认颜色
+  unsigned flags = 0;   // bit0 子串可命中 markerClass；bit1 规范名（inferLabel）；
+                        // bit2 final 修饰别名（ラスサビ）；bit3 big（大サビ）；
+                        // bit4 只认括号/冒号装饰式（Amen/阿们等歌词常用词）
+};
+const std::vector<SectionAlias>& sectionAliases();
+
+struct SectionLabelInfo {
+  bool found = false;
+  std::string normalized;  // 去装饰后的段落名原文（不上屏，进分组名）
+  std::string classId;     // 同 SectionAlias::classId
+  std::string lang;
+  int number = 0;          // 编号（主歌四/Verse II/①/1st Ending…），无=0
+  int repeat = 0;          // 重复标记（Chorus x2/副歌两遍），无=0
+  std::string modifier;    // "final"/"big"/"small"/""（Final Chorus/最后副歌…）
+  int hotKey = 0;          // 默认快捷键（verse 按编号 A/S/D/F/G…顺延）
+  double r = 0.5, g = 0.5, b = 0.5;
+};
+// 整行段落名判定（锚定全行）：装饰括号/冒号、前缀修饰、编号
+// （阿拉伯/全角/①②/罗马/中文/英文拼写/序数）、x2 重复标记均可。
+SectionLabelInfo classifySectionLabel(const std::string& line);
+// markerClass 语义：先整行判定，未中再按子串别名（flags bit0）找，
+// 长>24 码点返回未中（保留旧口径）。clean::markerClass 由此生成。
+SectionLabelInfo classifySectionMarker(const std::string& text);
+// .pro 分组名 -> 默认快捷键/颜色（同源单表）；未知分组 hotKey=0。
+int sectionHotKeyForLabel(const std::string& label);
+bool sectionColorForLabel(const std::string& label, double* r, double* g, double* b);
+// inferLabel 规范名：单表中 flags bit1 且 lang+class 命中者；
+// 无则回退 en 规范名，再无返回空串。verse 编号拼法由 clean 处理。
+std::string sectionCanonicalLabel(const std::string& classId, const std::string& lang);
+
 // Parse plain text: blank line separates sections; a line that is only a
 // section label (主歌/副歌/桥段/…) starts a named section. Labels recognized
-// in zh/en; see clean.cpp kSectionLabels. Title/artist set by caller.
+// from the single table above (zh/zh-TW/en/ja/ko + Electron 多语别名).
+// Title/artist set by caller. 段落名只进 Section.name，绝不进歌词行（不上屏）。
 // 纯文本导入不解析译文：Line.translation 由调用方（翻译流程/UI）填入。
 Song parsePlainText(const std::string& text);
 bool isSectionLabel(const std::string& line, std::string* normalized = nullptr);

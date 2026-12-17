@@ -12,6 +12,7 @@
 #include <QDesktopServices>
 #include <QDialog>
 #include <QDir>
+#include <QElapsedTimer>
 #include <QEventLoop>
 #include <QFile>
 #include <QFileInfo>
@@ -33,6 +34,7 @@
 #include "lyriccore/import.hpp"
 #include "lyriccore/library_ops.hpp"
 #include "search_client.hpp"
+#include "secret_store.hpp"
 
 namespace {
 QString stripSlash(QString s) {
@@ -93,6 +95,9 @@ MainWindow::SyncHttpResult MainWindow::syncHttp(
                      reply->error() != QNetworkReply::NoError &&
                      out.status < 400;
   out.body = timedOut ? QByteArray() : reply->readAll();
+  for (const auto& pair : reply->rawHeaderPairs())
+    out.headers.insert(QString::fromLatin1(pair.first).toLower(),
+                       QString::fromLatin1(pair.second));
   reply->deleteLater();
   return out;
 }
@@ -978,11 +983,24 @@ QDialog* MainWindow::createFeedbackListDialog() {
 }
 
 // ---- OCR 多引擎设置（默认快速 tesseract；Paddle/云端可选）----
-// 云端契约：POST <端点>，Authorization: Bearer <密钥>，JSON
-// {model, languages, image_base64, mime_type}；响应 JSON 取 text，
-// 或 OpenAI 形 choices[0].message.content。直连优先；网络错误/超时/
-// 5xx 且配了备用端点（tqQtCloudOcrBackupEndpoint）才走备用，
-// 401/403 明确拒绝不回退。图片只在用户手动选云端时才上传。
+// 云端多提供方（1.1.0 子任务 C）：用户自备 API，预设只填端点/模型，
+// 密钥用户自己填。三种请求协议（app 层适配，core CloudOcrConfig
+// 尚无 provider/protocol 字段——待 core/import 子任务加字段后由
+// loadOcrEngineConfig 透传，UI/设置键不变）：
+//  - generic（自定义端点）：POST <端点>，Bearer 密钥，JSON
+//    {model, languages, image_base64, mime_type}；响应取 text 或
+//    OpenAI 形 choices[0].message.content。
+//  - openai（OpenAI 兼容视觉：OpenAI/通义千问/豆包/智谱/硅基流动/
+//    Kimi 等）：POST chat/completions，Bearer 密钥，messages 含
+//    text + image_url(data:URL)；响应取 choices[0].message.content。
+//  - gemini（Google 原生）：POST <端点含 {model}>:generateContent，
+//    x-goog-api-key 头，contents/parts/inline_data；响应取
+//    candidates[0].content.parts[].text。
+// 直连优先；网络错误/超时/5xx 且配了备用端点
+// （tqQtCloudOcrBackupEndpoint）才走备用，401/403 明确拒绝不回退。
+// 图片只在用户手动选云端时才上传。密钥经 secret_store 保护后落盘
+// （Win DPAPI/Mac Keychain/其它本机绑定混淆），不明文、不回显、
+// 不进日志；旧版明文键在保存/载入时迁移为受保护格式。
 namespace {
 QString ocrSettingsFile(const QString& settingsDir) {
   return settingsDirOf(settingsDir) + QStringLiteral("/settings.ini");
@@ -991,14 +1009,204 @@ QString ocrSetting(const QString& settingsDir, const char* key) {
   QSettings st(ocrSettingsFile(settingsDir), QSettings::IniFormat);
   return st.value(QLatin1String(key)).toString().trimmed();
 }
+QString ocrSettingKey(const QString& settingsDir, const QString& key) {
+  QSettings st(ocrSettingsFile(settingsDir), QSettings::IniFormat);
+  return st.value(key).toString().trimmed();
+}
+
+struct CloudOcrProvider {
+  const char* id;
+  const char* name;        // 品牌名（custom 走 i18n）
+  const char* protocol;    // generic/openai/gemini
+  const char* endpoint;    // 预设端点（可改）
+  const char* model;       // 预设模型（可改；空=用户填开通的模型）
+};
+const CloudOcrProvider kCloudOcrProviders[] = {
+    {"custom", "", "generic", "", ""},
+    {"openai", "OpenAI", "openai",
+     "https://api.openai.com/v1/chat/completions", "gpt-4o-mini"},
+    {"qwen", "通义千问 Qwen-VL", "openai",
+     "https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions",
+     "qwen-vl-max"},
+    {"doubao", "豆包 Doubao", "openai",
+     "https://ark.cn-beijing.volces.com/api/v3/chat/completions", ""},
+    {"zhipu", "智谱 GLM-4V", "openai",
+     "https://open.bigmodel.cn/api/paas/v4/chat/completions", "glm-4v-flash"},
+    {"siliconflow", "硅基流动 SiliconFlow", "openai",
+     "https://api.siliconflow.cn/v1/chat/completions",
+     "Qwen/Qwen2.5-VL-72B-Instruct"},
+    {"kimi", "Kimi 月之暗面", "openai",
+     "https://api.moonshot.cn/v1/chat/completions",
+     "moonshot-v1-8k-vision-preview"},
+    {"gemini", "Google Gemini", "gemini",
+     "https://generativelanguage.googleapis.com/v1beta/models/{model}:"
+     "generateContent",
+     "gemini-2.0-flash"},
+};
+const CloudOcrProvider& cloudProviderById(const QString& id) {
+  for (const auto& p : kCloudOcrProviders)
+    if (id == QLatin1String(p.id)) return p;
+  return kCloudOcrProviders[0];  // custom
+}
+QString cloudKeyAccount(const QString& provider) {
+  return QStringLiteral("cloudOcrApiKey.") + provider;
+}
+// 读某提供方密钥明文（仅内存）：分键受保护值优先，旧兼容键兜底
+// （含旧版明文，调用方迁移）。无则空串。
+QString readCloudKey(const QString& settingsDir, const QString& provider) {
+  const QString stored = ocrSettingKey(
+      settingsDir, QStringLiteral("tqQtCloudOcrApiKey.") + provider);
+  if (!stored.isEmpty())
+    return secretstore::unprotect(stored, cloudKeyAccount(provider));
+  const QString legacy = ocrSetting(settingsDir, "tqQtCloudOcrApiKey");
+  if (!legacy.isEmpty())
+    return secretstore::unprotect(legacy, cloudKeyAccount(provider));
+  return QString();
+}
+bool hasStoredCloudKey(const QString& settingsDir, const QString& provider) {
+  return !ocrSettingKey(settingsDir,
+                        QStringLiteral("tqQtCloudOcrApiKey.") + provider)
+              .isEmpty() ||
+         !ocrSetting(settingsDir, "tqQtCloudOcrApiKey").isEmpty();
+}
+// 端点/模型：分键优先，旧兼容键次之，预设兜底。
+QString cloudField(const QString& settingsDir, const QString& provider,
+                   const char* field, const char* preset) {
+  const QString per = ocrSettingKey(
+      settingsDir,
+      QStringLiteral("tqQtCloudOcr") + QLatin1String(field) +
+          QLatin1Char('.') + provider);
+  if (!per.isEmpty()) return per;
+  const QString legacy = ocrSetting(
+      settingsDir,
+      (QStringLiteral("tqQtCloudOcr") + QLatin1String(field))
+          .toLatin1()
+          .constData());
+  if (!legacy.isEmpty() &&
+      provider == ocrSetting(settingsDir, "tqQtCloudOcrProvider"))
+    return legacy;
+  return QString::fromUtf8(preset);
+}
+
+const char* kOcrPrompt =
+    "识别图片中的歌词文字，只输出歌词本身，不要谱面标记、和弦、"
+    "页码或解释。保留原有分行。";
+
+// 按协议组请求体；imageBase64 为图片 base64，mime 如 image/png。
+QByteArray cloudOcrBody(const QString& protocol, const QString& model,
+                        const QString& languages, const QString& mime,
+                        const QByteArray& imageBase64) {
+  using lyriccore::JsonValue;
+  JsonValue payload = JsonValue::makeObject();
+  if (protocol == QStringLiteral("openai")) {
+    payload.set("model", JsonValue(model.toStdString()));
+    JsonValue textPart = JsonValue::makeObject();
+    textPart.set("type", JsonValue("text"));
+    textPart.set("text", JsonValue(kOcrPrompt));
+    JsonValue urlObj = JsonValue::makeObject();
+    urlObj.set("url", JsonValue("data:" + mime.toStdString() + ";base64," +
+                                imageBase64.toStdString()));
+    JsonValue imagePart = JsonValue::makeObject();
+    imagePart.set("type", JsonValue("image_url"));
+    imagePart.set("image_url", urlObj);
+    JsonValue content = JsonValue::makeArray();
+    content.arrayValue.push_back(textPart);
+    content.arrayValue.push_back(imagePart);
+    JsonValue message = JsonValue::makeObject();
+    message.set("role", JsonValue("user"));
+    message.set("content", content);
+    JsonValue messages = JsonValue::makeArray();
+    messages.arrayValue.push_back(message);
+    payload.set("messages", messages);
+    payload.set("max_tokens", JsonValue(2048));
+  } else if (protocol == QStringLiteral("gemini")) {
+    JsonValue textPart = JsonValue::makeObject();
+    textPart.set("text", JsonValue(kOcrPrompt));
+    JsonValue inlineData = JsonValue::makeObject();
+    inlineData.set("mime_type", JsonValue(mime.toStdString()));
+    inlineData.set("data", JsonValue(imageBase64.toStdString()));
+    JsonValue imagePart = JsonValue::makeObject();
+    imagePart.set("inline_data", inlineData);
+    JsonValue parts = JsonValue::makeArray();
+    parts.arrayValue.push_back(textPart);
+    parts.arrayValue.push_back(imagePart);
+    JsonValue content = JsonValue::makeObject();
+    content.set("parts", parts);
+    JsonValue contents = JsonValue::makeArray();
+    contents.arrayValue.push_back(content);
+    payload.set("contents", contents);
+  } else {  // generic 通用 JSON 契约
+    payload.set("model", JsonValue(model.toStdString()));
+    payload.set("languages", JsonValue(languages.toStdString()));
+    payload.set("mime_type", JsonValue(mime.toStdString()));
+    payload.set("image_base64", JsonValue(imageBase64.toStdString()));
+  }
+  return QByteArray::fromStdString(lyriccore::stringifyJson(payload, -1));
+}
+
+// 从响应 JSON 取识别文本（generic text / OpenAI choices / Gemini
+// candidates 三形都认）；取不到返回空串。
+QString cloudOcrResponseText(const QByteArray& body) {
+  auto parsed = lyriccore::parseJson(body.toStdString());
+  if (!parsed) return QString();
+  if (const auto* t = parsed->find("text"); t && t->isString())
+    return QString::fromUtf8(t->stringValue);
+  if (const auto* choices = parsed->find("choices");
+      choices && choices->isArray() && !choices->arrayValue.empty()) {
+    const auto& first = choices->arrayValue.front();
+    if (const auto* msg = first.find("message"); msg)
+      if (const auto* c = msg->find("content"); c && c->isString())
+        return QString::fromUtf8(c->stringValue);
+    if (const auto* t = first.find("text"); t && t->isString())
+      return QString::fromUtf8(t->stringValue);
+  }
+  if (const auto* candidates = parsed->find("candidates");
+      candidates && candidates->isArray() && !candidates->arrayValue.empty()) {
+    const auto& first = candidates->arrayValue.front();
+    if (const auto* content = first.find("content"); content)
+      if (const auto* parts = content->find("parts");
+          parts && parts->isArray()) {
+        QString out;
+        for (const auto& part : parts->arrayValue)
+          if (const auto* t = part.find("text"); t && t->isString())
+            out += QString::fromUtf8(t->stringValue);
+        return out;
+      }
+  }
+  return QString();
+}
+
+// 服务端错误信息（error.message / message / error 字符串），截断防刷屏。
+QString cloudOcrErrorMessage(const QByteArray& body, const QString& apiKey) {
+  auto parsed = lyriccore::parseJson(body.toStdString());
+  QString msg;
+  if (parsed) {
+    if (const auto* e = parsed->find("error"); e) {
+      if (e->isString())
+        msg = QString::fromUtf8(e->stringValue);
+      else if (const auto* m = e->find("message"); m && m->isString())
+        msg = QString::fromUtf8(m->stringValue);
+    }
+    if (msg.isEmpty())
+      if (const auto* m = parsed->find("message"); m && m->isString())
+        msg = QString::fromUtf8(m->stringValue);
+  }
+  if (!apiKey.isEmpty()) msg.replace(apiKey, QStringLiteral("***"));
+  return msg.left(200).trimmed();
+}
 }  // namespace
+
 QString MainWindow::ocrEngineKind() const {
   return QString::fromUtf8(lyriccore::ocrEngineKindName(
       lyriccore::parseOcrEngineKind(
           ocrSetting(settingsDir_, "tqQtOcrEngine").toStdString())));
 }
+QString MainWindow::cloudOcrProvider() const {
+  const QString id = ocrSetting(settingsDir_, "tqQtCloudOcrProvider");
+  return QString::fromUtf8(cloudProviderById(id).id);
+}
 bool MainWindow::hasOcrCloudKey() const {
-  return !ocrSetting(settingsDir_, "tqQtCloudOcrApiKey").isEmpty();
+  return hasStoredCloudKey(settingsDir_, cloudOcrProvider());
 }
 bool MainWindow::saveOcrEngineSettings(const QString& kind,
                                        const QString& languages,
@@ -1006,7 +1214,14 @@ bool MainWindow::saveOcrEngineSettings(const QString& kind,
                                        const QString& paddleModelDir,
                                        const QString& cloudEndpoint,
                                        const QString& cloudModel,
-                                       const QString& cloudApiKey) {
+                                       const QString& cloudApiKey,
+                                       const QString& cloudProvider) {
+  const QString provider =
+      QString::fromUtf8(cloudProviderById(
+                            cloudProvider.trimmed().isEmpty()
+                                ? cloudOcrProvider()
+                                : cloudProvider.trimmed())
+                            .id);
   const QString dir = settingsDirOf(settingsDir_);
   QDir().mkpath(dir);
   QSettings st(ocrSettingsFile(settingsDir_), QSettings::IniFormat);
@@ -1020,22 +1235,39 @@ bool MainWindow::saveOcrEngineSettings(const QString& kind,
   st.setValue(QStringLiteral("tqQtPaddleExe"), paddleExe.trimmed());
   st.setValue(QStringLiteral("tqQtPaddleModelDir"),
               paddleModelDir.trimmed());
+  st.setValue(QStringLiteral("tqQtCloudOcrProvider"), provider);
+  // 分键（按提供方）+ 旧兼容键（当前生效值）双写。
+  st.setValue(QStringLiteral("tqQtCloudOcrEndpoint.") + provider,
+              cloudEndpoint.trimmed());
+  st.setValue(QStringLiteral("tqQtCloudOcrModel.") + provider,
+              cloudModel.trimmed());
   st.setValue(QStringLiteral("tqQtCloudOcrEndpoint"),
               cloudEndpoint.trimmed());
   st.setValue(QStringLiteral("tqQtCloudOcrModel"), cloudModel.trimmed());
-  if (!cloudApiKey.trimmed().isEmpty())
-    st.setValue(QStringLiteral("tqQtCloudOcrApiKey"),
-                cloudApiKey.trimmed());
+  const QString keyToStore =
+      !cloudApiKey.trimmed().isEmpty()
+          ? cloudApiKey.trimmed()
+          : readCloudKey(settingsDir_, provider);  // 旧明文借此迁移
+  if (!keyToStore.isEmpty()) {
+    const QString protectedKey =
+        secretstore::protect(keyToStore, cloudKeyAccount(provider));
+    st.setValue(QStringLiteral("tqQtCloudOcrApiKey.") + provider,
+                protectedKey);
+    st.setValue(QStringLiteral("tqQtCloudOcrApiKey"), protectedKey);
+  }
   st.sync();
   QFile::setPermissions(ocrSettingsFile(settingsDir_),
                         QFileDevice::ReadOwner | QFileDevice::WriteOwner);
-  showStatus(QStringLiteral("OCR 引擎设置已保存。"));
+  showStatusKey(QStringLiteral("qt.ocrSavedStatus"));
   return st.status() == QSettings::NoError;
 }
 bool MainWindow::clearOcrCloudKey() {
+  const QString provider = cloudOcrProvider();
   QSettings st(ocrSettingsFile(settingsDir_), QSettings::IniFormat);
+  st.remove(QStringLiteral("tqQtCloudOcrApiKey.") + provider);
   st.remove(QStringLiteral("tqQtCloudOcrApiKey"));
   st.sync();
+  secretstore::erase(cloudKeyAccount(provider));
   return st.status() == QSettings::NoError;
 }
 lyriccore::OcrResult MainWindow::cloudOcrTransport(
@@ -1055,25 +1287,32 @@ lyriccore::OcrResult MainWindow::cloudOcrTransport(
                        : suffix == QStringLiteral("webp")
                            ? QStringLiteral("image/webp")
                            : QStringLiteral("image/png");
-  lyriccore::JsonValue payload = lyriccore::JsonValue::makeObject();
-  payload.set("model", lyriccore::JsonValue(config.model));
-  payload.set("languages", lyriccore::JsonValue(config.languages));
-  payload.set("mime_type", lyriccore::JsonValue(mime.toStdString()));
-  payload.set("image_base64",
-              lyriccore::JsonValue(
-                  bytes.toBase64().toStdString()));
-  const QByteArray body = QByteArray::fromStdString(
-      lyriccore::stringifyJson(payload, -1));
+  const QString provider = cloudOcrProvider();
+  const QString protocol =
+      QString::fromUtf8(cloudProviderById(provider).protocol);
+  const QString model = QString::fromUtf8(config.model);
+  QString endpoint = QString::fromUtf8(config.endpoint);
+  endpoint.replace(QStringLiteral("{model}"), model);
+  const QByteArray body = cloudOcrBody(
+      protocol, model, QString::fromUtf8(config.languages), mime,
+      bytes.toBase64());
   const QString key = QString::fromUtf8(config.apiKey);
-  SyncHttpResult http = syncHttp(
-      QStringLiteral("POST"), QString::fromUtf8(config.endpoint), body, key);
+  // Gemini 原生用 x-goog-api-key 头，其余 Bearer。
+  std::map<QString, QString> headers;
+  QString bearer = key;
+  if (protocol == QStringLiteral("gemini")) {
+    headers[QStringLiteral("x-goog-api-key")] = key;
+    bearer.clear();
+  }
+  SyncHttpResult http = syncHttp(QStringLiteral("POST"), endpoint, body,
+                                 bearer, headers);
   const bool retryable =
       http.networkError || http.timeout || http.status >= 500;
   const QString backup =
       ocrSetting(settingsDir_, "tqQtCloudOcrBackupEndpoint");
   if (retryable && !backup.isEmpty() && http.status != 401 &&
       http.status != 403)
-    http = syncHttp(QStringLiteral("POST"), backup, body, key);
+    http = syncHttp(QStringLiteral("POST"), backup, body, bearer, headers);
   if (http.status == 401 || http.status == 403) {
     r.error = "云端识别密钥无效或无权限（HTTP " +
               std::to_string(http.status) +
@@ -1086,34 +1325,126 @@ lyriccore::OcrResult MainWindow::cloudOcrTransport(
               "），已改用本地快速识别。";
     return r;
   }
-  auto parsed = lyriccore::parseJson(http.body.toStdString());
-  std::string text;
-  if (parsed) {
-    if (const auto* t = parsed->find("text"); t && t->isString())
-      text = t->stringValue;
-    if (text.empty()) {
-      if (const auto* choices = parsed->find("choices");
-          choices && choices->isArray() && !choices->arrayValue.empty()) {
-        const auto& first = choices->arrayValue.front();
-        if (const auto* msg = first.find("message"); msg) {
-          if (const auto* c = msg->find("content"); c && c->isString())
-            text = c->stringValue;
-        }
-        if (text.empty()) {
-          if (const auto* t = first.find("text"); t && t->isString())
-            text = t->stringValue;
-        }
-      }
-    }
-  }
-  if (QString::fromUtf8(text).trimmed().isEmpty()) {
+  const QString text = cloudOcrResponseText(http.body);
+  if (text.trimmed().isEmpty()) {
     r.error = "云端识别没有返回歌词，已改用本地快速识别。";
     return r;
   }
   r.ok = true;
-  r.text = text;
+  r.text = text.toUtf8().toStdString();
   r.engineUsed = "cloud";
   return r;
+}
+MainWindow::CloudOcrTestResult MainWindow::testCloudOcrConnection(
+    const QString& providerId, const QString& endpointIn,
+    const QString& modelIn, const QString& apiKeyIn) {
+  CloudOcrTestResult result;
+  const auto& provider = cloudProviderById(providerId.trimmed());
+  const QString pid = QString::fromUtf8(provider.id);
+  const QString protocol = QString::fromUtf8(provider.protocol);
+  const QString endpoint = endpointIn.trimmed();
+  const QString model = modelIn.trimmed();
+  const QString key = !apiKeyIn.trimmed().isEmpty()
+                          ? apiKeyIn.trimmed()
+                          : readCloudKey(settingsDir_, pid);
+  auto render = [this](const char* keyName, const QStringList& args) {
+    QString out = uiTr(QLatin1String(keyName));
+    for (int i = 0; i < args.size(); ++i)
+      out.replace(QStringLiteral("%") + QString::number(i + 1), args[i]);
+    return out;
+  };
+  if (endpoint.isEmpty()) {
+    result.message = render("qt.ocrTestNoEndpoint", {});
+    return result;
+  }
+  if (key.isEmpty()) {
+    result.message = render("qt.ocrTestNoKey", {});
+    return result;
+  }
+  // 1x1 透明 PNG 极小测试图：真实请求、极小额度消耗。
+  static const QByteArray kTinyPngBase64 =
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8Xw8AAwMCAO+ip1sAAAAASUVORK5CYII=";
+  const QByteArray body = cloudOcrBody(
+      protocol, model, QStringLiteral("chi_sim+eng"),
+      QStringLiteral("image/png"), kTinyPngBase64);
+  QString url = endpoint;
+  url.replace(QStringLiteral("{model}"), model);
+  std::map<QString, QString> headers;
+  QString bearer = key;
+  if (protocol == QStringLiteral("gemini")) {
+    headers[QStringLiteral("x-goog-api-key")] = key;
+    bearer.clear();
+  }
+  QElapsedTimer timer;
+  timer.start();
+  const SyncHttpResult http =
+      syncHttp(QStringLiteral("POST"), url, body, bearer, headers);
+  result.latencyMs = timer.elapsed();
+  result.httpStatus = http.status;
+  // 额度信息：响应头限流余量优先，其次 body usage/quota 字段；
+  // 都没有就如实说未返回，不编造数字。
+  QStringList quotaParts;
+  for (const char* h :
+       {"x-ratelimit-remaining-requests", "x-ratelimit-limit-requests",
+        "x-ratelimit-remaining-tokens", "ratelimit-remaining",
+        "x-quota-remaining"}) {
+    const QString v = http.headers.value(QLatin1String(h));
+    if (!v.isEmpty())
+      quotaParts << QStringLiteral("%1=%2").arg(QLatin1String(h), v);
+  }
+  if (auto parsed = lyriccore::parseJson(http.body.toStdString())) {
+    if (const auto* usage = parsed->find("usage"); usage) {
+      if (const auto* total = usage->find("total_tokens");
+          total && total->isNumber())
+        quotaParts << QStringLiteral("total_tokens=%1")
+                          .arg(static_cast<qint64>(total->numberValue));
+    }
+    for (const char* field : {"quota_remaining", "remaining_quota",
+                              "remaining", "balance"}) {
+      if (const auto* v = parsed->find(field); v && v->isNumber())
+        quotaParts << QStringLiteral("%1=%2")
+                          .arg(QLatin1String(field))
+                          .arg(v->numberValue);
+    }
+  }
+  result.quota =
+      quotaParts.isEmpty()
+          ? render("qt.ocrTestQuotaUnknown", {})
+          : render("qt.ocrTestQuotaInfo", {quotaParts.join(QStringLiteral("，"))});
+  const QString serverMsg = cloudOcrErrorMessage(http.body, key);
+  const QString detail =
+      serverMsg.isEmpty() ? QString() : QStringLiteral("（") + serverMsg +
+                                            QStringLiteral("）");
+  if (http.networkError || http.timeout || http.status == 0) {
+    result.message = render("qt.ocrTestNetwork", {});
+  } else if (http.status >= 200 && http.status < 300) {
+    result.ok = true;
+    const QString text = cloudOcrResponseText(http.body);
+    result.message = render(
+        "qt.ocrTestOk",
+        {QString::number(http.status), QString::number(result.latencyMs),
+         text.trimmed().isEmpty() ? render("qt.ocrTestOkNoText", {})
+                                  : result.quota});
+    if (text.trimmed().isEmpty())
+      result.message += QStringLiteral(" ") + result.quota;
+  } else if (http.status == 401 || http.status == 403) {
+    result.message =
+        render("qt.ocrTestKeyBad", {QString::number(http.status), detail});
+  } else if (http.status == 404) {
+    result.message =
+        render("qt.ocrTestNotFound", {QString::number(http.status), detail});
+  } else if (http.status == 429) {
+    result.message =
+        render("qt.ocrTestQuota", {QString::number(http.status), detail});
+    result.message += QStringLiteral(" ") + result.quota;
+  } else if (http.status >= 500) {
+    result.message =
+        render("qt.ocrTestServer", {QString::number(http.status), detail});
+  } else {
+    result.message =
+        render("qt.ocrTestHttp", {QString::number(http.status), detail});
+  }
+  return result;
 }
 lyriccore::OcrEngineConfig MainWindow::loadOcrEngineConfig() {
   lyriccore::OcrEngineConfig cfg;
@@ -1125,12 +1456,16 @@ lyriccore::OcrEngineConfig MainWindow::loadOcrEngineConfig() {
       ocrSetting(settingsDir_, "tqQtPaddleExe").toStdString();
   cfg.paddleModelDir =
       ocrSetting(settingsDir_, "tqQtPaddleModelDir").toStdString();
+  const QString provider = cloudOcrProvider();
+  const auto& preset = cloudProviderById(provider);
   cfg.cloud.endpoint =
-      ocrSetting(settingsDir_, "tqQtCloudOcrEndpoint").toStdString();
+      cloudField(settingsDir_, provider, "Endpoint", preset.endpoint)
+          .toStdString();
   cfg.cloud.model =
-      ocrSetting(settingsDir_, "tqQtCloudOcrModel").toStdString();
+      cloudField(settingsDir_, provider, "Model", preset.model)
+          .toStdString();
   cfg.cloud.apiKey =
-      ocrSetting(settingsDir_, "tqQtCloudOcrApiKey").toStdString();
+      readCloudKey(settingsDir_, provider).toStdString();
   cfg.cloud.languages = cfg.languages;
   cfg.cloudTransport = [this](const std::string& imagePath,
                               const lyriccore::CloudOcrConfig& c) {
@@ -1150,104 +1485,172 @@ QString MainWindow::pdfRendererStatusText() const {
 QDialog* MainWindow::createOcrEngineDialog() {
   auto* dialog = new QDialog(this);
   dialog->setObjectName(QStringLiteral("ocrEngineDialog"));
-  dialog->setWindowTitle(QStringLiteral("OCR 引擎设置"));
+  dialog->setWindowTitle(uiTr(QStringLiteral("qt.ocrEngineTitle")));
   dialog->setModal(true);
   auto* layout = new QVBoxLayout(dialog);
-  auto* note = new QLabel(
-      QStringLiteral(
-          "默认快速识别（tesseract，随包简体中文+英文，本地运行）。"
-          "增强识别（PaddleOCR）本地运行，须随包或自备 paddle_ocr "
-          "程序与模型；云端识别只在手动选时上传图片。"
-          "所选引擎找不到或未配置时自动改用快速识别并提示。"),
-      dialog);
+  auto* note = new QLabel(uiTr(QStringLiteral("qt.ocrEngineNote")), dialog);
   note->setWordWrap(true);
   layout->addWidget(note);
   auto* form = new QFormLayout();
   auto* kindCombo = new QComboBox(dialog);
   kindCombo->setObjectName(QStringLiteral("ocrEngineCombo"));
-  kindCombo->addItem(QStringLiteral("快速识别 · tesseract（默认）"),
+  kindCombo->addItem(uiTr(QStringLiteral("qt.ocrEngineFast")),
                      QStringLiteral("tesseract"));
-  kindCombo->addItem(QStringLiteral("增强识别 · PaddleOCR（本地）"),
+  kindCombo->addItem(uiTr(QStringLiteral("qt.ocrEnginePaddle")),
                      QStringLiteral("paddle"));
-  kindCombo->addItem(QStringLiteral("云端识别（上传图片）"),
+  kindCombo->addItem(uiTr(QStringLiteral("qt.ocrEngineCloud")),
                      QStringLiteral("cloud"));
   kindCombo->setCurrentIndex(
       std::max(0, kindCombo->findData(ocrEngineKind())));
-  form->addRow(QStringLiteral("识别引擎"), kindCombo);
+  form->addRow(uiTr(QStringLiteral("qt.ocrEngineLabel")), kindCombo);
   auto* langsEdit = new QLineEdit(dialog);
   langsEdit->setObjectName(QStringLiteral("ocrLanguagesEdit"));
   const QString langs = ocrSetting(settingsDir_, "tqQtOcrLanguages");
   langsEdit->setText(langs.isEmpty() ? QStringLiteral("chi_sim+eng")
                                      : langs);
   langsEdit->setPlaceholderText(
-      QStringLiteral("如 chi_sim+eng；其它语言先在「OCR 语言包」下载"));
-  form->addRow(QStringLiteral("识别语言"), langsEdit);
+      uiTr(QStringLiteral("qt.ocrLanguagesPh")));
+  form->addRow(uiTr(QStringLiteral("qt.ocrLanguagesLabel")), langsEdit);
   auto* paddleExeEdit = new QLineEdit(dialog);
   paddleExeEdit->setObjectName(QStringLiteral("ocrPaddleExeEdit"));
   paddleExeEdit->setText(ocrSetting(settingsDir_, "tqQtPaddleExe"));
   paddleExeEdit->setPlaceholderText(
-      QStringLiteral("留空用随包 ocr/paddle 或 PATH 的 paddle_ocr"));
-  form->addRow(QStringLiteral("Paddle 程序"), paddleExeEdit);
+      uiTr(QStringLiteral("qt.ocrPaddleExePh")));
+  form->addRow(uiTr(QStringLiteral("qt.ocrPaddleExeLabel")), paddleExeEdit);
   auto* paddleModelEdit = new QLineEdit(dialog);
   paddleModelEdit->setObjectName(QStringLiteral("ocrPaddleModelEdit"));
   paddleModelEdit->setText(
       ocrSetting(settingsDir_, "tqQtPaddleModelDir"));
   paddleModelEdit->setPlaceholderText(
-      QStringLiteral("留空用随包 ocr/paddle/models"));
-  form->addRow(QStringLiteral("Paddle 模型目录"), paddleModelEdit);
+      uiTr(QStringLiteral("qt.ocrPaddleModelPh")));
+  form->addRow(uiTr(QStringLiteral("qt.ocrPaddleModelLabel")),
+               paddleModelEdit);
+  // ---- 云端区：教程 + 提供方/端点/模型/密钥 + 连接测试 ----
+  auto* cloudTutorial =
+      new QLabel(uiTr(QStringLiteral("qt.ocrCloudTutorial")), dialog);
+  cloudTutorial->setObjectName(QStringLiteral("ocrCloudTutorial"));
+  cloudTutorial->setWordWrap(true);
+  layout->addLayout(form);
+  layout->addWidget(cloudTutorial);
+  auto* cloudForm = new QFormLayout();
+  auto* providerCombo = new QComboBox(dialog);
+  providerCombo->setObjectName(QStringLiteral("ocrCloudProviderCombo"));
+  for (const auto& p : kCloudOcrProviders) {
+    const QString name =
+        p.id == std::string("custom")
+            ? uiTr(QStringLiteral("qt.ocrCloudCustom"))
+            : QString::fromUtf8(p.name);
+    providerCombo->addItem(name, QString::fromUtf8(p.id));
+  }
+  providerCombo->setCurrentIndex(
+      std::max(0, providerCombo->findData(cloudOcrProvider())));
+  cloudForm->addRow(uiTr(QStringLiteral("qt.ocrCloudProviderLabel")),
+                    providerCombo);
   auto* cloudEndpointEdit = new QLineEdit(dialog);
   cloudEndpointEdit->setObjectName(QStringLiteral("ocrCloudEndpointEdit"));
-  cloudEndpointEdit->setText(
-      ocrSetting(settingsDir_, "tqQtCloudOcrEndpoint"));
   cloudEndpointEdit->setPlaceholderText(
-      QStringLiteral("https://…（POST，Bearer 密钥，JSON 契约见说明）"));
-  form->addRow(QStringLiteral("云端端点"), cloudEndpointEdit);
+      uiTr(QStringLiteral("qt.ocrCloudEndpointPh")));
+  cloudForm->addRow(uiTr(QStringLiteral("qt.ocrCloudEndpointLabel")),
+                    cloudEndpointEdit);
   auto* cloudModelEdit = new QLineEdit(dialog);
   cloudModelEdit->setObjectName(QStringLiteral("ocrCloudModelEdit"));
-  cloudModelEdit->setText(ocrSetting(settingsDir_, "tqQtCloudOcrModel"));
-  form->addRow(QStringLiteral("云端模型"), cloudModelEdit);
+  cloudModelEdit->setPlaceholderText(
+      uiTr(QStringLiteral("qt.ocrCloudModelPh")));
+  cloudForm->addRow(uiTr(QStringLiteral("qt.ocrCloudModelLabel")),
+                    cloudModelEdit);
   auto* cloudKeyEdit = new QLineEdit(dialog);
   cloudKeyEdit->setObjectName(QStringLiteral("ocrCloudKeyEdit"));
   cloudKeyEdit->setEchoMode(QLineEdit::Password);
-  cloudKeyEdit->setPlaceholderText(
-      hasOcrCloudKey() ? QStringLiteral("密钥已保存，留空不改")
-                       : QStringLiteral("云端密钥（只存本机，不回显）"));
-  form->addRow(QStringLiteral("云端密钥"), cloudKeyEdit);
-  layout->addLayout(form);
+  cloudForm->addRow(uiTr(QStringLiteral("qt.ocrCloudKeyLabel")),
+                    cloudKeyEdit);
+  layout->addLayout(cloudForm);
+  // 切换提供方：端点/模型填该提供方已保存值或预设，密钥框清空并按
+  // 该提供方有无已保存密钥换占位（不回显）。
+  auto fillProvider = [this, providerCombo, cloudEndpointEdit,
+                       cloudModelEdit, cloudKeyEdit] {
+    const QString pid = providerCombo->currentData().toString();
+    const auto& preset = cloudProviderById(pid);
+    cloudEndpointEdit->setText(
+        cloudField(settingsDir_, pid, "Endpoint", preset.endpoint));
+    cloudModelEdit->setText(
+        cloudField(settingsDir_, pid, "Model", preset.model));
+    cloudKeyEdit->clear();
+    cloudKeyEdit->setPlaceholderText(
+        hasStoredCloudKey(settingsDir_, pid)
+            ? uiTr(QStringLiteral("qt.ocrCloudKeySavedPh"))
+            : uiTr(QStringLiteral("qt.ocrCloudKeyPh")));
+  };
+  fillProvider();
+  connect(providerCombo, &QComboBox::currentIndexChanged, dialog,
+          [fillProvider](int) { fillProvider(); });
+  auto* testStatus =
+      new QLabel(uiTr(QStringLiteral("qt.ocrCloudTestIdle")), dialog);
+  testStatus->setObjectName(QStringLiteral("ocrCloudTestStatus"));
+  testStatus->setWordWrap(true);
+  layout->addWidget(testStatus);
   auto* status = new QLabel(pdfRendererStatusText(), dialog);
   status->setObjectName(QStringLiteral("ocrPdfRendererStatus"));
   status->setWordWrap(true);
   layout->addWidget(status);
   auto* row = new QHBoxLayout();
-  auto* saveBtn = new QPushButton(QStringLiteral("保存"), dialog);
+  auto* testBtn = new QPushButton(uiTr(QStringLiteral("qt.ocrCloudTestBtn")),
+                                  dialog);
+  testBtn->setObjectName(QStringLiteral("ocrCloudTestBtn"));
+  connect(testBtn, &QPushButton::clicked, this,
+          [this, providerCombo, cloudEndpointEdit, cloudModelEdit,
+           cloudKeyEdit, testStatus, testBtn] {
+            testBtn->setEnabled(false);
+            testStatus->setText(
+                uiTr(QStringLiteral("qt.ocrCloudTestRunning")));
+            testStatus->repaint();
+            const CloudOcrTestResult r = testCloudOcrConnection(
+                providerCombo->currentData().toString(),
+                cloudEndpointEdit->text(), cloudModelEdit->text(),
+                cloudKeyEdit->text());
+            testStatus->setText(r.message);
+            testBtn->setEnabled(true);
+          });
+  row->addWidget(testBtn);
+  auto* saveBtn = new QPushButton(uiTr(QStringLiteral("qt.ocrSaveBtn")),
+                                  dialog);
   saveBtn->setObjectName(QStringLiteral("ocrEngineSaveBtn"));
   connect(saveBtn, &QPushButton::clicked, this,
           [this, dialog, kindCombo, langsEdit, paddleExeEdit,
-           paddleModelEdit, cloudEndpointEdit, cloudModelEdit,
-           cloudKeyEdit] {
+           paddleModelEdit, providerCombo, cloudEndpointEdit,
+           cloudModelEdit, cloudKeyEdit] {
             saveOcrEngineSettings(
                 kindCombo->currentData().toString(), langsEdit->text(),
                 paddleExeEdit->text(), paddleModelEdit->text(),
                 cloudEndpointEdit->text(), cloudModelEdit->text(),
-                cloudKeyEdit->text());
+                cloudKeyEdit->text(),
+                providerCombo->currentData().toString());
             cloudKeyEdit->clear();
             dialog->accept();
           });
   row->addWidget(saveBtn);
   auto* clearKeyBtn =
-      new QPushButton(QStringLiteral("清除云端密钥"), dialog);
+      new QPushButton(uiTr(QStringLiteral("qt.ocrClearKeyBtn")), dialog);
   clearKeyBtn->setObjectName(QStringLiteral("ocrCloudClearKeyBtn"));
-  connect(clearKeyBtn, &QPushButton::clicked, this, [this, cloudKeyEdit] {
-    clearOcrCloudKey();
-    cloudKeyEdit->clear();
-    showStatus(QStringLiteral("云端密钥已清除。"));
-  });
+  connect(clearKeyBtn, &QPushButton::clicked, this,
+          [this, providerCombo, cloudKeyEdit, fillProvider] {
+            // 先切到所选提供方口径再清（clear 按当前保存的提供方）。
+            QSettings st(ocrSettingsFile(settingsDir_),
+                         QSettings::IniFormat);
+            st.setValue(QStringLiteral("tqQtCloudOcrProvider"),
+                        providerCombo->currentData().toString());
+            st.sync();
+            clearOcrCloudKey();
+            cloudKeyEdit->clear();
+            fillProvider();
+            showStatusKey(QStringLiteral("qt.ocrKeyClearedStatus"));
+          });
   row->addWidget(clearKeyBtn);
-  auto* closeBtn = new QPushButton(QStringLiteral("关闭"), dialog);
+  auto* closeBtn = new QPushButton(uiTr(QStringLiteral("qt.closeBtn")),
+                                   dialog);
   connect(closeBtn, &QPushButton::clicked, dialog, &QDialog::reject);
   row->addWidget(closeBtn);
   layout->addLayout(row);
-  dialog->resize(560, 460);
+  dialog->resize(600, 620);
   return dialog;
 }
 

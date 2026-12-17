@@ -32,13 +32,26 @@ env:
   OCR_LIBTIFF_VERSION: "4.7.0"
   OCR_LIBWEBP_VERSION: "1.4.0"
   OCR_TESSDATA_COMMIT: "87416418657359cb625c412a48b6e1d6d41c29bd"
-  # 扫描 PDF 渲染工具 pdftoppm（Poppler）随包钉版：预构建包来源定案后
-  # 在此填版本+来源，CI 用 tools/ci/stage_pdf_renderer.py --src <解压目录>
-  # --dest ocr 暂存（须在 CMake configure 之前，与 ocr/ 生成同序）。
-  # 未定案前为空：不随包，运行时走系统 PATH 的 pdftoppm，皆无明确降级
-  # 报错；包校验步对缺失只警告、在包内则断言许可证齐全。
-  PDF_RENDERER_VERSION: ""
-  PDF_RENDERER_SOURCE: ""
+  # 扫描 PDF 渲染工具 pdftoppm（Poppler）随包钉版（1.1.0 定案）：
+  # Win 用 oschwartz10612/poppler-windows 预构建（fetch_pdf_renderer.py
+  # sha256 校验+DLL 闭包剪枝）；Mac 同版本源码静态 universal 构建
+  # （build_pdf_renderer_macos.sh）。包校验硬断言随包+许可证。
+  PDF_RENDERER_VERSION: "24.08.0"
+  PDF_RENDERER_WIN_SHA256: "58a6f9ae269756231d2f9aa6cba39d75fec6deacaf3c4a50683383b5f3d5a527"
+  PDF_RENDERER_SRC_SHA256: "97453fbddf0c9a9eafa0ea45ac710d3d49bcf23a62e864585385d3c0b4403174"
+  FREETYPE_VERSION: "2.13.3"
+  FREETYPE_SHA256: "0550350666d427c74daeb85d5ac7bb353acba5f76956395995311a9c6f063289"
+  # 增强识别 PaddleOCR 随包钉版（1.1.0）：PP-OCRv4 mobile 官方权重
+  # 的 RapidOCR ONNX 转换版 + ONNX Runtime，自研 paddle_ocr CLI 离线
+  # 推理（非完整 PaddlePaddle 运行时，如实说明见 fetch_paddle_ocr.py）。
+  # 模型/运行时/stb_image 全部 sha256 校验，改版同步改哈希。
+  ORT_VERSION: "1.20.1"
+  ORT_WIN_SHA256: "78d447051e48bd2e1e778bba378bec4ece11191c9e538cf7b2c4a4565e8f5581"
+  ORT_OSX_SHA256: "da4349e01a7e997f5034563183c7183d069caadc1d95f499b560961787813efd"
+  PADDLE_DET_SHA256: "d2a7720d45a54257208b1e13e36a8479894cb74155a5efe29462512d42f49da9"
+  PADDLE_REC_SHA256: "48fc40f24f6d2a207a2b1091d3437eb3cc3eb6b676dc3ef9c37384005483683b"
+  PADDLE_KEYS_SHA256: "28b2362ad4ab2dc38769aa72feb535e3a9ddb3fd2a7585a05920e6393b1dc7f7"
+  STB_IMAGE_SHA256: "dfc2aadda6295f67f677587773f25e5bf8c8ad427ed0db7c518525c91e72e020"
 
 jobs:
   windows:
@@ -54,7 +67,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ocr
-          key: windows-ocr-v1-${{ hashFiles('tools/ci/build_ocr_windows.ps1', 'tools/ci/pe_deps.py', 'tools/ci/fetch_ocr_data.py', '.github/workflows/build.yml') }}
+          key: windows-ocr-v2-${{ hashFiles('tools/ci/build_ocr_windows.ps1', 'tools/ci/pe_deps.py', 'tools/ci/fetch_ocr_data.py', 'tools/ci/fetch_paddle_ocr.py', 'tools/ci/build_paddle_windows.ps1', 'tools/ci/paddle_ocr.cpp', 'tools/ci/fetch_pdf_renderer.py', '.github/workflows/build.yml') }}
 
       # 官方 tesseract 安装包解压取 tesseract.exe + 同目录 DLL
       # （7z 优先，静默安装兜底，见脚本注释）。
@@ -68,6 +81,21 @@ jobs:
         shell: pwsh
         run: |
           python tools/ci/fetch_ocr_data.py --dest ocr
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      # 增强识别随包：PP-OCRv4 ONNX 模型 + ONNX Runtime + 自研
+      # paddle_ocr.exe（离线可用，模型 sha256 校验）。
+      - name: Build bundled PaddleOCR (ONNX, offline)
+        if: steps.ocr-cache.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: ./tools/ci/build_paddle_windows.ps1
+
+      # 扫描 PDF 渲染随包：Poppler pdftoppm 预构建（sha256 校验）。
+      - name: Fetch bundled pdftoppm (Poppler, pinned)
+        if: steps.ocr-cache.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: |
+          python tools/ci/fetch_pdf_renderer.py --dest ocr --work "$env:RUNNER_TEMP\pdf-win"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Smoke bundled OCR (version / langs / OCR HELLO)
@@ -88,6 +116,23 @@ jobs:
           Write-Host "OCR smoke output: $out"
           if (($out -replace '\s', '').ToUpper() -notmatch 'HELLO') {
             throw "OCR smoke did not read HELLO"
+          }
+          # Paddle 随包冒烟：真模型离线读 HELLO（本地已验同图可读）
+          & .\ocr\paddle\paddle_ocr.exe --version
+          if ($LASTEXITCODE -ne 0) { throw "paddle_ocr --version failed" }
+          $pout = & .\ocr\paddle\paddle_ocr.exe --image "$env:RUNNER_TEMP\ocr-smoke.pgm" --model-dir ocr\paddle\models --lang chi_sim+eng | Out-String
+          Write-Host "paddle OCR smoke output: $pout"
+          if ($LASTEXITCODE -ne 0) { throw "paddle_ocr recognize failed" }
+          if (($pout -replace '\s', '').ToUpper() -notmatch 'HELLO') {
+            throw "paddle OCR smoke did not read HELLO"
+          }
+          # pdftoppm 随包冒烟：渲染烟雾 PDF 出 PNG
+          python tools/ci/make_pdf_smoke.py "$env:RUNNER_TEMP\smoke.pdf"
+          if ($LASTEXITCODE -ne 0) { throw "make_pdf_smoke failed" }
+          & .\ocr\pdftoppm.exe -png -r 100 "$env:RUNNER_TEMP\smoke.pdf" "$env:RUNNER_TEMP\smoke-page"
+          if ($LASTEXITCODE -ne 0) { throw "pdftoppm render failed" }
+          if (-not (Test-Path "$env:RUNNER_TEMP\smoke-page-1.png")) {
+            throw "pdftoppm produced no PNG"
           }
           $ocrBytes = (Get-ChildItem ocr -Recurse -File | Measure-Object Length -Sum).Sum
           Write-Host "ocr/ total: $ocrBytes B"
@@ -167,18 +212,29 @@ jobs:
               print(f"  {d.filename}: {d.file_size} B")
           if not dlls:
               print("::warning::no ocr/*.dll in zip (static tesseract build?)")
-          # pdftoppm 随包可选：入包则许可证必须同在，缺失只警告降级
+          # pdftoppm 随包硬断言（1.1.0 起必须随包+许可证）
           pdf_hits = [i for i in infos
                       if i.filename.endswith("/ocr/pdftoppm.exe")]
-          if pdf_hits:
-              assert pdf_hits[0].file_size > 0, "empty ocr/pdftoppm.exe"
-              assert any(n.endswith("/ocr/LICENSE-poppler.txt")
-                         for n in names), "pdftoppm bundled without license"
-              print(f"pdf renderer ok {pdf_hits[0].filename}: "
-                    f"{pdf_hits[0].file_size} B")
-          else:
-              print("::warning::pdftoppm not bundled; scanned PDF falls "
-                    "back to system PATH pdftoppm")
+          assert pdf_hits, "pdftoppm not bundled in zip"
+          assert pdf_hits[0].file_size > 0, "empty ocr/pdftoppm.exe"
+          assert any(n.endswith("/ocr/LICENSE-poppler.txt")
+                     for n in names), "pdftoppm bundled without license"
+          print(f"pdf renderer ok {pdf_hits[0].filename}: "
+                f"{pdf_hits[0].file_size} B")
+          # Paddle 随包硬断言：exe + ORT DLL + 三模型件 + 许可证
+          paddle_required = ["/ocr/paddle/paddle_ocr.exe",
+                             "/ocr/paddle/onnxruntime.dll",
+                             "/ocr/paddle/models/ch_PP-OCRv4_det_infer.onnx",
+                             "/ocr/paddle/models/ch_PP-OCRv4_rec_infer.onnx",
+                             "/ocr/paddle/models/ppocr_keys_v1.txt",
+                             "/ocr/LICENSE-paddleocr.txt",
+                             "/ocr/LICENSE-rapidocr.txt",
+                             "/ocr/LICENSE-onnxruntime.txt"]
+          for suffix in paddle_required:
+              hits = [i for i in infos if i.filename.endswith(suffix)]
+              assert hits, f"missing Paddle file in zip: {suffix}"
+              assert hits[0].file_size > 0, f"empty Paddle file: {suffix}"
+              print(f"paddle ok {hits[0].filename}: {hits[0].file_size} B")
           ocr_bytes = sum(i.file_size for i in infos if "/ocr/" in i.filename)
           assert ocr_bytes > 0, "ocr/ empty in zip"
           forbidden = ["/.qt/", "/.sysroot/", "/.aqt-tools/", "/build/", "/build-qt/",
@@ -216,6 +272,19 @@ jobs:
           if (($out -replace '\s', '').ToUpper() -notmatch 'HELLO') {
             throw "packaged OCR smoke did not read HELLO"
           }
+          # 包内 paddle + pdftoppm 副本同样真跑（证明 DLL/模型入包齐全）
+          $paddleExe = Join-Path $ocrDir "paddle\paddle_ocr.exe"
+          $pout = & $paddleExe --image "$env:RUNNER_TEMP\ocr-smoke.pgm" --model-dir (Join-Path $ocrDir "paddle\models") --lang chi_sim+eng | Out-String
+          Write-Host "packaged paddle OCR smoke output: $pout"
+          if ($LASTEXITCODE -ne 0) { throw "packaged paddle_ocr failed" }
+          if (($pout -replace '\s', '').ToUpper() -notmatch 'HELLO') {
+            throw "packaged paddle OCR smoke did not read HELLO"
+          }
+          & (Join-Path $ocrDir "pdftoppm.exe") -png -r 100 "$env:RUNNER_TEMP\smoke.pdf" "$env:RUNNER_TEMP\pkg-page"
+          if ($LASTEXITCODE -ne 0) { throw "packaged pdftoppm failed" }
+          if (-not (Test-Path "$env:RUNNER_TEMP\pkg-page-1.png")) {
+            throw "packaged pdftoppm produced no PNG"
+          }
 
       - name: Upload artifacts
         uses: actions/upload-artifact@v4
@@ -231,7 +300,7 @@ jobs:
   macos:
     name: macOS universal (.app zip, unsigned)
     runs-on: macos-15  # macos-latest 新 SDK 已移除 AGL framework，Qt 6.8.3 链接失败（CI 实证）
-    timeout-minutes: 60
+    timeout-minutes: 90  # 1.1.0 起多 poppler 双架构源码构建
     steps:
       - uses: actions/checkout@v4
 
@@ -242,7 +311,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ocr
-          key: macos-ocr-v1-${{ hashFiles('tools/ci/build_ocr_macos.sh', 'tools/ci/fetch_ocr_data.py', '.github/workflows/build.yml') }}
+          key: macos-ocr-v2-${{ hashFiles('tools/ci/build_ocr_macos.sh', 'tools/ci/fetch_ocr_data.py', 'tools/ci/fetch_paddle_ocr.py', 'tools/ci/build_paddle_macos.sh', 'tools/ci/paddle_ocr.cpp', 'tools/ci/build_pdf_renderer_macos.sh', '.github/workflows/build.yml') }}
 
       # Homebrew bottle 是 arm64-only，喂不了 universal 包里的 Intel
       # 切片；改为钉版源码逐架构静态构建 + lipo（见脚本注释）。
@@ -253,6 +322,17 @@ jobs:
       - name: Fetch tessdata + OCR licenses (pinned)
         if: steps.ocr-cache.outputs.cache-hit != 'true'
         run: python3 tools/ci/fetch_ocr_data.py --dest ocr
+
+      # 增强识别随包：PP-OCRv4 ONNX 模型 + ONNX Runtime universal
+      # + 自研 paddle_ocr universal（离线可用，sha256 校验）。
+      - name: Build bundled PaddleOCR (ONNX, offline, universal)
+        if: steps.ocr-cache.outputs.cache-hit != 'true'
+        run: bash tools/ci/build_paddle_macos.sh
+
+      # 扫描 PDF 渲染随包：Poppler pdftoppm 源码静态 universal。
+      - name: Build bundled pdftoppm (Poppler, static universal)
+        if: steps.ocr-cache.outputs.cache-hit != 'true'
+        run: bash tools/ci/build_pdf_renderer_macos.sh
 
       - name: Smoke bundled OCR (archs / version / langs / OCR HELLO)
         run: |
@@ -271,6 +351,26 @@ jobs:
           echo "OCR smoke output: $out"
           normalized="$(printf '%s' "$out" | tr -d '[:space:]' | tr '[:lower:]' '[:upper:]')"
           case "$normalized" in *HELLO*) ;; *) echo "OCR smoke did not read HELLO"; exit 1;; esac
+          # Paddle 随包冒烟：双架构 + 真模型离线读 HELLO
+          test -x ocr/bin/paddle_ocr
+          parch="$(lipo -archs ocr/bin/paddle_ocr)"
+          echo "paddle_ocr archs: $parch"
+          case "$parch" in *arm64*) ;; *) echo "paddle missing arm64"; exit 1;; esac
+          case "$parch" in *x86_64*) ;; *) echo "paddle missing x86_64"; exit 1;; esac
+          ocr/bin/paddle_ocr --version
+          pout="$(ocr/bin/paddle_ocr --image "$RUNNER_TEMP/ocr-smoke.pgm" --model-dir ocr/paddle/models --lang chi_sim+eng)"
+          echo "paddle OCR smoke output: $pout"
+          pnorm="$(printf '%s' "$pout" | tr -d '[:space:]' | tr '[:lower:]' '[:upper:]')"
+          case "$pnorm" in *HELLO*) ;; *) echo "paddle OCR smoke did not read HELLO"; exit 1;; esac
+          # pdftoppm 随包冒烟：双架构 + 渲染烟雾 PDF 出 PNG
+          test -x ocr/bin/pdftoppm
+          darch="$(lipo -archs ocr/bin/pdftoppm)"
+          echo "pdftoppm archs: $darch"
+          case "$darch" in *arm64*) ;; *) echo "pdftoppm missing arm64"; exit 1;; esac
+          case "$darch" in *x86_64*) ;; *) echo "pdftoppm missing x86_64"; exit 1;; esac
+          python3 tools/ci/make_pdf_smoke.py "$RUNNER_TEMP/smoke.pdf"
+          ocr/bin/pdftoppm -png -r 100 "$RUNNER_TEMP/smoke.pdf" "$RUNNER_TEMP/smoke-page"
+          test -f "$RUNNER_TEMP/smoke-page-1.png"
           du -sh ocr
           find ocr -type f -exec ls -lh {} +
 
@@ -348,18 +448,37 @@ jobs:
           assert mode & 0o111, "ocr/bin/tesseract lost exec bit in zip"
           pdf_hits = [i for i in infos if i.filename.endswith(
               "/Contents/Resources/ocr/bin/pdftoppm")]
-          if pdf_hits:
-              assert pdf_hits[0].file_size > 0, "empty ocr/bin/pdftoppm"
-              assert (pdf_hits[0].external_attr >> 16) & 0o111, \
-                  "ocr/bin/pdftoppm lost exec bit in zip"
-              assert any(n.endswith(
-                  "/Contents/Resources/ocr/LICENSE-poppler.txt")
-                  for n in names), "pdftoppm bundled without license"
-              print(f"pdf renderer ok {pdf_hits[0].filename}: "
-                    f"{pdf_hits[0].file_size} B")
-          else:
-              print("::warning::pdftoppm not bundled; scanned PDF falls "
-                    "back to system PATH pdftoppm")
+          assert pdf_hits, "pdftoppm not bundled in zip"
+          assert pdf_hits[0].file_size > 0, "empty ocr/bin/pdftoppm"
+          assert (pdf_hits[0].external_attr >> 16) & 0o111, \
+              "ocr/bin/pdftoppm lost exec bit in zip"
+          assert any(n.endswith(
+              "/Contents/Resources/ocr/LICENSE-poppler.txt")
+              for n in names), "pdftoppm bundled without license"
+          print(f"pdf renderer ok {pdf_hits[0].filename}: "
+                f"{pdf_hits[0].file_size} B")
+          # Paddle 随包硬断言：exe 执行位 + ORT dylib + 三模型件 + 许可证
+          paddle_required = [
+              "/Contents/Resources/ocr/bin/paddle_ocr",
+              "/Contents/Resources/ocr/paddle/models/ch_PP-OCRv4_det_infer.onnx",
+              "/Contents/Resources/ocr/paddle/models/ch_PP-OCRv4_rec_infer.onnx",
+              "/Contents/Resources/ocr/paddle/models/ppocr_keys_v1.txt",
+              "/Contents/Resources/ocr/LICENSE-paddleocr.txt",
+              "/Contents/Resources/ocr/LICENSE-rapidocr.txt",
+              "/Contents/Resources/ocr/LICENSE-onnxruntime.txt"]
+          for suffix in paddle_required:
+              hits = [i for i in infos if i.filename.endswith(suffix)]
+              assert hits, f"missing Paddle file in zip: {suffix}"
+              assert hits[0].file_size > 0, f"empty Paddle file: {suffix}"
+              print(f"paddle ok {hits[0].filename}: {hits[0].file_size} B")
+          pexe = [i for i in infos if i.filename.endswith(
+              "/Contents/Resources/ocr/bin/paddle_ocr")][0]
+          assert (pexe.external_attr >> 16) & 0o111, \
+              "ocr/bin/paddle_ocr lost exec bit in zip"
+          ort = [i for i in infos if "/Contents/Resources/ocr/lib/libonnxruntime" in i.filename
+                 and i.filename.endswith(".dylib") and i.file_size > 1000000]
+          assert ort, "libonnxruntime dylib missing/small in zip"
+          print(f"onnxruntime ok {ort[0].filename}: {ort[0].file_size} B")
           ocr_bytes = sum(i.file_size for i in infos
                           if "/Contents/Resources/ocr/" in i.filename)
           assert ocr_bytes > 0, "ocr/ empty in zip"
@@ -406,6 +525,27 @@ jobs:
           echo "packaged OCR smoke output: $out"
           normalized="$(printf '%s' "$out" | tr -d '[:space:]' | tr '[:lower:]' '[:upper:]')"
           case "$normalized" in *HELLO*) ;; *) echo "packaged OCR smoke did not read HELLO"; exit 1;; esac
+          # 包内 paddle + pdftoppm 副本真跑 + 签名/架构校验
+          paddle="$app/Contents/Resources/ocr/bin/paddle_ocr"
+          test -x "$paddle"
+          parch="$(lipo -archs "$paddle")"
+          echo "packaged paddle_ocr archs: $parch"
+          case "$parch" in *arm64*) ;; *) echo "packaged paddle missing arm64"; exit 1;; esac
+          case "$parch" in *x86_64*) ;; *) echo "packaged paddle missing x86_64"; exit 1;; esac
+          codesign --verify --verbose "$paddle"
+          pout="$("$paddle" --image "$RUNNER_TEMP/ocr-smoke.pgm" --model-dir "$app/Contents/Resources/ocr/paddle/models" --lang chi_sim+eng)"
+          echo "packaged paddle OCR smoke output: $pout"
+          pnorm="$(printf '%s' "$pout" | tr -d '[:space:]' | tr '[:lower:]' '[:upper:]')"
+          case "$pnorm" in *HELLO*) ;; *) echo "packaged paddle OCR did not read HELLO"; exit 1;; esac
+          pdftoppm="$app/Contents/Resources/ocr/bin/pdftoppm"
+          test -x "$pdftoppm"
+          darch="$(lipo -archs "$pdftoppm")"
+          echo "packaged pdftoppm archs: $darch"
+          case "$darch" in *arm64*) ;; *) echo "packaged pdftoppm missing arm64"; exit 1;; esac
+          case "$darch" in *x86_64*) ;; *) echo "packaged pdftoppm missing x86_64"; exit 1;; esac
+          codesign --verify --verbose "$pdftoppm"
+          "$pdftoppm" -png -r 100 "$RUNNER_TEMP/smoke.pdf" "$RUNNER_TEMP/pkg-page"
+          test -f "$RUNNER_TEMP/pkg-page-1.png"
           du -sh "$app/Contents/Resources/ocr" "$app"
 
       - name: Upload artifacts

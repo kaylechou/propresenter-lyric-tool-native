@@ -8,6 +8,8 @@ This walks the import table (normal + delay-load) of tesseract.exe
 and, recursively, of each kept DLL present in the same directory,
 then deletes DLLs outside the closure. System DLLs (not in dir)
 are ignored. Usage: pe_deps.py <ocr-dir> [--dry-run]
+       [--roots tesseract.exe,pdftoppm.exe]  (default tesseract.exe;
+       pass every exe sharing the dir or their DLLs get pruned)
 """
 import os
 import struct
@@ -67,9 +69,13 @@ def imports_of(path):
 def main():
     ocr = sys.argv[1]
     dry = "--dry-run" in sys.argv
+    roots = ["tesseract.exe"]
+    for i, arg in enumerate(sys.argv):
+        if arg == "--roots" and i + 1 < len(sys.argv):
+            roots = [r for r in sys.argv[i + 1].split(",") if r]
     files = {n.lower(): n for n in os.listdir(ocr)
              if n.lower().endswith(".dll")}
-    keep, queue = set(), ["tesseract.exe"]
+    keep, queue = set(), list(roots)
     seen = set()
     while queue:
         cur = queue.pop()

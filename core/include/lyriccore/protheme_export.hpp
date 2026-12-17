@@ -36,13 +36,22 @@ struct ProThemeEffectiveStyle {
 //   背景透明；\cb3 后分隔空格；fs=字号*2、paperw=框宽*20）。
 //   注：Electron 版 prothemeRtf 不写 \cb3/描边色表且 paperw=画布宽*20，
 //   core 版按三坑规则统一，未真机验两者差异。
-// - 其余 13 张 slide 中性默认（Arial 44 白色居中、无描边无阴影），
-//   文本为 slide 名。15 张 slide 名照 PROTHEME_SLIDE_NAMES 顺序。
+// - 其余 13 张 slide（1.1.0 详细化）：基准层仍中性默认（Arial 44 白色
+//   居中、无描边无阴影，tools/verify_protheme.py 契约不变），生效层
+//   RTF 为多段示例 run——首行 slide 名，其后逐行示例（主题字体、
+//   theme.size 派生字号、粗斜、段落色板/拼音金/译文浅蓝），覆盖
+//   歌名页、拼音、译文、装饰（横线/四角）与全部段落：前奏/主歌/
+//   预副歌/副歌/后副歌/桥段/Rap/间奏/结尾（List 页为段落索引）。
+//   RTF 行间为反斜杠+换行（照真实 .proTheme 样件）。15 张 slide 名
+//   照 PROTHEME_SLIDE_NAMES 顺序，不增删不改名。
 // - 所有文本元素 scale_behavior=1（展开以适应文本）、vertical=1、
 //   info=3、text_scroller 照 Electron 样本值（rate 0.5/repeat/0.0617…）。
-// - 歌词框 (150,487,1620,106)、歌名框 (150,300,1620,300) 为 1920x1080
-//   基准，按 canvasW/1920、canvasH/1080 缩放（Electron 中性 slide 框
-//   未缩放，core 版统一缩放）；Slide.size 写画布尺寸。
+// - 框为 1920x1080 基准、按 canvasW/1920、canvasH/1080 缩放：
+//   Fullscreen Lyrics (150,487,1620,106) 居中，Lower Third Lyrics
+//   (150,780,1620,220) 贴底（1.1.0 与全屏分开），示例页按页型取框
+//   （歌名/经文/引文居中大框、List 高框、下三分之一两张贴底）；
+//   Slide.size 写画布尺寸。示例字号不随画布缩放（与中性 44、歌词
+//   基准字号同口径）。
 // - application_info 照 Electron PROTHEME_HEADER_BYTES 样本值
 //   （platform=1 macOS、platform_version 12.3、application=1、
 //   application_version 7.11 build "111816149"），未真机验。

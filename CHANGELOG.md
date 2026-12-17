@@ -1,5 +1,14 @@
 # CHANGELOG
 
+## 1.1.0（2026-12-17，用户五项定案+段落审计补齐）
+- [import/OCR] PaddleOCR 随包：PP-OCRv4 mobile 官方权重 RapidOCR ONNX 转换版+ONNX Runtime 1.20.1+自研 CLI，Win/Mac CI 钉版 sha256 校验随包离线可用（包变大，用户接受）；pdftoppm 随包（Win Poppler 24.08 预构建剪枝、Mac 同版源码静态 universal）；PDF 多栏 XY-cut 最多4栏/表格/旋转页还原补强。
+- [import/云端OCR] 多家可选自设 API：设置界面教程提示四步、8家预设（自定义/OpenAI/通义/豆包/智谱/硅基流动/Kimi/Gemini）+core 五家契约（generic/百度/腾讯/Google/OpenAI兼容）；连接测试真实请求，状态反馈成功/失败分类/额度（接口未返回不编造）；密钥 Win DPAPI/Mac Keychain/其它平台混淆标注，旧明文迁移。
+- [app/教程] 全工具 ❓ 悬浮提示 139 处五语：悬浮/点击问号显示说明窗，离开/关闭收起，点击功能按钮后悬浮提示自动收起。
+- [段落] 三层统一单表（29类约400别名）：繁体全表、Rap多语言带编号、后副歌/Dメロ/ラスサビ等别名、前缀修饰 Final Chorus/最后副歌、x2重复、罗马/全角/圈号/英文拼写数字；.pro快捷键同源（Rap R、后副歌 T）。
+- [export-protheme] 15页详细示例补全各段落/样式（歌名/拼音译文/段落索引/Rap/经文/倒计时/贴底等）。
+- [docs] 说明五语更新1.1.0+翻译14语/九家提供方校正；本机无AI凭据未能AI校对，术语统一校对并注明未母语校对。
+- [test] 新增 sections110(711 checks)/ocr110(83)/protheme110 套件。真机未验：Win/Mac CI首跑、Paddle真机识别、云端真实账号、ProPresenter导入。
+
 ## 1.0.0（2026-12-17，正式版；用户六项决定见 DECISIONS A15–A20）
 - [集成发版] 搜索升级版部署 jksearch-hono（部署 #7，Bing b_algo 块内 h2+ck/a 解码、DDG result__a 任意属性序）：/search-check 两首歌实测 Bing/DDG links 各 10 条非空（Google 0、百度验证码）。镜像应用 tools/enzonic-mirror-app 部署 jksearch-express（/download/<附件名> 流式+Range、/usage-summary 未配 token 如实回 local-estimate 形状），占位路由实测通后代码默认镜像基址 https://jksearch-express.enzonic.dev（off 可关，enzonic_cdn_tests 默认/off 断言，旧下载测试显式 off 隔离）；对照表重算更新。
 - [import 任务B] OCR 多引擎接入点：默认快速 tesseract，帮助→OCR 引擎设置可选增强 PaddleOCR（外部命令行+模型目录契约，随包布局 ocr/paddle 或 ocr/bin/paddle_ocr）/云端（端点+模型+密钥独立键，手动选才上传，直连优先、401/403 不回退备用），找不到/未配置/失败自动降级快速识别并在 notice 说明；语言包清单扩到 29 包（随包 chi_sim+eng、27 包可选下载，与 Electron tessdata 实列对齐）；扫描 PDF 渲染 pdftoppm 随包布局优先/PATH 兜底（Qt 无 QtPdf，暂存脚本 tools/ci/stage_pdf_renderer.py+CI 包校验，预构建包未随包），文本 PDF 双栏基础还原（x 坐标分栏先左后右）；五语 USER_GUIDE 校对更新（状态/菜单/OCR·PDF/过时项）。import_tests/services030_tests 相关断言新增；Paddle 模型、云端端点、随包 pdftoppm 真机均未验证，未发版。

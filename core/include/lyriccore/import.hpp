@@ -99,6 +99,10 @@ struct OcrResult {
   std::string error;
   std::string notice;  // 非致命提示（如首选引擎不可用、已降级到快速识别）
   std::string engineUsed;  // 实际完成识别的引擎名（tesseract-cli/paddle-cli/cloud）
+  // 1.1.0 真实状态反馈：云端失败/额度透传（本地引擎为空/-1）。
+  std::string errorCode;        // 服务商错误码原文（如 InvalidApiKey/17）
+  long long quotaRemaining = -1;  // 接口/响应头返回的剩余额度；-1=未返回
+  std::string providerUsed;     // 云端服务商 id（baidu/tencent/google/...）
 };
 class OcrEngine {
  public:
@@ -216,10 +220,18 @@ const char* ocrEngineKindName(OcrEngineKind k);  // "tesseract"/"paddle"/"cloud"
 OcrEngineKind parseOcrEngineKind(const std::string& s);
 
 struct CloudOcrConfig {
-  std::string endpoint;  // 用户配置的云端识别端点；空=未配置
-  std::string apiKey;    // app 层独立键保存后传入；core 不落盘、不记日志
-  std::string model;     // 可空，透传给 transport
+  std::string endpoint;  // 用户配置的云端识别端点；空=未配置（多家契约时
+                         // 空则用服务商默认端点，见 cloudOcrProviders）
+  std::string apiKey;    // app 层独立键保存后传入；core 不落盘、不记日志。
+                         // 百度=API Key，腾讯=SecretId，Google=API Key，
+                         // OpenAI 兼容/通用=Bearer 密钥
+  std::string model;     // 可空，透传给 transport（OpenAI 兼容必填视觉模型）
   std::string languages = "chi_sim+eng";
+  // ---- 1.1.0 多家云端契约（UI 设置页按 cloudOcrProviders() 列选项）----
+  std::string provider = "generic";  // generic/baidu/tencent/google/openai
+  std::string secretKey;  // 百度 Secret Key / 腾讯 SecretKey；其余不用。
+                          // 同 apiKey：不落盘明文（见 encodeStoredSecret）
+  std::string region = "ap-guangzhou";  // 腾讯云地域，其余忽略
 };
 // 云端 transport：app 层实现（读图片、发请求、解析响应）。返回
 // ok=false+error 表示失败，上层据此降级到本地快速识别。
@@ -303,6 +315,121 @@ struct OcrEngineConfig {
   CloudOcrConfig cloud;
   CloudOcrTransport cloudTransport;  // app 注入；空则云端不可用并降级
 };
+
+// ---- 云端 OCR 多家契约（1.1.0：百度/腾讯/Google/OpenAI 兼容/通用）----
+// core 只做契约：拼请求（URL/头/体，含腾讯 TC3-HMAC-SHA256 签名与
+// 百度 access_token 换取）、解析响应与真实状态（成功文本/失败原因/
+// 错误码/额度，接口或响应头给了才填，不编造）。网络发送由 app 注入
+// CloudHttpTransport（直连优先、备用线路、超时在 app 层）；密钥只在
+// 内存里经 config 传入，core 不落盘、不记日志、不回显。
+struct CloudOcrProviderInfo {
+  std::string id;            // generic/baidu/tencent/google/openai
+  std::string nameZh;        // 设置页显示名
+  std::string defaultEndpoint;  // endpoint 留空时用；generic 为空=必填
+  bool needsSecretKey = false;  // 百度/腾讯须另填 secretKey
+  bool needsModel = false;      // OpenAI 兼容须填视觉模型名
+  std::string keyHintZh;     // 密钥字段说明（设置页占位/提示）
+};
+std::vector<CloudOcrProviderInfo> cloudOcrProviders();
+const CloudOcrProviderInfo* cloudOcrProviderInfo(const std::string& id);
+// 配置完整性校验：返回空串=可发请求；否则中文原因（缺什么填什么）。
+// generic 沿用旧口径（endpoint+apiKey 必填）；已知服务商 endpoint 可空。
+std::string cloudOcrConfigError(const CloudOcrConfig& config);
+
+struct CloudHttpRequest {
+  std::string method = "POST";
+  std::string url;
+  std::vector<std::pair<std::string, std::string>> headers;
+  std::string body;
+};
+struct CloudHttpResponse {
+  int status = 0;  // HTTP 状态码；0=没发出去（网络错误看 error）
+  std::vector<std::pair<std::string, std::string>> headers;
+  std::string body;
+  std::string error;  // 传输层错误（DNS/超时/TLS 等，app 填原文）
+};
+// app 注入的 HTTP 发送器。core 的连接测试/识别编排只依赖它，可单测。
+using CloudHttpTransport =
+    std::function<CloudHttpResponse(const CloudHttpRequest& request)>;
+
+// 真实状态反馈结构：成功/失败原因/额度如接口返回（没返回 quota=-1）。
+enum class CloudOcrState {
+  Ok,             // 识别成功（text 非空）
+  EmptyText,      // 接口成功但没识别出文字
+  AuthFailed,     // 密钥错/过期/无权限（401/403 或服务商鉴权错误码）
+  QuotaExceeded,  // 额度用尽/欠费
+  RateLimited,    // 限流（429 或服务商 QPS 错误码），retryAfterSec 如返回
+  BadRequest,     // 图片/参数不合法（400 等）
+  ServerError,    // 服务商 5xx
+  NetworkError,   // 没发出去/超时（传输层）
+  NotConfigured,  // 配置不全，未发请求
+  UnknownError,
+};
+const char* cloudOcrStateName(CloudOcrState s);
+struct CloudOcrStatus {
+  CloudOcrState state = CloudOcrState::UnknownError;
+  bool ok = false;               // state==Ok
+  std::string text;              // 成功时识别文本
+  std::string messageZh;         // 给用户看的中文状态/失败原因
+  std::string errorCode;         // 服务商错误码原文，可空
+  std::string requestId;         // 服务商请求 id（百度 log_id/腾讯 RequestId）
+  long long quotaRemaining = -1; // 剩余额度（接口/头返回才有）
+  long long quotaTotal = -1;
+  int retryAfterSec = -1;        // 限流重试间隔（Retry-After 头）
+  int httpStatus = 0;
+};
+// 拼识别请求（纯函数可单测）。imageBase64 为图片字节的 base64；
+// accessToken 仅百度用（先经 buildBaiduTokenRequest 换取）。
+// nowEpochSec 仅腾讯签名用（app 传当前时间；单测传固定值验签名）。
+CloudHttpRequest buildCloudOcrRequest(const CloudOcrConfig& config,
+                                      const std::string& imageBase64,
+                                      const std::string& mimeType,
+                                      const std::string& accessToken = "",
+                                      long long nowEpochSec = 0);
+// 百度 OAuth token 请求（apiKey+secretKey 换 access_token）。
+CloudHttpRequest buildBaiduTokenRequest(const CloudOcrConfig& config);
+// 解析百度 token 响应：成功返回 token 并 status.state=Ok；
+// 失败 status 带 errorCode/messageZh（invalid_client 等）。
+std::string parseBaiduTokenResponse(const CloudHttpResponse& resp,
+                                    CloudOcrStatus* status);
+// 解析各家识别响应 -> 真实状态（额度取响应头 x-ratelimit-* /
+// x-quota-* 或体字段，取不到保持 -1，绝不编造）。
+CloudOcrStatus parseCloudOcrResponse(const CloudOcrConfig& config,
+                                     const CloudHttpResponse& resp);
+// 连接测试请求：OpenAI 兼容走 GET /models（不耗识别额度）；其余用
+// 1x1 透明 PNG 真发一次识别（会耗 1 次额度，UI 须明说）。
+CloudHttpRequest buildCloudOcrTestRequest(const CloudOcrConfig& config,
+                                          const std::string& accessToken = "",
+                                          long long nowEpochSec = 0);
+// 一键连接测试（编排：百度先换 token）。transport 为空 -> NotConfigured
+// 式失败说明。返回状态供 UI 直接显示 messageZh + 额度。
+CloudOcrStatus testCloudOcrConnection(const CloudOcrConfig& config,
+                                      const CloudHttpTransport& transport,
+                                      long long nowEpochSec = 0);
+// 一键云端识别（编排同上）。imageBytes 为原始图片字节。
+CloudOcrStatus recognizeCloudOcr(const CloudOcrConfig& config,
+                                 const std::vector<uint8_t>& imageBytes,
+                                 const std::string& mimeType,
+                                 const CloudHttpTransport& transport,
+                                 long long nowEpochSec = 0);
+// base64（app 拼请求/测试共用）。
+std::string base64Encode(const uint8_t* data, size_t size);
+
+// ---- 密钥存储（不落盘明文）----
+// 首选系统凭据库（Windows 凭据管理器/macOS 钥匙串，app 层接）；
+// 无凭据库时的回退混淆存储：SHA-256 密钥流 XOR + base64，前缀
+// "obf1:"。如实说明：这是混淆不是加密——能防明文直读/日志误带，
+// 防不了拿到本机文件+本程序的人；UI 文案不得称「加密保存」。
+// deviceSalt 由 app 传本机稳定标识（如机器 GUID 哈希），换机即解不出
+// （须重填，属预期）。encode 空串返回空串；decode 认不出返回空串。
+std::string encodeStoredSecret(const std::string& secret,
+                               const std::string& deviceSalt);
+std::string decodeStoredSecret(const std::string& stored,
+                               const std::string& deviceSalt);
+bool isStoredSecretEncoded(const std::string& stored);
+// 日志/状态文案用脱敏：只留前 2 后 2 位，中间 ***；短密钥全 ***。
+std::string redactSecretForLog(const std::string& secret);
+
 // 按配置造引擎：Tesseract 直接造；Paddle/Cloud 造首选+ tesseract 兜底。
 std::unique_ptr<OcrEngine> makeOcrEngine(const std::string& appDir,
                                          const OcrEngineConfig& config);
@@ -368,12 +495,14 @@ std::vector<std::string> pdfRendererArgs(const std::string& pdfPath,
                                          const std::string& outPrefix,
                                          int dpi = 200);
 
-// ---- PDF 双栏基础还原（文本型 PDF 按 x 坐标分栏排序）----
+// ---- PDF 版面还原（1.1.0：多栏/表格/旋转页基础）----
 // 坐标为 PDF 用户空间（原点左下，y 越大越靠上）。单栏：按 y 从上到下、
-// 同行按 x 从左到右。双栏：找纵向空白带（gutter）分左右栏，先读完
-// 左栏再读右栏；横跨双栏的标题/页脚按 y 分别排在栏前/栏后。
-// 基础还原的边界：只认一条 gutter、只分两栏，不做表格/多栏/旋转页
-// 版面分析；判不出双栏时回落单栏顺序，绝不丢文本。
+// 同行按 x 从左到右。多栏：递归 XY-cut 找纵向空白带分栏（最多 4 栏），
+// 先左后右；横跨栏的标题/页脚按 y 排在栏前/栏后。表格：连续多行
+// 同列 x 对齐（>=3 列、>=2 行）判为表格，行内单元格以制表符连接。
+// 旋转：run.rotation 为 90/180/270 时先变换坐标再排序（页 /Rotate 与
+// Tm 旋转矩阵在提取时写入）。边界：不做 cm 任意变换/斜排/嵌套表格
+// 版面分析；判不出时回落单栏顺序，绝不丢文本。
 struct PdfTextRun {
   std::string text;
   double x = 0;
@@ -381,6 +510,7 @@ struct PdfTextRun {
   double width = 0;   // 估算宽度；0 表示未知（按 x 点处理）
   double fontSize = 0;
   int page = 0;
+  int rotation = 0;  // 文本方向（度，0/90/180/270；Tm 矩阵或页 /Rotate 推导）
 };
 // 返回排好序的行文本（每行一条，已按行合并同行片段）。
 std::vector<std::string> orderPdfTextRuns(const std::vector<PdfTextRun>& runs,

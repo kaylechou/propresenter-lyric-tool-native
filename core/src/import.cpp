@@ -10,6 +10,7 @@
 #include <map>
 #include <utility>
 
+#include "lyriccore/json.hpp"
 #include "lyriccore/utf8.hpp"
 
 #if defined(_WIN32)
@@ -793,16 +794,10 @@ bool CloudOcrEngine::available() const {
   return unavailableReason().empty();
 }
 std::string CloudOcrEngine::unavailableReason() const {
-  const std::string ep = trim(config_.endpoint);
-  if (ep.empty())
-    return "云端识别未配置端点（帮助→OCR 引擎设置填写后可用），"
-           "本次已改用本地快速识别。";
-  if (ep.rfind("https://", 0) != 0 && ep.rfind("http://", 0) != 0)
-    return "云端识别端点不合法（须以 https:// 开头），本次已改用"
-           "本地快速识别。";
-  if (trim(config_.apiKey).empty())
-    return "云端识别未填写密钥（帮助→OCR 引擎设置填写后可用），"
-           "本次已改用本地快速识别。";
+  // 1.1.0 多家契约：generic 沿用端点+密钥必填，已知服务商端点可空
+  // 用默认；校验口径与设置页连接测试共用 cloudOcrConfigError。
+  std::string err = cloudOcrConfigError(config_);
+  if (!err.empty()) return err + "本次已改用本地快速识别。";
   if (!transport_)
     return "云端识别传输未接线，本次已改用本地快速识别。";
   return "";
@@ -1006,6 +1001,778 @@ std::unique_ptr<OcrEngine> makeOcrEngine(const std::string& appDir,
   }
   return std::make_unique<FallbackOcrEngine>(std::move(primary),
                                              std::move(tesseract));
+}
+
+
+// ---- 云端 OCR 多家契约（1.1.0）----
+namespace {
+// SHA-256（腾讯 TC3 签名 + 密钥混淆密钥流共用；core 零第三方依赖）。
+struct Sha256 {
+  uint32_t h[8] = {0x6a09e667,0xbb67ae85,0x3c6ef372,0xa54ff53a,
+                   0x510e527f,0x9b05688c,0x1f83d9ab,0x5be0cd19};
+  uint64_t len = 0;
+  uint8_t buf[64] = {};
+  size_t buflen = 0;
+  static uint32_t rotr(uint32_t x, int n) { return (x >> n) | (x << (32 - n)); }
+  void block(const uint8_t* p) {
+    static const uint32_t K[64] = {
+      0x428a2f98,0x71374491,0xb5c0fbcf,0xe9b5dba5,0x3956c25b,0x59f111f1,0x923f82a4,0xab1c5ed5,
+      0xd807aa98,0x12835b01,0x243185be,0x550c7dc3,0x72be5d74,0x80deb1fe,0x9bdc06a7,0xc19bf174,
+      0xe49b69c1,0xefbe4786,0x0fc19dc6,0x240ca1cc,0x2de92c6f,0x4a7484aa,0x5cb0a9dc,0x76f988da,
+      0x983e5152,0xa831c66d,0xb00327c8,0xbf597fc7,0xc6e00bf3,0xd5a79147,0x06ca6351,0x14292967,
+      0x27b70a85,0x2e1b2138,0x4d2c6dfc,0x53380d13,0x650a7354,0x766a0abb,0x81c2c92e,0x92722c85,
+      0xa2bfe8a1,0xa81a664b,0xc24b8b70,0xc76c51a3,0xd192e819,0xd6990624,0xf40e3585,0x106aa070,
+      0x19a4c116,0x1e376c08,0x2748774c,0x34b0bcb5,0x391c0cb3,0x4ed8aa4a,0x5b9cca4f,0x682e6ff3,
+      0x748f82ee,0x78a5636f,0x84c87814,0x8cc70208,0x90befffa,0xa4506ceb,0xbef9a3f7,0xc67178f2};
+    uint32_t w[64];
+    for (int i = 0; i < 16; ++i)
+      w[i] = (uint32_t(p[i*4]) << 24) | (uint32_t(p[i*4+1]) << 16) |
+             (uint32_t(p[i*4+2]) << 8) | uint32_t(p[i*4+3]);
+    for (int i = 16; i < 64; ++i) {
+      uint32_t s0 = rotr(w[i-15],7) ^ rotr(w[i-15],18) ^ (w[i-15] >> 3);
+      uint32_t s1 = rotr(w[i-2],17) ^ rotr(w[i-2],19) ^ (w[i-2] >> 10);
+      w[i] = w[i-16] + s0 + w[i-7] + s1;
+    }
+    uint32_t a=h[0],b=h[1],c=h[2],d=h[3],e=h[4],f=h[5],g=h[6],hh=h[7];
+    for (int i = 0; i < 64; ++i) {
+      uint32_t S1 = rotr(e,6) ^ rotr(e,11) ^ rotr(e,25);
+      uint32_t ch = (e & f) ^ (~e & g);
+      uint32_t t1 = hh + S1 + ch + K[i] + w[i];
+      uint32_t S0 = rotr(a,2) ^ rotr(a,13) ^ rotr(a,22);
+      uint32_t mj = (a & b) ^ (a & c) ^ (b & c);
+      uint32_t t2 = S0 + mj;
+      hh=g; g=f; f=e; e=d+t1; d=c; c=b; b=a; a=t1+t2;
+    }
+    h[0]+=a;h[1]+=b;h[2]+=c;h[3]+=d;h[4]+=e;h[5]+=f;h[6]+=g;h[7]+=hh;
+  }
+  void update(const uint8_t* p, size_t n) {
+    len += n;
+    while (n) {
+      size_t take = std::min(n, 64 - buflen);
+      std::memcpy(buf + buflen, p, take);
+      buflen += take; p += take; n -= take;
+      if (buflen == 64) { block(buf); buflen = 0; }
+    }
+  }
+  std::string finish() {  // 32 字节二进制摘要
+    uint64_t bits = len * 8;
+    uint8_t pad = 0x80;
+    update(&pad, 1);
+    uint8_t zero = 0;
+    while (buflen != 56) update(&zero, 1);
+    uint8_t lb[8];
+    for (int i = 0; i < 8; ++i) lb[i] = uint8_t(bits >> (56 - 8 * i));
+    // 直接喂长度块（不能再走 update 改 len 语义，buflen 已对齐）
+    std::memcpy(buf + 56, lb, 8);
+    block(buf);
+    std::string out;
+    for (uint32_t v : h)
+      for (int i = 3; i >= 0; --i) out += char((v >> (8 * i)) & 0xFF);
+    return out;
+  }
+};
+std::string sha256Raw(const std::string& s) {
+  Sha256 h;
+  h.update(reinterpret_cast<const uint8_t*>(s.data()), s.size());
+  return h.finish();
+}
+std::string hexOf(const std::string& raw) {
+  static const char* kHex = "0123456789abcdef";
+  std::string out;
+  for (unsigned char c : raw) { out += kHex[c >> 4]; out += kHex[c & 15]; }
+  return out;
+}
+std::string sha256Hex(const std::string& s) { return hexOf(sha256Raw(s)); }
+std::string hmacSha256Raw(const std::string& key, const std::string& msg) {
+  std::string k = key.size() > 64 ? sha256Raw(key) : key;
+  k.resize(64, '\0');
+  std::string inner, outer;
+  for (char c : k) { inner += char(c ^ 0x36); outer += char(c ^ 0x5c); }
+  return sha256Raw(outer + sha256Raw(inner + msg));
+}
+std::string urlEncode(const std::string& s) {
+  static const char* kHex = "0123456789ABCDEF";
+  std::string out;
+  for (unsigned char c : s) {
+    if (std::isalnum(c) || c == '-' || c == '_' || c == '.' || c == '~')
+      out += char(c);
+    else { out += '%'; out += kHex[c >> 4]; out += kHex[c & 15]; }
+  }
+  return out;
+}
+std::string headerValue(const CloudHttpResponse& resp, const std::string& name) {
+  std::string want = toLower(name);
+  for (auto& kv : resp.headers)
+    if (toLower(kv.first) == want) return trim(kv.second);
+  return "";
+}
+long long parseLongLong(const std::string& s, long long fallback = -1) {
+  if (s.empty()) return fallback;
+  char* end = nullptr;
+  long long v = std::strtoll(s.c_str(), &end, 10);
+  return end != s.c_str() ? v : fallback;
+}
+const JsonValue* jsonFind(const JsonValue* v, const char* key) {
+  return v ? v->find(key) : nullptr;
+}
+std::string jsonStr(const JsonValue* v, const char* key) {
+  const JsonValue* f = jsonFind(v, key);
+  if (!f) return "";
+  if (f->isString()) return f->stringValue;
+  if (f->isNumber()) return formatJsNumber(f->numberValue);
+  return "";
+}
+long long jsonInt(const JsonValue* v, const char* key, long long fb = -1) {
+  const JsonValue* f = jsonFind(v, key);
+  if (!f) return fb;
+  if (f->isNumber()) return static_cast<long long>(f->numberValue);
+  if (f->isString()) return parseLongLong(f->stringValue, fb);
+  return fb;
+}
+std::string providerId(const CloudOcrConfig& c) {
+  std::string id = toLower(trim(c.provider));
+  return id.empty() ? "generic" : id;
+}
+std::string endpointOf(const CloudOcrConfig& c) {
+  std::string ep = trim(c.endpoint);
+  if (!ep.empty()) return ep;
+  const CloudOcrProviderInfo* info = cloudOcrProviderInfo(providerId(c));
+  return info ? info->defaultEndpoint : "";
+}
+// UTC 日期 YYYY-MM-DD（腾讯签名 credential scope 用），纯算术不依赖时区库。
+std::string utcDateOf(long long epochSec) {
+  long long days = epochSec / 86400;
+  if (epochSec < 0 && epochSec % 86400) --days;
+  // civil_from_days（Howard Hinnant 算法）
+  long long z = days + 719468;
+  long long era = (z >= 0 ? z : z - 146096) / 146097;
+  unsigned doe = static_cast<unsigned>(z - era * 146097);
+  unsigned yoe = (doe - doe/1460 + doe/36524 - doe/146096) / 365;
+  long long y = static_cast<long long>(yoe) + era * 400;
+  unsigned doy = doe - (365*yoe + yoe/4 - yoe/100);
+  unsigned mp = (5*doy + 2)/153;
+  unsigned d = doy - (153*mp+2)/5 + 1;
+  unsigned m = mp < 10 ? mp + 3 : mp - 9;
+  y += (m <= 2);
+  char buf[32];
+  std::snprintf(buf, sizeof(buf), "%04lld-%02u-%02u", y, m, d);
+  return buf;
+}
+CloudOcrStatus baseStatus(const CloudHttpResponse& resp) {
+  CloudOcrStatus st;
+  st.httpStatus = resp.status;
+  st.quotaRemaining = parseLongLong(headerValue(resp, "x-ratelimit-remaining"));
+  if (st.quotaRemaining < 0)
+    st.quotaRemaining = parseLongLong(headerValue(resp, "x-quota-remaining"));
+  st.quotaTotal = parseLongLong(headerValue(resp, "x-ratelimit-limit"));
+  st.retryAfterSec = static_cast<int>(
+      parseLongLong(headerValue(resp, "retry-after"), -1));
+  st.requestId = headerValue(resp, "x-request-id");
+  return st;
+}
+void classifyHttp(CloudOcrStatus* st, const CloudHttpResponse& resp) {
+  if (resp.status == 0) {
+    st->state = CloudOcrState::NetworkError;
+    st->messageZh = "云端识别网络不通" +
+        (resp.error.empty() ? std::string("（无响应）") : "：" + resp.error) +
+        "；可检查网络后重试，或改用本地识别。";
+  } else if (resp.status == 401 || resp.status == 403) {
+    st->state = CloudOcrState::AuthFailed;
+    st->messageZh = "云端识别鉴权失败（HTTP " + std::to_string(resp.status) +
+                    "）：密钥可能填错、过期或无此接口权限，请在设置里核对。";
+  } else if (resp.status == 402) {
+    st->state = CloudOcrState::QuotaExceeded;
+    st->messageZh = "云端识别额度不足/欠费（HTTP 402），请充值或改用本地识别。";
+  } else if (resp.status == 429) {
+    st->state = CloudOcrState::RateLimited;
+    st->messageZh = "云端识别被限流（HTTP 429）" +
+        (st->retryAfterSec >= 0
+             ? "，约 " + std::to_string(st->retryAfterSec) + " 秒后可重试。"
+             : "，请稍后重试。");
+  } else if (resp.status >= 500) {
+    st->state = CloudOcrState::ServerError;
+    st->messageZh = "云端识别服务异常（HTTP " + std::to_string(resp.status) +
+                    "），请稍后重试或改用本地识别。";
+  } else if (resp.status >= 400) {
+    st->state = CloudOcrState::BadRequest;
+    st->messageZh = "云端识别请求被拒（HTTP " + std::to_string(resp.status) +
+                    "）：图片或参数可能不合接口要求。";
+  }
+}
+}  // namespace
+
+std::string base64Encode(const uint8_t* data, size_t size) {
+  static const char* kB64 =
+      "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+  std::string out;
+  for (size_t i = 0; i < size; i += 3) {
+    uint32_t v = uint32_t(data[i]) << 16;
+    if (i + 1 < size) v |= uint32_t(data[i + 1]) << 8;
+    if (i + 2 < size) v |= data[i + 2];
+    out += kB64[(v >> 18) & 63];
+    out += kB64[(v >> 12) & 63];
+    out += i + 1 < size ? kB64[(v >> 6) & 63] : '=';
+    out += i + 2 < size ? kB64[v & 63] : '=';
+  }
+  return out;
+}
+
+std::vector<CloudOcrProviderInfo> cloudOcrProviders() {
+  return {
+      {"generic", "通用端点（自建/中转）", "", false, false,
+       "Bearer 密钥（端点必填）"},
+      {"baidu", "百度 OCR（通用文字识别）",
+       "https://aip.baidubce.com/rest/2.0/ocr/v1/general_basic", true, false,
+       "API Key（另填 Secret Key）"},
+      {"tencent", "腾讯云 OCR（通用印刷体）",
+       "https://ocr.tencentcloudapi.com", true, false,
+       "SecretId（另填 SecretKey）"},
+      {"google", "Google Cloud Vision",
+       "https://vision.googleapis.com/v1/images:annotate", false, false,
+       "API Key"},
+      {"openai", "OpenAI 兼容视觉模型",
+       "https://api.openai.com/v1/chat/completions", false, true,
+       "API Key（另填视觉模型名）"},
+  };
+}
+const CloudOcrProviderInfo* cloudOcrProviderInfo(const std::string& id) {
+  static const std::vector<CloudOcrProviderInfo> kProviders =
+      cloudOcrProviders();
+  std::string want = toLower(trim(id));
+  for (const auto& p : kProviders)
+    if (p.id == want) return &p;
+  return nullptr;
+}
+std::string cloudOcrConfigError(const CloudOcrConfig& config) {
+  const std::string id = providerId(config);
+  const CloudOcrProviderInfo* info = cloudOcrProviderInfo(id);
+  if (!info) return "云端识别服务商不认识：" + id + "（可选 generic/baidu/tencent/google/openai）。";
+  const std::string ep = endpointOf(config);
+  if (ep.empty())
+    return "云端识别未配置端点（帮助→OCR 引擎设置填写后可用）。";
+  if (ep.rfind("https://", 0) != 0 && ep.rfind("http://", 0) != 0)
+    return "云端识别端点不合法（须以 https:// 开头）。";
+  if (trim(config.apiKey).empty())
+    return "云端识别未填写密钥（" + info->keyHintZh + "）。";
+  if (info->needsSecretKey && trim(config.secretKey).empty())
+    return "云端识别未填写 Secret Key（" + info->nameZh + " 需要两把密钥）。";
+  if (info->needsModel && trim(config.model).empty())
+    return "云端识别未填写视觉模型名（如 gpt-4o-mini）。";
+  return "";
+}
+const char* cloudOcrStateName(CloudOcrState s) {
+  switch (s) {
+    case CloudOcrState::Ok: return "ok";
+    case CloudOcrState::EmptyText: return "empty_text";
+    case CloudOcrState::AuthFailed: return "auth_failed";
+    case CloudOcrState::QuotaExceeded: return "quota_exceeded";
+    case CloudOcrState::RateLimited: return "rate_limited";
+    case CloudOcrState::BadRequest: return "bad_request";
+    case CloudOcrState::ServerError: return "server_error";
+    case CloudOcrState::NetworkError: return "network_error";
+    case CloudOcrState::NotConfigured: return "not_configured";
+    case CloudOcrState::UnknownError: return "unknown_error";
+  }
+  return "unknown_error";
+}
+
+CloudHttpRequest buildBaiduTokenRequest(const CloudOcrConfig& config) {
+  CloudHttpRequest r;
+  r.method = "POST";
+  r.url = "https://aip.baidubce.com/oauth/2.0/token"
+          "?grant_type=client_credentials&client_id=" +
+          urlEncode(trim(config.apiKey)) +
+          "&client_secret=" + urlEncode(trim(config.secretKey));
+  r.headers = {{"Content-Type", "application/x-www-form-urlencoded"},
+               {"Accept", "application/json"}};
+  return r;
+}
+std::string parseBaiduTokenResponse(const CloudHttpResponse& resp,
+                                    CloudOcrStatus* status) {
+  CloudOcrStatus st = baseStatus(resp);
+  auto parsed = parseJson(resp.body);
+  const JsonValue* root = parsed ? &*parsed : nullptr;
+  std::string token = jsonStr(root, "access_token");
+  if (!token.empty() && resp.status >= 200 && resp.status < 300) {
+    st.state = CloudOcrState::Ok;
+    st.ok = true;
+    st.messageZh = "百度 OCR 鉴权成功（access_token 已获取）。";
+    if (status) *status = st;
+    return token;
+  }
+  std::string code = jsonStr(root, "error");
+  std::string desc = jsonStr(root, "error_description");
+  st.errorCode = code;
+  if (resp.status == 0 || resp.status >= 500) {
+    classifyHttp(&st, resp);
+  } else {
+    st.state = CloudOcrState::AuthFailed;
+    st.messageZh = "百度 OCR 鉴权失败" +
+        (code.empty() ? "" : "（" + code + "）") +
+        (desc.empty() ? "：API Key / Secret Key 可能填错。" : "：" + desc);
+  }
+  if (status) *status = st;
+  return "";
+}
+
+CloudHttpRequest buildCloudOcrRequest(const CloudOcrConfig& config,
+                                      const std::string& imageBase64,
+                                      const std::string& mimeType,
+                                      const std::string& accessToken,
+                                      long long nowEpochSec) {
+  const std::string id = providerId(config);
+  const std::string ep = endpointOf(config);
+  CloudHttpRequest r;
+  r.method = "POST";
+  if (id == "baidu") {
+    // 百度 general_basic：form 表单 image=<base64 urlencode>，token 走 query。
+    r.url = ep + (ep.find('?') == std::string::npos ? "?" : "&") +
+            "access_token=" + urlEncode(accessToken);
+    r.headers = {{"Content-Type", "application/x-www-form-urlencoded"},
+                 {"Accept", "application/json"}};
+    r.body = "image=" + urlEncode(imageBase64) +
+             "&language_type=CHN_ENG&detect_direction=true";
+    return r;
+  }
+  if (id == "tencent") {
+    // 腾讯云 OCR GeneralBasicOCR，TC3-HMAC-SHA256 签名（官方口径）。
+    JsonValue body = JsonValue::makeObject(
+        {{"ImageBase64", JsonValue(imageBase64)}});
+    r.body = stringifyJson(body, -1);
+    r.url = ep;
+    const std::string host = "ocr.tencentcloudapi.com";
+    const std::string service = "ocr";
+    const std::string date = utcDateOf(nowEpochSec);
+    const std::string timestamp = std::to_string(nowEpochSec);
+    const std::string canonicalHeaders =
+        "content-type:application/json; charset=utf-8\nhost:" + host +
+        "\nx-tc-action:generalbasicocr\n";
+    const std::string signedHeaders = "content-type;host;x-tc-action";
+    const std::string canonicalRequest =
+        "POST\n/\n\n" + canonicalHeaders + "\n" + signedHeaders + "\n" +
+        sha256Hex(r.body);
+    const std::string scope = date + "/" + service + "/tc3_request";
+    const std::string stringToSign = "TC3-HMAC-SHA256\n" + timestamp + "\n" +
+                                     scope + "\n" + sha256Hex(canonicalRequest);
+    std::string kDate = hmacSha256Raw("TC3" + trim(config.secretKey), date);
+    std::string kService = hmacSha256Raw(kDate, service);
+    std::string kSigning = hmacSha256Raw(kService, "tc3_request");
+    std::string signature = hexOf(hmacSha256Raw(kSigning, stringToSign));
+    r.headers = {
+        {"Content-Type", "application/json; charset=utf-8"},
+        {"Host", host},
+        {"X-TC-Action", "GeneralBasicOCR"},
+        {"X-TC-Version", "2018-11-19"},
+        {"X-TC-Timestamp", timestamp},
+        {"X-TC-Region", trim(config.region).empty() ? "ap-guangzhou"
+                                                    : trim(config.region)},
+        {"Authorization",
+         "TC3-HMAC-SHA256 Credential=" + trim(config.apiKey) + "/" + scope +
+             ", SignedHeaders=" + signedHeaders + ", Signature=" + signature},
+    };
+    return r;
+  }
+  if (id == "google") {
+    JsonValue feature = JsonValue::makeObject(
+        {{"type", JsonValue("DOCUMENT_TEXT_DETECTION")}});
+    JsonValue image = JsonValue::makeObject(
+        {{"content", JsonValue(imageBase64)}});
+    JsonValue req = JsonValue::makeObject(
+        {{"image", image},
+         {"features", JsonValue::makeArray({feature})}});
+    JsonValue body = JsonValue::makeObject(
+        {{"requests", JsonValue::makeArray({req})}});
+    r.url = ep;
+    r.headers = {{"Content-Type", "application/json"},
+                 {"X-Goog-Api-Key", trim(config.apiKey)}};
+    r.body = stringifyJson(body, -1);
+    return r;
+  }
+  if (id == "openai") {
+    // OpenAI 兼容 chat/completions 视觉：data URL 图片 + 只回歌词文本指令。
+    std::string mime = mimeType.empty() ? "image/png" : mimeType;
+    JsonValue imgUrl = JsonValue::makeObject(
+        {{"url", JsonValue("data:" + mime + ";base64," + imageBase64)}});
+    JsonValue partImg = JsonValue::makeObject(
+        {{"type", JsonValue("image_url")}, {"image_url", imgUrl}});
+    JsonValue partText = JsonValue::makeObject(
+        {{"type", JsonValue("text")},
+         {"text", JsonValue("识别图片中的全部文字，按行输出纯文本，"
+                            "不要解释、不要 Markdown。")}});
+    JsonValue msg = JsonValue::makeObject(
+        {{"role", JsonValue("user")},
+         {"content", JsonValue::makeArray({partText, partImg})}});
+    JsonValue body = JsonValue::makeObject(
+        {{"model", JsonValue(trim(config.model))},
+         {"messages", JsonValue::makeArray({msg})},
+         {"temperature", JsonValue(0)}});
+    r.url = ep;
+    r.headers = {{"Content-Type", "application/json"},
+                 {"Authorization", "Bearer " + trim(config.apiKey)}};
+    r.body = stringifyJson(body, -1);
+    return r;
+  }
+  // generic：既有契约 {model,languages,image_base64,mime_type} + Bearer。
+  JsonValue body = JsonValue::makeObject(
+      {{"model", JsonValue(trim(config.model))},
+       {"languages", JsonValue(config.languages)},
+       {"image_base64", JsonValue(imageBase64)},
+       {"mime_type", JsonValue(mimeType.empty() ? "image/png" : mimeType)}});
+  r.url = ep;
+  r.headers = {{"Content-Type", "application/json"},
+               {"Authorization", "Bearer " + trim(config.apiKey)}};
+  r.body = stringifyJson(body, -1);
+  return r;
+}
+
+CloudOcrStatus parseCloudOcrResponse(const CloudOcrConfig& config,
+                                     const CloudHttpResponse& resp) {
+  const std::string id = providerId(config);
+  CloudOcrStatus st = baseStatus(resp);
+  auto parsed = parseJson(resp.body);
+  const JsonValue* root = parsed ? &*parsed : nullptr;
+  auto finishOk = [&](std::string text) {
+    st.text = trim(text);
+    if (st.text.empty()) {
+      st.state = CloudOcrState::EmptyText;
+      st.ok = false;
+      st.messageZh = ocrNoTextNotice();
+    } else {
+      st.state = CloudOcrState::Ok;
+      st.ok = true;
+      st.messageZh = "云端识别成功。";
+      if (st.quotaRemaining >= 0)
+        st.messageZh += "剩余额度约 " + std::to_string(st.quotaRemaining) + "。";
+    }
+    return st;
+  };
+  // 体内额度字段（通用/OpenAI 兼容中转常见），头已取到则不覆盖。
+  if (st.quotaRemaining < 0)
+    st.quotaRemaining = jsonInt(root, "quota_remaining");
+  if (st.quotaRemaining < 0) {
+    const JsonValue* usage = jsonFind(root, "usage");
+    st.quotaRemaining = jsonInt(usage, "quota_remaining");
+  }
+  if (id == "baidu") {
+    st.requestId = jsonStr(root, "log_id");
+    long long code = jsonInt(root, "error_code", 0);
+    if (code != 0) {
+      st.errorCode = std::to_string(code);
+      std::string msg = jsonStr(root, "error_msg");
+      // 百度错误码口径：17 每日限额、18 QPS、19 总限额、110/111 token
+      // 无效/过期、216201 图片格式、216202 图片大小、282000 内部错误。
+      if (code == 17 || code == 19) st.state = CloudOcrState::QuotaExceeded;
+      else if (code == 18) st.state = CloudOcrState::RateLimited;
+      else if (code == 110 || code == 111 || code == 100)
+        st.state = CloudOcrState::AuthFailed;
+      else if (code >= 216200 && code < 217000)
+        st.state = CloudOcrState::BadRequest;
+      else if (code == 282000) st.state = CloudOcrState::ServerError;
+      else st.state = CloudOcrState::UnknownError;
+      st.messageZh = "百度 OCR 识别失败（error_code=" + std::to_string(code) +
+                     (msg.empty() ? "" : " " + msg) + "）。";
+      if (st.state == CloudOcrState::QuotaExceeded)
+        st.messageZh += "额度可能已用尽，请查百度智能云控制台或改用本地识别。";
+      return st;
+    }
+    std::string text;
+    const JsonValue* words = jsonFind(root, "words_result");
+    if (words && words->isArray())
+      for (const auto& w : words->arrayValue) {
+        std::string line = jsonStr(&w, "words");
+        if (!line.empty()) { if (!text.empty()) text += "\n"; text += line; }
+      }
+    if (resp.status == 0 || resp.status >= 400) { classifyHttp(&st, resp); return st; }
+    return finishOk(text);
+  }
+  if (id == "tencent") {
+    const JsonValue* response = jsonFind(root, "Response");
+    st.requestId = jsonStr(response, "RequestId");
+    const JsonValue* err = jsonFind(response, "Error");
+    if (err && err->isObject()) {
+      st.errorCode = jsonStr(err, "Code");
+      std::string msg = jsonStr(err, "Message");
+      const std::string& c = st.errorCode;
+      if (c.rfind("AuthFailure", 0) == 0 || c.rfind("Unauthorized", 0) == 0)
+        st.state = CloudOcrState::AuthFailed;
+      else if (c.find("LimitExceeded") != std::string::npos ||
+               c.find("Quota") != std::string::npos)
+        st.state = CloudOcrState::QuotaExceeded;
+      else if (c.find("RequestLimitExceeded") != std::string::npos)
+        st.state = CloudOcrState::RateLimited;
+      else if (c.rfind("InvalidParameter", 0) == 0)
+        st.state = CloudOcrState::BadRequest;
+      else if (c.rfind("InternalError", 0) == 0)
+        st.state = CloudOcrState::ServerError;
+      else st.state = CloudOcrState::UnknownError;
+      // LimitExceeded 既可能是额度也可能是频率：腾讯口径
+      // LimitExceeded.* 多为资源包/额度，RequestLimitExceeded 为频率。
+      if (c.rfind("RequestLimitExceeded", 0) == 0)
+        st.state = CloudOcrState::RateLimited;
+      st.messageZh = "腾讯云 OCR 识别失败（" + c +
+                     (msg.empty() ? "" : "：" + msg) + "）。";
+      return st;
+    }
+    std::string text;
+    const JsonValue* dets = jsonFind(response, "TextDetections");
+    if (dets && dets->isArray())
+      for (const auto& d : dets->arrayValue) {
+        std::string line = jsonStr(&d, "DetectedText");
+        if (!line.empty()) { if (!text.empty()) text += "\n"; text += line; }
+      }
+    if (resp.status == 0 || resp.status >= 400) { classifyHttp(&st, resp); return st; }
+    return finishOk(text);
+  }
+  if (id == "google") {
+    const JsonValue* err = jsonFind(root, "error");
+    const JsonValue* responses = jsonFind(root, "responses");
+    const JsonValue* first =
+        (responses && responses->isArray() && !responses->arrayValue.empty())
+            ? &responses->arrayValue[0] : nullptr;
+    if (!err && first) err = jsonFind(first, "error");
+    if (err && err->isObject()) {
+      st.errorCode = jsonStr(err, "status");
+      if (st.errorCode.empty()) st.errorCode = jsonStr(err, "code");
+      std::string msg = jsonStr(err, "message");
+      if (st.errorCode == "RESOURCE_EXHAUSTED")
+        st.state = CloudOcrState::QuotaExceeded;
+      else if (st.errorCode == "UNAUTHENTICATED" ||
+               st.errorCode == "PERMISSION_DENIED")
+        st.state = CloudOcrState::AuthFailed;
+      else if (st.errorCode == "INVALID_ARGUMENT")
+        st.state = CloudOcrState::BadRequest;
+      else if (resp.status >= 500) st.state = CloudOcrState::ServerError;
+      else st.state = CloudOcrState::UnknownError;
+      st.messageZh = "Google Vision 识别失败（" + st.errorCode +
+                     (msg.empty() ? "" : "：" + msg) + "）。";
+      return st;
+    }
+    std::string text;
+    const JsonValue* full = jsonFind(first, "fullTextAnnotation");
+    text = jsonStr(full, "text");
+    if (text.empty()) {
+      const JsonValue* ann = jsonFind(first, "textAnnotations");
+      if (ann && ann->isArray() && !ann->arrayValue.empty())
+        text = jsonStr(&ann->arrayValue[0], "description");
+    }
+    if (resp.status == 0 || resp.status >= 400) { classifyHttp(&st, resp); return st; }
+    return finishOk(text);
+  }
+  // openai / generic 共用错误形状 {error:{message,type,code}} 与文本形状。
+  const JsonValue* err = jsonFind(root, "error");
+  if (err && (err->isObject() || err->isString())) {
+    std::string msg = err->isString() ? err->stringValue : jsonStr(err, "message");
+    st.errorCode = err->isObject() ? jsonStr(err, "code") : "";
+    if (st.errorCode.empty() && err->isObject())
+      st.errorCode = jsonStr(err, "type");
+    if (st.errorCode == "insufficient_quota" ||
+        msg.find("quota") != std::string::npos)
+      st.state = CloudOcrState::QuotaExceeded;
+    else if (resp.status == 401 || resp.status == 403 ||
+             st.errorCode == "invalid_api_key")
+      st.state = CloudOcrState::AuthFailed;
+    else if (resp.status == 429) st.state = CloudOcrState::RateLimited;
+    else if (resp.status >= 500) st.state = CloudOcrState::ServerError;
+    else if (resp.status >= 400) st.state = CloudOcrState::BadRequest;
+    else st.state = CloudOcrState::UnknownError;
+    st.messageZh = "云端识别失败" +
+        (st.errorCode.empty() ? "" : "（" + st.errorCode + "）") +
+        (msg.empty() ? "。" : "：" + msg);
+    return st;
+  }
+  if (resp.status == 0 || resp.status >= 400) { classifyHttp(&st, resp); return st; }
+  std::string text = jsonStr(root, "text");
+  if (text.empty()) {
+    const JsonValue* choices = jsonFind(root, "choices");
+    if (choices && choices->isArray() && !choices->arrayValue.empty()) {
+      const JsonValue* message = jsonFind(&choices->arrayValue[0], "message");
+      text = jsonStr(message, "content");
+    }
+  }
+  return finishOk(text);
+}
+
+namespace {
+// 1x1 透明 PNG（连接测试真发识别用）。
+const char* kTinyPngBase64 =
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8Xw8AAwMCAO+ip1sAAAAASUVORK5CYII=";
+CloudOcrStatus notConfigured(const std::string& why) {
+  CloudOcrStatus st;
+  st.state = CloudOcrState::NotConfigured;
+  st.messageZh = why;
+  return st;
+}
+// 编排：校验配置 -> 百度换 token -> 发请求 -> 解析。test=true 时
+// OpenAI 兼容改走 GET /models 且成功文案为连接成功。
+CloudOcrStatus runCloud(const CloudOcrConfig& config,
+                        const std::string& imageBase64,
+                        const std::string& mimeType,
+                        const CloudHttpTransport& transport,
+                        long long nowEpochSec, bool test) {
+  std::string cfgErr = cloudOcrConfigError(config);
+  if (!cfgErr.empty()) return notConfigured(cfgErr);
+  if (!transport)
+    return notConfigured("云端识别传输未接线（app 未注入 HTTP 发送器）。");
+  std::string token;
+  if (providerId(config) == "baidu") {
+    CloudHttpResponse tokResp = transport(buildBaiduTokenRequest(config));
+    CloudOcrStatus tokStatus;
+    token = parseBaiduTokenResponse(tokResp, &tokStatus);
+    if (token.empty()) return tokStatus;
+  }
+  CloudHttpRequest req =
+      test ? buildCloudOcrTestRequest(config, token, nowEpochSec)
+           : buildCloudOcrRequest(config, imageBase64, mimeType, token,
+                                  nowEpochSec);
+  CloudHttpResponse resp = transport(req);
+  if (test && providerId(config) == "openai") {
+    CloudOcrStatus st = baseStatus(resp);
+    if (resp.status >= 200 && resp.status < 300) {
+      st.state = CloudOcrState::Ok;
+      st.ok = true;
+      st.messageZh = "连接成功：端点可达、密钥有效（模型列表已返回；"
+                     "识别额度以服务商控制台为准）。";
+      if (st.quotaRemaining >= 0)
+        st.messageZh += "剩余额度约 " + std::to_string(st.quotaRemaining) + "。";
+      return st;
+    }
+    auto parsed = parseJson(resp.body);
+    const JsonValue* root = parsed ? &*parsed : nullptr;
+    const JsonValue* err = jsonFind(root, "error");
+    if (err && err->isObject()) {
+      st.errorCode = jsonStr(err, "code");
+      std::string msg = jsonStr(err, "message");
+      classifyHttp(&st, resp);
+      if (!msg.empty()) st.messageZh += "（" + msg + "）";
+      return st;
+    }
+    classifyHttp(&st, resp);
+    return st;
+  }
+  CloudOcrStatus st = parseCloudOcrResponse(config, resp);
+  if (test) {
+    // 测试图无文字：EmptyText 说明链路通（鉴权/额度/网络都过），
+    // 对连接测试而言是成功，文案如实说明耗了 1 次识别。
+    if (st.state == CloudOcrState::EmptyText) {
+      st.state = CloudOcrState::Ok;
+      st.ok = true;
+      st.messageZh = "连接成功：鉴权与接口正常（测试图无文字，"
+                     "本次消耗 1 次识别额度）。";
+      if (st.quotaRemaining >= 0)
+        st.messageZh += "剩余额度约 " + std::to_string(st.quotaRemaining) + "。";
+    } else if (st.state == CloudOcrState::Ok) {
+      st.messageZh = "连接成功：鉴权与接口正常（本次消耗 1 次识别额度）。";
+    }
+  }
+  return st;
+}
+}  // namespace
+
+CloudHttpRequest buildCloudOcrTestRequest(const CloudOcrConfig& config,
+                                          const std::string& accessToken,
+                                          long long nowEpochSec) {
+  if (providerId(config) == "openai") {
+    // GET {base}/models：端点若以 /chat/completions 结尾则替换尾段。
+    std::string ep = endpointOf(config);
+    const std::string suffix = "/chat/completions";
+    if (ep.size() > suffix.size() &&
+        ep.compare(ep.size() - suffix.size(), suffix.size(), suffix) == 0)
+      ep = ep.substr(0, ep.size() - suffix.size()) + "/models";
+    CloudHttpRequest r;
+    r.method = "GET";
+    r.url = ep;
+    r.headers = {{"Authorization", "Bearer " + trim(config.apiKey)},
+                 {"Accept", "application/json"}};
+    return r;
+  }
+  return buildCloudOcrRequest(config, kTinyPngBase64, "image/png",
+                              accessToken, nowEpochSec);
+}
+CloudOcrStatus testCloudOcrConnection(const CloudOcrConfig& config,
+                                      const CloudHttpTransport& transport,
+                                      long long nowEpochSec) {
+  return runCloud(config, kTinyPngBase64, "image/png", transport,
+                  nowEpochSec, true);
+}
+CloudOcrStatus recognizeCloudOcr(const CloudOcrConfig& config,
+                                 const std::vector<uint8_t>& imageBytes,
+                                 const std::string& mimeType,
+                                 const CloudHttpTransport& transport,
+                                 long long nowEpochSec) {
+  return runCloud(config, base64Encode(imageBytes.data(), imageBytes.size()),
+                  mimeType, transport, nowEpochSec, false);
+}
+
+// ---- 密钥混淆存储（回退方案，非加密，见 import.hpp 说明）----
+namespace {
+std::string secretKeystream(const std::string& deviceSalt, size_t n) {
+  std::string out;
+  uint32_t counter = 0;
+  while (out.size() < n) {
+    out += sha256Raw("pro-pages-tool-secret-v1|" + deviceSalt + "|" +
+                     std::to_string(counter++));
+  }
+  out.resize(n);
+  return out;
+}
+bool base64Decode(const std::string& s, std::string* out) {
+  auto val = [](char c) -> int {
+    if (c >= 'A' && c <= 'Z') return c - 'A';
+    if (c >= 'a' && c <= 'z') return c - 'a' + 26;
+    if (c >= '0' && c <= '9') return c - '0' + 52;
+    if (c == '+') return 62;
+    if (c == '/') return 63;
+    return -1;
+  };
+  std::string clean;
+  for (char c : s)
+    if (!std::isspace(static_cast<unsigned char>(c))) clean += c;
+  if (clean.empty() || clean.size() % 4) return false;
+  out->clear();
+  for (size_t i = 0; i < clean.size(); i += 4) {
+    int pad = 0;
+    uint32_t v = 0;
+    for (int k = 0; k < 4; ++k) {
+      char c = clean[i + k];
+      if (c == '=') { ++pad; v <<= 6; }
+      else {
+        int d = val(c);
+        if (d < 0 || pad) return false;
+        v = (v << 6) | uint32_t(d);
+      }
+    }
+    if (pad > 2) return false;
+    out->push_back(char((v >> 16) & 0xFF));
+    if (pad < 2) out->push_back(char((v >> 8) & 0xFF));
+    if (pad < 1) out->push_back(char(v & 0xFF));
+  }
+  return true;
+}
+}  // namespace
+bool isStoredSecretEncoded(const std::string& stored) {
+  return stored.rfind("obf1:", 0) == 0;
+}
+std::string encodeStoredSecret(const std::string& secret,
+                               const std::string& deviceSalt) {
+  if (secret.empty()) return "";
+  std::string ks = secretKeystream(deviceSalt, secret.size());
+  std::string xored = secret;
+  for (size_t i = 0; i < xored.size(); ++i) xored[i] = char(xored[i] ^ ks[i]);
+  return "obf1:" + base64Encode(
+      reinterpret_cast<const uint8_t*>(xored.data()), xored.size());
+}
+std::string decodeStoredSecret(const std::string& stored,
+                               const std::string& deviceSalt) {
+  if (!isStoredSecretEncoded(stored)) return "";
+  std::string raw;
+  if (!base64Decode(stored.substr(5), &raw)) return "";
+  std::string ks = secretKeystream(deviceSalt, raw.size());
+  for (size_t i = 0; i < raw.size(); ++i) raw[i] = char(raw[i] ^ ks[i]);
+  return raw;
+}
+std::string redactSecretForLog(const std::string& secret) {
+  if (secret.size() <= 6) return "***";
+  return secret.substr(0, 2) + "***" + secret.substr(secret.size() - 2);
 }
 
 std::string TesseractCliOcrEngine::resolvedExePath() const {
@@ -1461,7 +2228,8 @@ struct PdfStringState {
       nullptr;
   const std::map<uint32_t, std::string>* fallbackCmap = nullptr;
   bool unmapped = false;
-  double pageWidth = 0;  // /MediaBox 宽（双栏判定用；0=未知按文本跨度估）
+  double pageWidth = 0;  // /MediaBox 宽（分栏判定参考；0=未知按文本跨度估）
+  int pageRotation = 0;  // 页 /Rotate（0/90/180/270，显示旋转）
 };
 std::string decodePdfString(const std::string& bytes, PdfStringState* st) {
   if (bytes.size() >= 2 && static_cast<uint8_t>(bytes[0]) == 0xFE &&
@@ -1558,6 +2326,7 @@ std::string parseContentStream(const std::string& s, PdfStringState* st) {
   // 操作符时 positioned=false，回落内容流顺序的 legacy 文本。
   std::vector<PdfTextRun> runs;
   double curX = 0, curY = 0, lineStartX = 0, leading = 0, fontSize = 0;
+  int textRotation = 0;  // Tm 矩阵推导的文本方向（度，吸附 0/90/180/270）
   bool positioned = false;
   auto stackNums = [&]() {
     std::vector<double> nums;
@@ -1574,8 +2343,13 @@ std::string parseContentStream(const std::string& s, PdfStringState* st) {
     run.y = curY;
     run.fontSize = fontSize;
     run.width = estimateRunWidth(frag, fontSize);
+    // /Rotate 是顺时针显示旋转，与 Tm 逆时针文本方向符号相反。
+    run.rotation = ((textRotation - st->pageRotation) % 360 + 360) % 360;
     runs.push_back(run);
-    curX += run.width;
+    // 沿文本方向推进当前点（旋转页行内坐标才对）。
+    const double rad = textRotation * 3.141592653589793 / 180.0;
+    curX += run.width * std::cos(rad);
+    curY += run.width * std::sin(rad);
   };
   auto newline = [&]() {
     if (!out.empty() && out.back() != '\n') out += '\n';
@@ -1744,6 +2518,7 @@ std::string parseContentStream(const std::string& s, PdfStringState* st) {
     // 操作符：消费栈
     if (word == "BT") {
       curX = curY = lineStartX = 0;
+      textRotation = 0;
     } else if (word == "Td" || word == "TD") {
       auto nums = stackNums();
       if (nums.size() >= 2) {
@@ -1760,6 +2535,13 @@ std::string parseContentStream(const std::string& s, PdfStringState* st) {
         curX = lineStartX = nums[nums.size() - 2];
         curY = nums[nums.size() - 1];
         positioned = true;
+        // a b c d e f：文本方向 atan2(b,a)，吸附到直角（斜排按最近直角）。
+        double a = nums[nums.size() - 6], b = nums[nums.size() - 5];
+        if (a != 0 || b != 0) {
+          double deg = std::atan2(b, a) * 180.0 / 3.141592653589793;
+          int snapped = static_cast<int>(std::lround(deg / 90.0)) * 90;
+          textRotation = ((snapped % 360) + 360) % 360;
+        }
       }
     } else if (word == "TL") {
       auto nums = stackNums();
@@ -1977,6 +2759,17 @@ double mediaBoxWidth(const std::string& dict) {
   const double w = v[2] - v[0];
   return w > 0 ? w : 0;
 }
+// /Rotate N -> 吸附 0/90/180/270；无此键返回 -1（可继承父节点）。
+int pageRotateOf(const std::string& dict) {
+  size_t pos = dict.find("/Rotate");
+  if (pos == std::string::npos) return -1;
+  const char* p = dict.c_str() + pos + 7;
+  char* end = nullptr;
+  long v = std::strtol(p, &end, 10);
+  if (end == p) return -1;
+  int snapped = static_cast<int>(std::lround(v / 90.0)) * 90;
+  return ((snapped % 360) + 360) % 360;
+}
 }  // namespace
 
 PdfTextResult BuiltinPdfTextExtractor::extract(
@@ -2147,6 +2940,16 @@ PdfTextResult BuiltinPdfTextExtractor::extract(
             p = refAfterKey(dicts[p], "/Parent");
           }
         }
+        st.pageRotation = pageRotateOf(dict);
+        if (st.pageRotation < 0) {  // /Rotate 同样可继承父 Pages
+          int p = refAfterKey(dict, "/Parent");
+          for (int d = 0; p >= 0 && dicts.count(p) && d < 4; ++d) {
+            st.pageRotation = pageRotateOf(dicts[p]);
+            if (st.pageRotation >= 0) break;
+            p = refAfterKey(dicts[p], "/Parent");
+          }
+        }
+        if (st.pageRotation < 0) st.pageRotation = 0;
         st.cmap = &cmap;
         st.fontKnown = false;
         std::string page = parseContentStream(*sit->second, &st);
@@ -2161,6 +2964,8 @@ PdfTextResult BuiltinPdfTextExtractor::extract(
     if (!trim(pageText).empty()) text = pageText;
   }
   st.pageWidth = mediaBoxWidth(doc);
+  st.pageRotation = pageRotateOf(doc);
+  if (st.pageRotation < 0) st.pageRotation = 0;
   for (const auto& s : streams) {
     if (!text.empty()) break;  // 按页提取已成功，不再全扫描
     if (s.decoded.find("beginbf") != std::string::npos) continue;
@@ -2326,10 +3131,12 @@ std::vector<std::string> pdfRendererArgs(const std::string& pdfPath,
   return {"-png", "-r", std::to_string(dpi), pdfPath, outPrefix};
 }
 
-// ---- PDF 双栏基础还原 ----
+// ---- PDF 版面还原（1.1.0 多栏/表格/旋转）----
 namespace {
 // 同栏内按行合并：y 接近（容差取字号一半，至少 2pt）视为同一行，
 // 行内按 x 排序，片段间 x 间隙大时补空格（词距），小间隙直接拼。
+// 表格：连续 >=2 行、每行 >=3 个单元格且列 x 起点对齐（±12pt）时
+// 判为表格，单元格以制表符连接（歌谱对照表/节目单常见形态）。
 std::vector<std::string> mergeRunsToLines(std::vector<PdfTextRun> runs) {
   std::vector<std::string> lines;
   if (runs.empty()) return lines;
@@ -2341,19 +3148,44 @@ std::vector<std::string> mergeRunsToLines(std::vector<PdfTextRun> runs) {
     if (a.y != b.y) return a.y > b.y;  // PDF y 越大越靠上
     return a.x < b.x;
   });
-  std::vector<PdfTextRun> line;
-  double lineY = runs.front().y;
-  auto flush = [&]() {
-    if (line.empty()) return;
-    std::sort(line.begin(), line.end(),
+  // 先分组为行（每行 runs 按 x 序）。
+  std::vector<std::vector<PdfTextRun>> rows;
+  for (const auto& r : runs) {
+    if (rows.empty() || std::abs(r.y - rows.back().front().y) > tol)
+      rows.push_back({r});
+    else
+      rows.back().push_back(r);
+  }
+  for (auto& row : rows)
+    std::sort(row.begin(), row.end(),
               [](const PdfTextRun& a, const PdfTextRun& b) {
                 return a.x < b.x;
               });
+  auto rowCells = [](const std::vector<PdfTextRun>& row) {
+    // 单元格切分：x 间隙 > max(14pt, 1.4em) 视为列间隙。
+    std::vector<std::pair<double, std::string>> cells;
+    double prevEnd = 0;
+    for (const auto& r : row) {
+      double gapAt = std::max(14.0, (r.fontSize > 0 ? r.fontSize : 12.0) * 1.4);
+      if (cells.empty() || r.x - prevEnd > gapAt) {
+        cells.push_back({r.x, r.text});
+      } else {
+        std::string& cell = cells.back().second;
+        double spaceAt = r.fontSize > 0 ? r.fontSize * 0.3 : 3.0;
+        if (r.x - prevEnd > spaceAt && !cell.empty() && cell.back() != ' ')
+          cell += ' ';
+        cell += r.text;
+      }
+      prevEnd = r.x + std::max(0.0, r.width);
+    }
+    return cells;
+  };
+  auto rowText = [&](const std::vector<PdfTextRun>& row) {
     std::string text;
     double prevEnd = 0;
     bool first = true;
-    for (const auto& r : line) {
-      if (!first && r.width >= 0) {
+    for (const auto& r : row) {
+      if (!first) {
         const double gap = r.x - prevEnd;
         const double spaceAt = r.fontSize > 0 ? r.fontSize * 0.3 : 3.0;
         if (gap > spaceAt && !text.empty() && text.back() != ' ')
@@ -2363,110 +3195,209 @@ std::vector<std::string> mergeRunsToLines(std::vector<PdfTextRun> runs) {
       prevEnd = r.x + std::max(0.0, r.width);
       first = false;
     }
-    if (!trim(text).empty()) lines.push_back(text);
-    line.clear();
+    return text;
   };
-  for (const auto& r : runs) {
-    if (!line.empty() && std::abs(r.y - lineY) > tol) flush();
-    if (line.empty()) lineY = r.y;
-    line.push_back(r);
+  std::vector<std::vector<std::pair<double, std::string>>> allCells;
+  for (auto& row : rows) allCells.push_back(rowCells(row));
+  auto isTableRow = [&](size_t i, size_t j) {
+    // i,j 两行同列数>=3 且列起点对齐 -> 同一表格。
+    if (allCells[i].size() < 3 || allCells[i].size() != allCells[j].size())
+      return false;
+    for (size_t c = 0; c < allCells[i].size(); ++c)
+      if (std::abs(allCells[i][c].first - allCells[j][c].first) > 12.0)
+        return false;
+    return true;
+  };
+  for (size_t i = 0; i < rows.size();) {
+    bool table = i + 1 < rows.size() && isTableRow(i, i + 1);
+    if (!table) {
+      std::string text = rowText(rows[i]);
+      if (!trim(text).empty()) lines.push_back(text);
+      ++i;
+      continue;
+    }
+    size_t j = i + 1;
+    while (j + 1 < rows.size() && isTableRow(i, j + 1)) ++j;
+    for (size_t k = i; k <= j; ++k) {
+      std::string text;
+      for (size_t c = 0; c < allCells[k].size(); ++c) {
+        if (c) text += '\t';
+        text += trim(allCells[k][c].second);
+      }
+      if (!trim(text).empty()) lines.push_back(text);
+    }
+    i = j + 1;
   }
-  flush();
   return lines;
+}
+
+// 递归 XY-cut 多栏：找纵向空白带（无 run 跨越，或跨越者只是栏外
+// 标题/页脚）分左右，递归至多 4 栏（depth<2 两次切分）。
+bool looksLikeTable(const std::vector<PdfTextRun>& runs) {
+  // 与 mergeRunsToLines 同口径的粗判：>=2 行、每行 >=3 单元格、
+  // 列起点对齐。只为在切栏前拦下表格，细判仍在 merge 内。
+  double tol = 2.0;
+  for (const auto& r : runs)
+    if (r.fontSize > 0) tol = std::max(tol, r.fontSize * 0.5);
+  std::vector<std::vector<PdfTextRun>> rows;
+  std::vector<PdfTextRun> sorted = runs;
+  std::sort(sorted.begin(), sorted.end(),
+            [](const PdfTextRun& a, const PdfTextRun& b) {
+              if (a.y != b.y) return a.y > b.y;
+              return a.x < b.x;
+            });
+  for (const auto& r : sorted) {
+    if (rows.empty() || std::abs(r.y - rows.back().front().y) > tol)
+      rows.push_back({r});
+    else
+      rows.back().push_back(r);
+  }
+  if (rows.size() < 2) return false;
+  // 与多栏歌词的几何歧义靠单元格长度分：表格单元格多为短词，
+  // 歌词栏行较长。平均 >12 字按多栏处理（长单元格表格会漏判，
+  // 属基础还原边界）。
+  {
+    double totalChars = 0;
+    for (const auto& r : runs) {
+      size_t chars = 0;
+      for (unsigned char c : r.text)
+        if ((c & 0xC0) != 0x80) ++chars;
+      totalChars += static_cast<double>(chars);
+    }
+    if (!runs.empty() && totalChars / runs.size() > 12.0) return false;
+  }
+  auto cellStarts = [](std::vector<PdfTextRun> row) {
+    std::sort(row.begin(), row.end(),
+              [](const PdfTextRun& a, const PdfTextRun& b) {
+                return a.x < b.x;
+              });
+    std::vector<double> starts;
+    double prevEnd = 0;
+    for (const auto& r : row) {
+      double gapAt =
+          std::max(14.0, (r.fontSize > 0 ? r.fontSize : 12.0) * 1.4);
+      if (starts.empty() || r.x - prevEnd > gapAt) starts.push_back(r.x);
+      prevEnd = r.x + std::max(0.0, r.width);
+    }
+    return starts;
+  };
+  std::vector<double> first = cellStarts(rows[0]);
+  if (first.size() < 3) return false;
+  int aligned = 1;
+  for (size_t i = 1; i < rows.size(); ++i) {
+    std::vector<double> starts = cellStarts(rows[i]);
+    if (starts.size() != first.size()) continue;
+    bool ok = true;
+    for (size_t c = 0; c < first.size(); ++c)
+      if (std::abs(starts[c] - first[c]) > 12.0) ok = false;
+    if (ok) ++aligned;
+  }
+  return aligned >= 2;
+}
+std::vector<std::string> orderBlock(std::vector<PdfTextRun> runs, int depth) {
+  if (runs.size() < 4 || depth >= 2) return mergeRunsToLines(runs);
+  if (looksLikeTable(runs)) return mergeRunsToLines(runs);
+  double minX = runs.front().x, maxEnd = runs.front().x;
+  for (const auto& r : runs) {
+    minX = std::min(minX, r.x);
+    maxEnd = std::max(maxEnd, r.x + std::max(0.0, r.width));
+  }
+  const double span = maxEnd - minX;
+  if (span <= 0) return mergeRunsToLines(runs);
+  // 候选 gutter：run 中心点排序后相邻大间隙（沿用双栏判据并递归）。
+  std::vector<double> centers;
+  for (const auto& r : runs)
+    centers.push_back(r.x + std::max(0.0, r.width) * 0.5);
+  std::sort(centers.begin(), centers.end());
+  double bestGap = std::max(24.0, span * 0.06);
+  double gutter = 0;
+  bool found = false;
+  for (size_t i = 1; i < centers.size(); ++i) {
+    const double mid = (centers[i - 1] + centers[i]) * 0.5;
+    const double rel = (mid - minX) / span;
+    if (rel < 0.15 || rel > 0.85) continue;
+    const double gap = centers[i] - centers[i - 1];
+    if (gap <= bestGap) continue;
+    size_t left = 0, right = 0;
+    double lMinY = 1e18, lMaxY = -1e18, rMinY = 1e18, rMaxY = -1e18;
+    for (const auto& r : runs) {
+      const double c = r.x + std::max(0.0, r.width) * 0.5;
+      if (c < mid) {
+        ++left;
+        lMinY = std::min(lMinY, r.y); lMaxY = std::max(lMaxY, r.y);
+      } else {
+        ++right;
+        rMinY = std::min(rMinY, r.y); rMaxY = std::max(rMaxY, r.y);
+      }
+    }
+    if (left < 2 || right < 2) continue;
+    if (std::min(lMaxY, rMaxY) < std::max(lMinY, rMinY)) continue;
+    bestGap = gap;
+    gutter = mid;
+    found = true;
+  }
+  if (!found) return mergeRunsToLines(runs);
+  std::vector<PdfTextRun> left, right, spanning;
+  for (const auto& r : runs) {
+    const double end = r.x + std::max(0.0, r.width);
+    if (r.width > 0 && r.x < gutter - 6 && end > gutter + 6)
+      spanning.push_back(r);
+    else if (r.x + std::max(0.0, r.width) * 0.5 < gutter)
+      left.push_back(r);
+    else
+      right.push_back(r);
+  }
+  if (left.size() < 2 || right.size() < 2) return mergeRunsToLines(runs);
+  // 表格行会横跨多列被误判 spanning：跨栏 run 占多数时不是分栏版面，
+  // 回落行合并（表格判定在 mergeRunsToLines 内）。
+  if (spanning.size() * 2 > runs.size()) return mergeRunsToLines(runs);
+  double colTop = -1e18, colBottom = 1e18;
+  for (const auto* col : {&left, &right})
+    for (const auto& r : *col) {
+      colTop = std::max(colTop, r.y);
+      colBottom = std::min(colBottom, r.y);
+    }
+  std::vector<PdfTextRun> head, tail, middle;
+  for (const auto& r : spanning) {
+    if (r.y > colTop) head.push_back(r);
+    else if (r.y < colBottom) tail.push_back(r);
+    else middle.push_back(r);
+  }
+  std::vector<std::string> out;
+  auto append = [&](std::vector<std::string> part) {
+    out.insert(out.end(), part.begin(), part.end());
+  };
+  append(mergeRunsToLines(head));
+  append(orderBlock(left, depth + 1));
+  append(orderBlock(right, depth + 1));
+  append(mergeRunsToLines(middle));
+  append(mergeRunsToLines(tail));
+  return out;
 }
 }  // namespace
 std::vector<std::string> orderPdfTextRuns(
     const std::vector<PdfTextRun>& runsIn, double pageWidth) {
-  // 按页分组（页序升序），页内判双栏；无坐标信息时退化为单栏 y 序，
-  // 调用方在完全无位置时不走这里（保留内容流顺序）。
+  (void)pageWidth;  // 1.1.0 起按文本跨度判栏，页宽仅保留参数兼容
   std::map<int, std::vector<PdfTextRun>> byPage;
   for (const auto& r : runsIn)
     if (!trim(r.text).empty()) byPage[r.page].push_back(r);
   std::vector<std::string> out;
   for (auto& [page, runs] : byPage) {
     (void)page;
-    double minX = runs.front().x, maxEnd = runs.front().x;
-    for (const auto& r : runs) {
-      minX = std::min(minX, r.x);
-      maxEnd = std::max(maxEnd, r.x + std::max(0.0, r.width));
+    // 旋转归一：按 run.rotation 把坐标转到阅读系（u 沿行、v 向上），
+    // 之后多栏/表格/行序逻辑与正放页完全一致。整页 /Rotate 与 Tm
+    // 旋转都在提取时折进 rotation；混排旋转侧栏按各自方向归一，
+    // 位置关系为近似（基础还原边界，见 import.hpp）。
+    for (auto& r : runs) {
+      int rot = ((r.rotation % 360) + 360) % 360;
+      double x = r.x, y = r.y;
+      if (rot == 90) { r.x = y; r.y = -x; }
+      else if (rot == 180) { r.x = -x; r.y = -y; }
+      else if (rot == 270) { r.x = -y; r.y = x; }
+      r.rotation = 0;
     }
-    const double span = pageWidth > 0 ? pageWidth : (maxEnd - minX);
-    // 找 gutter：相邻 run 中心点之间最大的横向空白，且落在版心
-    // 25%~75% 区间、两侧各至少 2 条、两栏 y 区间重叠。
-    double gutter = 0;
-    bool twoColumn = false;
-    if (runs.size() >= 4 && span > 0) {
-      std::vector<double> centers;
-      for (const auto& r : runs)
-        centers.push_back(r.x + std::max(0.0, r.width) * 0.5);
-      std::sort(centers.begin(), centers.end());
-      double bestGap = std::max(24.0, span * 0.08);
-      for (size_t i = 1; i < centers.size(); ++i) {
-        const double mid = (centers[i - 1] + centers[i]) * 0.5;
-        const double rel = pageWidth > 0 ? mid / pageWidth
-                                         : (mid - minX) / span;
-        if (rel < 0.25 || rel > 0.75) continue;
-        const double gap = centers[i] - centers[i - 1];
-        if (gap <= bestGap) continue;
-        size_t left = 0, right = 0;
-        double lMinY = 1e18, lMaxY = -1e18, rMinY = 1e18, rMaxY = -1e18;
-        for (const auto& r : runs) {
-          const double c = r.x + std::max(0.0, r.width) * 0.5;
-          if (c < mid) {
-            ++left;
-            lMinY = std::min(lMinY, r.y);
-            lMaxY = std::max(lMaxY, r.y);
-          } else {
-            ++right;
-            rMinY = std::min(rMinY, r.y);
-            rMaxY = std::max(rMaxY, r.y);
-          }
-        }
-        if (left < 2 || right < 2) continue;
-        // 两栏须在纵向重叠（否则只是上下错落的单栏，如居中标题+正文）
-        if (std::min(lMaxY, rMaxY) < std::max(lMinY, rMinY)) continue;
-        bestGap = gap;
-        gutter = mid;
-        twoColumn = true;
-      }
-    }
-    if (!twoColumn) {
-      auto lines = mergeRunsToLines(runs);
-      out.insert(out.end(), lines.begin(), lines.end());
-      continue;
-    }
-    std::vector<PdfTextRun> left, right, spanning;
-    for (const auto& r : runs) {
-      const double end = r.x + std::max(0.0, r.width);
-      // 横跨 gutter 的长行（标题/页脚）不进任一栏
-      if (r.width > 0 && r.x < gutter - 6 && end > gutter + 6)
-        spanning.push_back(r);
-      else if (r.x + std::max(0.0, r.width) * 0.5 < gutter)
-        left.push_back(r);
-      else
-        right.push_back(r);
-    }
-    if (left.size() < 2 || right.size() < 2) {
-      auto lines = mergeRunsToLines(runs);
-      out.insert(out.end(), lines.begin(), lines.end());
-      continue;
-    }
-    double colTop = -1e18, colBottom = 1e18;
-    for (const auto* col : {&left, &right})
-      for (const auto& r : *col) {
-        colTop = std::max(colTop, r.y);
-        colBottom = std::min(colBottom, r.y);
-      }
-    std::vector<PdfTextRun> head, tail, middle;
-    for (const auto& r : spanning) {
-      if (r.y > colTop) head.push_back(r);
-      else if (r.y < colBottom) tail.push_back(r);
-      else middle.push_back(r);
-    }
-    for (const auto& part : {head, left, right, middle, tail}) {
-      auto lines = mergeRunsToLines(part);
-      out.insert(out.end(), lines.begin(), lines.end());
-    }
+    auto lines = orderBlock(runs, 0);
+    out.insert(out.end(), lines.begin(), lines.end());
   }
   return out;
 }
