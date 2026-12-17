@@ -376,16 +376,27 @@ QDialog* MainWindow::createCanvasSetupDialog() {
   wSpin->setObjectName(QStringLiteral("canvasCustomW"));
   wSpin->setRange(lyriccore::kCanvasMinW, lyriccore::kCanvasMaxW);
   wSpin->setValue(canvas_.width);
-  wSpin->setPrefix(uiTr(QStringLiteral("qt.canvasWidth")) +
-                   QLatin1Char(' '));
+  wSpin->setSuffix(QStringLiteral(" px"));
+  wSpin->setMaximumWidth(170);
   auto* hSpin = new QSpinBox(dialog);
   hSpin->setObjectName(QStringLiteral("canvasCustomH"));
   hSpin->setRange(lyriccore::kCanvasMinH, lyriccore::kCanvasMaxH);
   hSpin->setValue(canvas_.height);
-  hSpin->setPrefix(uiTr(QStringLiteral("qt.canvasHeight")) +
-                   QLatin1Char(' '));
+  hSpin->setSuffix(QStringLiteral(" px"));
+  hSpin->setMaximumWidth(170);
+  {
+    auto* wl = new QLabel(uiTr(QStringLiteral("qt.canvasWidth")), dialog);
+    wl->setObjectName(QStringLiteral("canvasWidthLabel"));
+    customRow->addWidget(wl);
+  }
   customRow->addWidget(wSpin);
+  {
+    auto* hl = new QLabel(uiTr(QStringLiteral("qt.canvasHeight")), dialog);
+    hl->setObjectName(QStringLiteral("canvasHeightLabel"));
+    customRow->addWidget(hl);
+  }
   customRow->addWidget(hSpin);
+  customRow->addStretch();
   layout->addLayout(customRow);
   auto* error = new QLabel(dialog);
   error->setObjectName(QStringLiteral("canvasError"));

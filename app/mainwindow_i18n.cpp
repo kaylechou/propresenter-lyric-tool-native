@@ -143,6 +143,13 @@ void MainWindow::retranslateUi() {
       {"pageByLabel", "qt.pageByLabel"},
       {"paginateModeLabel", "qt.paginateModeLabel"},
       {"splitModeNote", "qt.splitModeNote"},
+      {"sectionAlignLabel", "qt.fontAlignLabel"},
+      {"sectionLineHeightLabel", "qt.fontLineHeightLabel"},
+      {"charFormatLineLabel", "qt.lineNoPrefix"},
+      {"charFormatStartLabel", "qt.startCharPrefix"},
+      {"charFormatEndLabel", "qt.endCharPrefix"},
+      {"charFormatScaleLabel", "qt.charScaleLabel"},
+      {"previewZoomLabel", "qt.previewZoomPrefix"},
       {"canvasSettingsBtn", "qt.canvasSettingsBtn"},
       {"previewZoomBtn", "qt.previewZoomBtn"},
       {"previewBgBtn", "qt.previewBgBtn"},
@@ -179,23 +186,11 @@ void MainWindow::retranslateUi() {
     else if (auto* e = findChild<QPlainTextEdit*>(it.key()))
       e->setPlaceholderText(uiTr(it.value()));
   }
-  // 数值框前缀
-  static const QHash<QString, QString> kPrefixKeys = {
-      {"maxCharsSpin", "qt.maxCharsPrefix"},
-      {"maxLinesSpin", "qt.maxLinesPrefix"},
-      {"zhSizeSpin", "qt.zhSizePrefix"},
-      {"lineHeightSpin", "qt.lineHeightPrefix"},
-      {"sectionLineHeight", "qt.lineHeightPrefix"},
-      {"charFormatLine", "qt.lineNoPrefix"},
-      {"charFormatStart", "qt.startCharPrefix"},
-      {"charFormatEnd", "qt.endCharPrefix"}};
-  for (auto it = kPrefixKeys.constBegin(); it != kPrefixKeys.constEnd(); ++it) {
-    if (auto* sp = findChild<QSpinBox*>(it.key())) sp->setPrefix(uiTr(it.value()));
-    else if (auto* sp = findChild<QDoubleSpinBox*>(it.key()))
-      sp->setPrefix(uiTr(it.value()));
-  }
-  if (auto* sp = findChild<QSpinBox*>(QStringLiteral("previewZoom")))
-    sp->setPrefix(uiTr(QStringLiteral("qt.previewZoomPrefix")));
+  // 数值框标签独立在左（1.1.1）：标签与数值不再挤同一输入框，
+  // 所有 spin 前缀清空，标签走 kLabelKeys 独立 QLabel。
+  for (auto* sp : findChildren<QSpinBox*>()) sp->setPrefix(QString());
+  for (auto* sp : findChildren<QDoubleSpinBox*>())
+    sp->setPrefix(QString());
   // 下拉项（对齐/装饰），保留选中序号
   auto reCombo = [this, esc](const QString& name, const QStringList& keys) {
     auto* cb = findChild<QComboBox*>(name);

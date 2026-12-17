@@ -246,6 +246,7 @@ const Entry kEntries[] = {
     {"qt.songArtist", {"歌手", "歌手", "Artist", "歌手", "가수"}},
     {"qt.routeDirect", {"直连", "直連", "direct", "直接", "직접"}},
     {"qt.routeBackup", {"备用", "備用", "backup", "予備", "예비"}},
+    {"qt.charScaleLabel", {"字号倍率", "字號倍率", "Size scale", "サイズ倍率", "크기 배율"}},
     {"qt.searchRunning", {"全网搜索中…（直连优先，备用线路兜底）", "全網搜尋中…（直連優先，備用線路兜底）", "Searching the web… (direct first, backup route as fallback)", "ウェブ検索中…（直接接続優先、予備回線で補完）", "웹 검색 중… (직접 연결 우선, 예비 회선 보완)"}},
     {"qt.ocrAvailable", {"OCR 识别组件可用（随包优先）", "OCR 識別元件可用（隨包優先）", "OCR component available (bundled first)", "OCR コンポーネント利用可能（同梱優先）", "OCR 구성 요소 사용 가능 (번들 우선)"}},
     {"qt.selectLibrarySong", {"请先选择歌库中的歌", "請先選擇歌庫中的歌", "Select a song in the library first", "先にライブラリの曲を選択してください", "먼저 라이브러리 곡을 선택하세요"}},

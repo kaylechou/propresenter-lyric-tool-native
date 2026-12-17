@@ -58,7 +58,7 @@ connect(zoomBtn, &QPushButton::clicked, this, [this]{
 auto* zoomSpin = new QSpinBox(page); zoomSpin->setObjectName("previewZoom");
 zoomSpin->setRange(40, 250); zoomSpin->setValue(100);
 zoomSpin->setSuffix(QStringLiteral("%"));
-zoomSpin->setPrefix(QStringLiteral("预览缩放 "));
+zoomSpin->setMaximumWidth(130);
 connect(zoomSpin, &QSpinBox::valueChanged, this,
         [this](int v){ setPreviewZoom(v / 100.0); });
 auto* bgBtn = new QPushButton(QStringLiteral("预览背景图…"), page);
@@ -73,7 +73,10 @@ bgClearBtn->setObjectName("previewBgClearBtn");
 connect(bgClearBtn, &QPushButton::clicked, this,
         [this]{ setPreviewBackground(QString()); });
 pvRow->addWidget(prevBtn); pvRow->addWidget(nextBtn);
-pvRow->addWidget(zoomBtn); pvRow->addWidget(zoomSpin);
+pvRow->addWidget(zoomBtn);
+{ auto* zl = new QLabel(QStringLiteral("预览缩放"), page);
+  zl->setObjectName("previewZoomLabel"); pvRow->addWidget(zl); }
+pvRow->addWidget(zoomSpin);
 pvRow->addWidget(bgBtn); pvRow->addWidget(bgClearBtn);
 pvRow->addStretch();
 pl->addLayout(pvRow);

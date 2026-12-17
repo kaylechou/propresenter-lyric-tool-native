@@ -7,6 +7,7 @@
 #include <QHBoxLayout>
 #include <QLineEdit>
 #include <QListWidget>
+#include <QLabel>
 #include <QPushButton>
 #include <QSpinBox>
 #include <QVBoxLayout>
@@ -23,7 +24,7 @@ alignCombo->addItems({QStringLiteral("左对齐"), QStringLiteral("右对齐"), 
 alignCombo->setCurrentIndex(2);
 auto* lhSpin = new QDoubleSpinBox(page); lhSpin->setObjectName("sectionLineHeight");
 lhSpin->setRange(0.5, 3.0); lhSpin->setSingleStep(0.1); lhSpin->setValue(1.0);
-lhSpin->setPrefix(QStringLiteral("行距倍数 "));
+lhSpin->setMaximumWidth(160);
 auto* row = new QHBoxLayout();
 auto mk = [&](const char* n, const QString& label, auto fn) {
   auto* b = new QPushButton(label, page); b->setObjectName(n);
@@ -36,16 +37,26 @@ mk("sectionRemove", QStringLiteral("删除段落"), [this]{ removeSection(sectio
 mk("sectionAdd", QStringLiteral("新增段落"), [this, nameEdit]{ addSection(nameEdit->text()); });
 mk("sectionFormatApply", QStringLiteral("应用对齐/行距"), [this, alignCombo, lhSpin]{
   setSectionFormat(sectionList_->currentRow(), alignCombo->currentIndex(), lhSpin->value()); });
-pl->addWidget(nameEdit); pl->addWidget(alignCombo); pl->addWidget(lhSpin);
+pl->addWidget(nameEdit);
+{
+  auto* r1 = new QHBoxLayout();
+  auto* al = new QLabel(QStringLiteral("对齐方式"), page);
+  al->setObjectName("sectionAlignLabel");
+  r1->addWidget(al); r1->addWidget(alignCombo);
+  auto* ll = new QLabel(QStringLiteral("行距倍数"), page);
+  ll->setObjectName("sectionLineHeightLabel");
+  r1->addWidget(ll); r1->addWidget(lhSpin); r1->addStretch();
+  pl->addLayout(r1);
+}
 pl->addLayout(row);
 // 逐句/逐字格式入口：段号/行号/字区间/颜色/粗体
 auto* cfRow = new QHBoxLayout();
 auto* cfLine = new QSpinBox(page); cfLine->setObjectName("charFormatLine");
-cfLine->setRange(0, 99); cfLine->setPrefix(QStringLiteral("行号 "));
+cfLine->setRange(0, 99); cfLine->setMaximumWidth(110);
 auto* cfStart = new QSpinBox(page); cfStart->setObjectName("charFormatStart");
-cfStart->setRange(0, 99); cfStart->setPrefix(QStringLiteral("起字 "));
+cfStart->setRange(0, 99); cfStart->setMaximumWidth(110);
 auto* cfEnd = new QSpinBox(page); cfEnd->setObjectName("charFormatEnd");
-cfEnd->setRange(0, 99); cfEnd->setValue(2); cfEnd->setPrefix(QStringLiteral("止字 "));
+cfEnd->setRange(0, 99); cfEnd->setValue(2); cfEnd->setMaximumWidth(110);
 auto* cfColor = new QLineEdit(page); cfColor->setObjectName("charFormatColor");
 cfColor->setText(QStringLiteral("#ffd54f"));
 auto* cfBtn = new QPushButton(QStringLiteral("应用逐字格式"), page);
@@ -69,7 +80,15 @@ afBtn->setObjectName("applyArtistCharFormat");
 connect(afBtn, &QPushButton::clicked, this, [this, cfStart, cfEnd, cfColor]{
   applyTitleCharFormatUi(true, cfStart->value(), cfEnd->value(),
                          cfColor->text(), true); });
-cfRow->addWidget(cfLine); cfRow->addWidget(cfStart); cfRow->addWidget(cfEnd);
+{
+  auto mkLab = [&](const char* n, const QString& t, QWidget* w) {
+    auto* l = new QLabel(t, page); l->setObjectName(n);
+    cfRow->addWidget(l); cfRow->addWidget(w);
+  };
+  mkLab("charFormatLineLabel", QStringLiteral("行号"), cfLine);
+  mkLab("charFormatStartLabel", QStringLiteral("起字"), cfStart);
+  mkLab("charFormatEndLabel", QStringLiteral("止字"), cfEnd);
+}
 cfRow->addWidget(cfColor); cfRow->addWidget(cfBtn); cfRow->addWidget(lfBtn);
 cfRow->addWidget(tfBtn); cfRow->addWidget(afBtn);
 pl->addLayout(cfRow);
@@ -82,7 +101,7 @@ cfItalic->setObjectName("charFormatItalic");
 auto* cfScale = new QDoubleSpinBox(page);
 cfScale->setObjectName("charFormatScale");
 cfScale->setRange(0.3, 3.0); cfScale->setSingleStep(0.1); cfScale->setValue(1.0);
-cfScale->setPrefix(QStringLiteral("字号倍率 "));
+cfScale->setMaximumWidth(140);
 auto* cfFont = new QLineEdit(page);
 cfFont->setObjectName("charFormatFont");
 cfFont->setPlaceholderText(QStringLiteral("逐字字体（空=继承）"));
@@ -107,6 +126,11 @@ connect(cfFullBtn, &QPushButton::clicked, this,
           }
         });
 cfRow2->addWidget(cfBold); cfRow2->addWidget(cfItalic);
+{
+  auto* l = new QLabel(QStringLiteral("字号倍率"), page);
+  l->setObjectName("charFormatScaleLabel");
+  cfRow2->addWidget(l);
+}
 cfRow2->addWidget(cfScale); cfRow2->addWidget(cfFont);
 cfRow2->addWidget(cfFullBtn);
 pl->addLayout(cfRow2);
