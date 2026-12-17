@@ -13,6 +13,9 @@
 #include <QMenuBar>
 #include <QPlainTextEdit>
 #include <QPushButton>
+#include <QProgressBar>
+#include <QTimer>
+#include <QApplication>
 #include <QResizeEvent>
 #include <QKeySequence>
 #include <QPlainTextEdit>
@@ -71,7 +74,23 @@ layout->addWidget(stack);
 setCentralWidget(central);
 status_ = new QLabel(this);
 status_->setObjectName("statusLabel");
-statusBar()->addWidget(status_);
+status_->setWordWrap(false);
+status_->setAlignment(Qt::AlignLeft | Qt::AlignVCenter);
+status_->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+status_->setMinimumHeight(QFontMetrics(font()).height() + 10);
+statusBar()->setMinimumHeight(QFontMetrics(font()).height() + 14);
+statusBar()->addWidget(status_, 1);
+// 长操作进度条（1.1.1）：忙碌动画或百分比，空闲隐藏。
+opProgress_ = new QProgressBar(this);
+opProgress_->setObjectName("opProgress");
+opProgress_->setFixedWidth(180);
+opProgress_->setTextVisible(true);
+opProgress_->setVisible(false);
+statusBar()->addPermanentWidget(opProgress_);
+opTimer_ = new QTimer(this);
+opTimer_->setInterval(500);
+connect(opTimer_, &QTimer::timeout, this,
+        [this] { refreshOpProgressLabel(); });
 // 菜单：文件/歌词/编辑/视图/语言/帮助（0.2.0 补齐空项；文案过审
 // 叫法：备用线路/网络工具）。动作 objectName 供 i18n 按名重译。
 auto mkAction = [this](QMenu* menu, const char* name, const QString& text,
@@ -92,6 +111,20 @@ mkAction(fileMenu, "menuImport", QStringLiteral("导入文件…"),
 recentMenu_ = fileMenu->addMenu(QStringLiteral("最近文件"));
 recentMenu_->setObjectName(QStringLiteral("recentMenu"));
 rebuildRecentMenu();
+mkAction(fileMenu, "menuImportPro", QStringLiteral("导入.pro…"),
+         QKeySequence(), [this] {
+  const QString path = QFileDialog::getOpenFileName(
+      this, QStringLiteral("导入 ProPresenter 文件"), QString(),
+      QStringLiteral("ProPresenter (*.pro)"));
+  if (!path.isEmpty()) importProFile(path);
+});
+mkAction(fileMenu, "menuImportProTheme", QStringLiteral("导入主题样式…"),
+         QKeySequence(), [this] {
+  const QString path = QFileDialog::getOpenFileName(
+      this, QStringLiteral("导入主题样式"), QString(),
+      QStringLiteral("ProPresenter Theme (*.proTheme *.protheme)"));
+  if (!path.isEmpty()) importProThemeFile(path);
+});
 fileMenu->addSeparator();
 mkAction(fileMenu, "menuExportTxt", QStringLiteral("导出.txt…"),
          QKeySequence(), [this] {
@@ -121,20 +154,6 @@ mkAction(fileMenu, "menuExportProTheme",
       this, uiTr(QStringLiteral("qt.chooseExportDir")));
   if (!dir.isEmpty()) exportProThemeTo(dir);
 });
-mkAction(fileMenu, "menuImportPro", QStringLiteral("导入.pro…"),
-         QKeySequence(), [this] {
-  const QString path = QFileDialog::getOpenFileName(
-      this, QStringLiteral("导入 ProPresenter 文件"), QString(),
-      QStringLiteral("ProPresenter (*.pro)"));
-  if (!path.isEmpty()) importProFile(path);
-});
-mkAction(fileMenu, "menuImportProTheme", QStringLiteral("导入主题样式…"),
-         QKeySequence(), [this] {
-  const QString path = QFileDialog::getOpenFileName(
-      this, QStringLiteral("导入主题样式"), QString(),
-      QStringLiteral("ProPresenter Theme (*.proTheme *.protheme)"));
-  if (!path.isEmpty()) importProThemeFile(path);
-});
 mkAction(fileMenu, "menuExportProBundle", QStringLiteral("导出.probundle…"),
          QKeySequence(), [this] {
   const QString path = QFileDialog::getSaveFileName(
@@ -143,6 +162,7 @@ mkAction(fileMenu, "menuExportProBundle", QStringLiteral("导出.probundle…"),
       QStringLiteral("ProPresenter Bundle (*.probundle)"));
   if (!path.isEmpty()) exportProBundleTo(path);
 });
+fileMenu->addSeparator();
 mkAction(fileMenu, "menuPrint", QStringLiteral("打印歌词…"),
          QKeySequence::Print, [this] { printLyrics(); });
 fileMenu->addSeparator();
@@ -171,10 +191,12 @@ mkAction(lyricsMenu, "menuSemantic", QStringLiteral("疑似错字检查"),
            runSemanticCheck();
            createSemanticDialog()->exec();
          });
+lyricsMenu->addSeparator();
 mkAction(lyricsMenu, "menuAdvanced", QStringLiteral("高级设置…"),
          QKeySequence(), [this] { createAdvancedSettingsDialog()->exec(); });
 mkAction(lyricsMenu, "menuPresets", QStringLiteral("设置预设…"),
          QKeySequence(), [this] { createPresetsDialog()->exec(); });
+lyricsMenu->addSeparator();
 mkAction(lyricsMenu, "menuDemo", QStringLiteral("载入示例"),
          QKeySequence(), [this] { loadDemoSong(); });
 // 编辑菜单（原空项补齐）：撤销/重做/剪切/复制/粘贴/全选作用于
@@ -206,36 +228,44 @@ mkAction(editMenu, "menuReplace", QStringLiteral("查找替换…"),
          [this] { createFindReplaceDialog()->exec(); });
 // 视图菜单：5 界面主题 + 预览缩放/全屏
 auto* viewMenu = menuBar()->addMenu(QStringLiteral("视图"));
+auto* themeSub = viewMenu->addMenu(QStringLiteral("界面主题"));
+themeSub->setObjectName(QStringLiteral("menuThemeSub"));
 for (const auto& t : lyriccore::builtinUiThemes()) {
   const QString id = QString::fromUtf8(t.id);
-  auto* a = viewMenu->addAction(QString::fromUtf8(t.nameZh), this,
+  auto* a = themeSub->addAction(QString::fromUtf8(t.nameZh), this,
                                 [this, id]{ setUiThemeId(id); });
   a->setObjectName(QStringLiteral("menuUiTheme_") + id);
 }
 viewMenu->addSeparator();
-mkAction(viewMenu, "menuZoomIn", QStringLiteral("预览放大"),
+auto* zoomSub = viewMenu->addMenu(QStringLiteral("预览缩放"));
+zoomSub->setObjectName(QStringLiteral("menuZoomSub"));
+mkAction(zoomSub, "menuZoomIn", QStringLiteral("预览放大"),
          QKeySequence::ZoomIn,
          [this] { setPreviewZoom(previewZoom_ * 1.2); });
-mkAction(viewMenu, "menuZoomOut", QStringLiteral("预览缩小"),
+mkAction(zoomSub, "menuZoomOut", QStringLiteral("预览缩小"),
          QKeySequence::ZoomOut,
          [this] { setPreviewZoom(previewZoom_ / 1.2); });
-mkAction(viewMenu, "menuZoomReset", QStringLiteral("预览缩放重置"),
+mkAction(zoomSub, "menuZoomReset", QStringLiteral("预览缩放重置"),
          QKeySequence(Qt::CTRL | Qt::Key_0),
          [this] { setPreviewZoom(1.0); });
+viewMenu->addSeparator();
 mkAction(viewMenu, "menuPresent", QStringLiteral("演示（输出屏幕）…"),
          QKeySequence(Qt::Key_F5),
          [this] { createPresentDialog()->exec(); });
-mkAction(viewMenu, "menuBgVideo", QStringLiteral("预览背景视频…"),
+auto* bgSub = viewMenu->addMenu(QStringLiteral("预览背景"));
+bgSub->setObjectName(QStringLiteral("menuBgSub"));
+mkAction(bgSub, "menuBgVideo", QStringLiteral("预览背景视频…"),
          QKeySequence(), [this] {
   const QString path = QFileDialog::getOpenFileName(
       this, QStringLiteral("选择背景视频"), QString(),
       QStringLiteral("Video (*.mp4 *.mov)"));
   if (!path.isEmpty()) setPreviewBackgroundVideo(path);
 });
-mkAction(viewMenu, "menuBgVideoToggle", QStringLiteral("背景视频播放/暂停"),
+mkAction(bgSub, "menuBgVideoToggle", QStringLiteral("背景视频播放/暂停"),
          QKeySequence(), [this] { toggleBackgroundVideo(); });
-mkAction(viewMenu, "menuBgVideoClear", QStringLiteral("清除背景视频"),
+mkAction(bgSub, "menuBgVideoClear", QStringLiteral("清除背景视频"),
          QKeySequence(), [this] { setPreviewBackgroundVideo(QString()); });
+viewMenu->addSeparator();
 mkAction(viewMenu, "menuFullScreen", QStringLiteral("全屏"),
          QKeySequence(Qt::Key_F11), [this] { toggleFullScreen(); });
 auto* langMenu = menuBar()->addMenu(QStringLiteral("语言"));
@@ -249,30 +279,43 @@ mkAction(helpMenu, "menuUsage", QStringLiteral("使用说明"),
          [this] { createUsageDialog()->exec(); });
 mkAction(helpMenu, "menuRunLog", QStringLiteral("运行日志"),
          QKeySequence(), [this] { createRunLogDialog()->exec(); });
+helpMenu->addSeparator();
+auto* updateSub = helpMenu->addMenu(QStringLiteral("更新"));
+updateSub->setObjectName(QStringLiteral("menuUpdateSub"));
 auto* checkUpdateAction = mkAction(
-    helpMenu, "checkUpdateAction", QStringLiteral("检查更新"),
+    updateSub, "checkUpdateAction", QStringLiteral("检查更新"),
     QKeySequence(), [this] { checkForUpdates(); });
 (void)checkUpdateAction;
-mkAction(helpMenu, "feedbackAction", QStringLiteral("意见反馈"),
-         QKeySequence(), [this] { openFeedbackDialog(); });
-mkAction(helpMenu, "menuDownloadUpdate", QStringLiteral("下载更新"),
+mkAction(updateSub, "menuDownloadUpdate", QStringLiteral("下载更新"),
          QKeySequence(), [this] {
            const QString dir = QFileDialog::getExistingDirectory(
                this, QStringLiteral("选择更新包保存文件夹"));
            if (!dir.isEmpty()) downloadUpdateTo(dir);
          });
-mkAction(helpMenu, "menuFeedbackList", QStringLiteral("我的反馈 / 回执"),
+helpMenu->addSeparator();
+auto* feedbackSub = helpMenu->addMenu(QStringLiteral("反馈"));
+feedbackSub->setObjectName(QStringLiteral("menuFeedbackSub"));
+mkAction(feedbackSub, "feedbackAction", QStringLiteral("意见反馈"),
+         QKeySequence(), [this] { openFeedbackDialog(); });
+mkAction(feedbackSub, "menuFeedbackList", QStringLiteral("我的反馈 / 回执"),
          QKeySequence(), [this] { createFeedbackListDialog()->exec(); });
-mkAction(helpMenu, "menuOcrPacks", QStringLiteral("OCR 语言包"),
+helpMenu->addSeparator();
+auto* ocrSub = helpMenu->addMenu(QStringLiteral("OCR"));
+ocrSub->setObjectName(QStringLiteral("menuOcrSub"));
+mkAction(ocrSub, "menuOcrPacks", QStringLiteral("OCR 语言包"),
          QKeySequence(), [this] { createOcrPacksDialog()->exec(); });
-mkAction(helpMenu, "menuOcrEngine", QStringLiteral("OCR 引擎设置"),
+mkAction(ocrSub, "menuOcrEngine", QStringLiteral("OCR 引擎设置"),
          QKeySequence(), [this] { createOcrEngineDialog()->exec(); });
-mkAction(helpMenu, "menuGithubSync", QStringLiteral("GitHub 歌库同步"),
+helpMenu->addSeparator();
+auto* syncSub = helpMenu->addMenu(QStringLiteral("歌库同步"));
+syncSub->setObjectName(QStringLiteral("menuSyncSub"));
+mkAction(syncSub, "menuGithubSync", QStringLiteral("GitHub 歌库同步"),
          QKeySequence(), [this] { createGithubSyncDialog()->exec(); });
-mkAction(helpMenu, "menuCentralLibrary", QStringLiteral("中央共享歌库"),
+mkAction(syncSub, "menuCentralLibrary", QStringLiteral("中央共享歌库"),
          QKeySequence(), [this] { createCentralLibraryDialog()->exec(); });
-mkAction(helpMenu, "menuEnzonicUsage", QStringLiteral("备用线路流量"),
+mkAction(updateSub, "menuEnzonicUsage", QStringLiteral("备用线路流量"),
          QKeySequence(), [this] { createEnzonicUsageDialog()->exec(); });
+helpMenu->addSeparator();
 mkAction(helpMenu, "menuAbout", QStringLiteral("关于"),
          QKeySequence(), [this] { createAboutDialog()->exec(); });
 setUiThemeId(uiTheme_);
@@ -290,6 +333,10 @@ for (int i = 0; i < 9; ++i)
   if (auto* b = findChild<QPushButton*>(QStringLiteral("nav%1").arg(i)))
     b->setMinimumHeight(38);
 for (auto* b : findChildren<QPushButton*>()) b->setMinimumHeight(34);
+// 各页布局排查（1.1.1）：数字框/下拉不再全宽拉满，问号紧跟控件。
+for (auto* sp : findChildren<QSpinBox*>()) sp->setMaximumWidth(220);
+for (auto* sp : findChildren<QDoubleSpinBox*>()) sp->setMaximumWidth(240);
+for (auto* cb : findChildren<QComboBox*>()) cb->setMaximumWidth(480);
 input_->setMinimumHeight(240);
 preview_->setMinimumHeight(180);
 if (previewDetail_) previewDetail_->setMinimumHeight(0);  // 0.2.0 画布为主预览，详情小字
@@ -354,9 +401,95 @@ void MainWindow::fitNavText() {
     b->setToolTip(b->text());
   }
 }
+bool MainWindow::opProgressVisible() const {
+  return opProgress_ && opProgress_->isVisible();
+}
+QString MainWindow::opElapsedSuffix() const {
+  if (!opElapsed_.isValid()) return QString();
+  const double sec = opElapsed_.elapsed() / 1000.0;
+  return QStringLiteral(" · ") +
+         uiTr(QStringLiteral("qt.progressElapsed"))
+             .arg(QString::number(sec, 'f', sec < 10 ? 1 : 0));
+}
+MainWindow::OpProgressGuard::~OpProgressGuard() {
+  if (w)
+    w->endOpProgress(ok, finalText.isEmpty() ? w->statusText() : finalText);
+}
+void MainWindow::refreshOpProgressLabel() {
+  if (!opActive_) return;
+  setStatusLabel(opStageText_ +
+                 (opSpeedText_.isEmpty()
+                      ? QString()
+                      : QStringLiteral(" · ") + opSpeedText_) +
+                 opElapsedSuffix());
+  if (searchProgressLabel_ && !searchSourceStatuses_.isEmpty())
+    searchProgressLabel_->setText(searchSourceStatusText());
+}
+void MainWindow::beginOpProgress(const QString& stageText, int done,
+                                 int total) {
+  opActive_ = true;
+  opSpeedText_.clear();
+  opElapsed_.restart();
+  if (status_) status_->setStyleSheet(QString());
+  updateOpProgress(stageText, done, total);
+  if (opTimer_) opTimer_->start();
+}
+void MainWindow::updateOpProgress(const QString& stageText, int done,
+                                  int total) {
+  if (!opActive_) {  // 未 begin 时自动开始（各长操作入口容错）
+    opActive_ = true;
+    opElapsed_.restart();
+    if (opTimer_) opTimer_->start();
+  }
+  opStageText_ = stageText;
+  opDone_ = done;
+  opTotal_ = total;
+  if (opProgress_) {
+    opProgress_->setVisible(true);
+    if (done >= 0 && total > 0) {
+      opProgress_->setRange(0, total);
+      opProgress_->setValue(qMin(done, total));
+      opProgress_->setFormat(QStringLiteral("%p%"));
+    } else {
+      opProgress_->setRange(0, 0);  // 忙碌动画
+      opProgress_->setFormat(QString());
+    }
+  }
+  refreshOpProgressLabel();
+  // 事件循环泵送：同步长操作阶段间界面可响应（暂停/停止即时反馈）。
+  QApplication::processEvents();
+}
+void MainWindow::endOpProgress(bool ok, const QString& finalText) {
+  const QString elapsed = opElapsedSuffix();
+  opActive_ = false;
+  if (opTimer_) opTimer_->stop();
+  if (opProgress_) {
+    if (opTotal_ > 0) {
+      opProgress_->setRange(0, opTotal_);
+      opProgress_->setValue(opTotal_);
+    }
+    opProgress_->setVisible(false);
+  }
+  if (status_)
+    status_->setStyleSheet(ok ? QStringLiteral("color:#1a7f37")
+                              : QStringLiteral("color:#c0392b"));
+  if (!finalText.isEmpty()) {
+    opStageText_ = finalText;
+    setStatusLabel(finalText + elapsed);
+  }
+}
+void MainWindow::setStatusLabel(const QString& msg) {
+  statusFullText_ = msg;
+  if (!status_) return;
+  status_->setToolTip(msg);
+  const int avail = qMax(80, qMax(status_->width(), width() - 32));
+  status_->setText(QFontMetrics(status_->font())
+                       .elidedText(msg, Qt::ElideRight, avail));
+}
 void MainWindow::resizeEvent(QResizeEvent* event) {
   QMainWindow::resizeEvent(event);
   fitNavText();
+  if (!statusFullText_.isEmpty()) setStatusLabel(statusFullText_);
 }
 
 void MainWindow::setUiThemeId(const QString& id) {

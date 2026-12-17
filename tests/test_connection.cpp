@@ -6,6 +6,7 @@
 #include <QComboBox>
 #include <QListWidget>
 #include <QMenuBar>
+#include <QMenu>
 #include <QDialog>
 #include <QAction>
 #include <QFontMetrics>
@@ -474,8 +475,14 @@ CHECK(win.findChild<QListWidget*>("themeList") != nullptr);
           QString::fromUtf8(lyriccore::uiText("menu.quit", lang)));
     CHECK(top[1]->menu()->actions().size() >= 6);
     CHECK(top[2]->menu()->actions().size() >= 8);
-    CHECK(top[5]->menu()->actions().at(2)->text() ==
-          QString::fromUtf8(lyriccore::uiText("button.checkUpdate", lang)));
+    {
+      auto* upd = win.findChild<QMenu*>(QStringLiteral("menuUpdateSub"));
+      CHECK(upd != nullptr && !upd->actions().isEmpty());
+      if (upd && !upd->actions().isEmpty())
+        CHECK(upd->actions().first()->text() ==
+              QString::fromUtf8(
+                  lyriccore::uiText("button.checkUpdate", lang)));
+    }
     // 关键控件（core 表 + qt 补充表）
     CHECK(QString(win.findChild<QPushButton*>("runPipeline")->text())
                   .replace(QStringLiteral("&&"), QStringLiteral("&")) ==
@@ -667,23 +674,54 @@ CHECK(win.findChild<QListWidget*>("themeList") != nullptr);
 {
   // [services] 帮助菜单接线：版本单一来源、动作 objectName、反馈对话框
   // 只构造不断言打开浏览器（离线，不真提交）。
-  CHECK(win.appVersion() == QStringLiteral("1.1.0"));
+  CHECK(win.appVersion() == QStringLiteral("1.1.1"));
   CHECK(!win.updateCheckInFlight());
   const QList<QAction*> top = win.menuBar()->actions();
   CHECK(top.size() > 5 && top[5]->menu() != nullptr);
   if (top.size() > 5 && top[5]->menu()) {
     const QList<QAction*> acts = top[5]->menu()->actions();
-    // 0.2.0 帮助菜单：使用说明/运行日志/检查更新/意见反馈/关于
+    // 1.1.1 帮助菜单分组子菜单：说明/日志 | 更新 | 反馈 | OCR | 同步 | 关于
     CHECK(acts.size() >= 5);
     if (acts.size() >= 5) {
       CHECK(acts[0]->objectName() == QStringLiteral("menuUsage"));
       CHECK(acts[1]->objectName() == QStringLiteral("menuRunLog"));
-      CHECK(acts[2]->objectName() == QStringLiteral("checkUpdateAction"));
-      CHECK(acts[3]->objectName() == QStringLiteral("feedbackAction"));
-      // 0.3.0 帮助菜单新增下载更新/反馈列表/OCR 包/GitHub 同步/中央库
-      CHECK(acts[4]->objectName() == QStringLiteral("menuDownloadUpdate"));
       CHECK(acts.last()->objectName() == QStringLiteral("menuAbout"));
+      for (const char* sub : {"menuUpdateSub", "menuFeedbackSub",
+                              "menuOcrSub", "menuSyncSub"}) {
+        auto* m = win.findChild<QMenu*>(QString::fromUtf8(sub));
+        CHECK(m != nullptr && !m->actions().isEmpty());
+      }
+      CHECK(win.findChild<QMenu*>(QStringLiteral("menuThemeSub")) !=
+            nullptr);
+      CHECK(win.findChild<QMenu*>(QStringLiteral("menuZoomSub")) !=
+            nullptr);
+      CHECK(win.findChild<QMenu*>(QStringLiteral("menuBgSub")) != nullptr);
     }
+    // 1.1.1 字体页标签/色块/预览、样式卡片缩略图、拆页实时预览
+    CHECK(win.findChild<QLabel*>(QStringLiteral("textColorLabel")) !=
+          nullptr);
+    CHECK(win.findChild<QPushButton*>(
+              QStringLiteral("textColorSwatch")) != nullptr);
+    CHECK(win.findChild<QLabel*>(QStringLiteral("alignLabel")) != nullptr);
+    auto* fontPreview =
+        win.findChild<QLabel*>(QStringLiteral("fontPreview"));
+    CHECK(fontPreview != nullptr && !fontPreview->text().isEmpty());
+    auto* themeList2 = win.findChild<QListWidget*>(
+        QStringLiteral("themeList"));
+    CHECK(themeList2 != nullptr && themeList2->count() == 34);
+    if (themeList2 && themeList2->count() > 0)
+      CHECK(!themeList2->item(0)->icon().isNull());
+    auto* themePreview =
+        win.findChild<QLabel*>(QStringLiteral("themePreview"));
+    CHECK(themePreview != nullptr && !themePreview->pixmap().isNull());
+    auto* splitPreview =
+        win.findChild<QLabel*>(QStringLiteral("splitPreview"));
+    CHECK(splitPreview != nullptr && !splitPreview->text().isEmpty());
+    auto* splitZhRef =
+        win.findChild<QLabel*>(QStringLiteral("splitZhSizeRef"));
+    CHECK(splitZhRef != nullptr && !splitZhRef->text().isEmpty() &&
+          splitZhRef->text().contains(
+              QString::number(win.zhBaseSize(), 'f', 0)));
   }
   QDialog* fb = win.createFeedbackDialog();
   CHECK(fb != nullptr);

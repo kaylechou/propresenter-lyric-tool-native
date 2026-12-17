@@ -606,6 +606,7 @@ SearchNetClient::BodyResult SearchNetClient::fetchCandidateBody(
     const lyriccore::SearchCandidate& candidate) {
   BodyResult result;
   const QString url = QString::fromUtf8(candidate.url).trimmed();
+  result.host = QUrl(url).host().toLower();
   if (!candidate.text.empty()) {
     result.ok = true;
     result.text = QString::fromUtf8(candidate.text);
@@ -616,10 +617,12 @@ SearchNetClient::BodyResult SearchNetClient::fetchCandidateBody(
       lyriccore::restrictedCandidateKind(candidate.url);
   if (!restricted.empty()) {
     result.restricted = true;
+    result.failureKind = QStringLiteral("restricted");
     result.error = QStringLiteral("来源受限，不能直接抓取正文；请点「查看来源」打开后复制回来。");
     return result;
   }
   if (!url.startsWith(QStringLiteral("http"))) {
+    result.failureKind = QStringLiteral("no-url");
     result.error = QStringLiteral("候选没有可抓取的链接。");
     return result;
   }
@@ -650,23 +653,42 @@ SearchNetClient::BodyResult SearchNetClient::fetchCandidateBody(
   RawResponse direct = performGet(QUrl(url), true, headers);
   result.statusCode = direct.status;
   bool loginWall = false;
+  bool captchaWall = false;
+  bool parseEmpty = false;
+  if (direct.timeout) result.failureKind = QStringLiteral("timeout");
+  else if (direct.networkError)
+    result.failureKind = QStringLiteral("network");
+  else if (direct.status >= 400)
+    result.failureKind = QStringLiteral("http");
   if (!direct.networkError && !direct.timeout && direct.status >= 200 &&
       direct.status < 300) {
     const std::string html = decodeBody(direct.body, direct.contentType);
     loginWall = lyriccore::isLoginWallHtml(html);
+    const QString lowHtml = QString::fromUtf8(html).toLower();
+    captchaWall = lowHtml.contains(QStringLiteral("captcha")) ||
+                  lowHtml.contains(QStringLiteral("安全验证")) ||
+                  lowHtml.contains(QStringLiteral("verify you are human")) ||
+                  lowHtml.contains(QStringLiteral("attention required"));
     const std::string text =
         lyriccore::extractLyricsFromHtml(html, candidate.url);
     if (!text.empty() && !loginWall) {
       result.ok = true;
       result.text = QString::fromUtf8(text);
       result.usedRoute = QStringLiteral("direct");
+      result.failureKind.clear();
       return result;
     }
+    parseEmpty = text.empty();
+    if (captchaWall) result.failureKind = QStringLiteral("captcha");
+    else if (loginWall) result.failureKind = QStringLiteral("login-wall");
+    else if (parseEmpty)
+      result.failureKind = QStringLiteral("parse-empty");
   }
   if (direct.status == 401 || direct.status == 403) {
     // 明确拒绝不回退备用（换路治不好权限）；技术手段至此穷尽，
     // 命中登录门才提示登录后抓取。
     fillLoginGate(/*backupDone=*/true, direct.status, loginWall);
+    result.failureKind = QStringLiteral("http");
     result.error = result.needsLogin
         ? QStringLiteral("来源需要登录（HTTP %1）。可点「登录后抓取」在系统浏览器登录后粘贴会话重试。").arg(direct.status)
         : QStringLiteral("来源拒绝访问（HTTP %1），可能需要登录；请打开来源页复制歌词。").arg(direct.status);
@@ -684,6 +706,7 @@ SearchNetClient::BodyResult SearchNetClient::fetchCandidateBody(
     result.statusCode = backup.status;
     if (backup.status == 401 || backup.status == 403) {
       fillLoginGate(true, backup.status, loginWall);
+      result.failureKind = QStringLiteral("http");
       result.error = QStringLiteral("备用线路拒绝访问（HTTP %1）。")
                          .arg(backup.status);
       return result;
@@ -706,11 +729,16 @@ SearchNetClient::BodyResult SearchNetClient::fetchCandidateBody(
         result.ok = true;
         result.text = text;
         result.usedRoute = QStringLiteral("backup");
+        result.failureKind.clear();
         return result;
       }
     }
   }
   fillLoginGate(backupDone, direct.status, loginWall);
+  if (result.failureKind.isEmpty())
+    result.failureKind = result.needsLogin
+                             ? QStringLiteral("login-wall")
+                             : QStringLiteral("parse-empty");
   result.error = result.needsLogin
       ? QStringLiteral("直连与备用线路都已试过仍抓不到正文，这个来源需要登录。可点「登录后抓取」。")
       : QStringLiteral(

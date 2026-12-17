@@ -5,6 +5,9 @@
 // 不进 CI 默认 ctest，避免 CI 网络不稳）；只记录连通与解析结构，
 // 某引擎被墙/验证码如实打印，不声称生产可用。
 #include <QApplication>
+#include <QCheckBox>
+#include <QFontMetrics>
+#include <QLabel>
 #include <QFile>
 #include <QListWidget>
 #include <QPlainTextEdit>
@@ -180,7 +183,7 @@ int main(int argc, char** argv) {
     CHECK(fake.listen());
     fake.routes.push_back({"/direct", {503, QByteArray("busy")}});
     fake.routes.push_back(
-        {"/web", {200, QByteArray(R"({"ok":true,"results":[{"title":"备用结果","url":"https://b.example/2","snippet":"片段"}]})")}});
+        {"/web", {200, QByteArray(R"({"ok":true,"results":[{"title":"测试歌 歌词","url":"https://b.example/2","snippet":"片段"}]})")}});
     SearchNetClient client;
     lyriccore::SearchClient core;
     lyriccore::SearchClient::Config cfg;
@@ -246,7 +249,7 @@ int main(int argc, char** argv) {
         r.candidates.push_back(c);
       }
       lyriccore::SearchCandidate pending;
-      pending.title = "只有片段";
+      pending.title = "如鹿切慕溪水 歌词（待抓）";
       pending.snippet = "摘要";
       pending.source = "网页搜索 · Bing";
       pending.needsFetch = true;
@@ -255,6 +258,23 @@ int main(int argc, char** argv) {
     });
     CHECK(win.runSearch(QStringLiteral("如鹿切慕溪水"), QString()));
     CHECK(win.searchCandidateCount() == 3);
+    // 自动抓正文：待抓候选无链接，尝试 1 次失败如实记状态
+    CHECK(win.searchFetchSummary().contains(
+        QStringLiteral("自动抓正文 0/1")));
+    // 界面小修：长 checkbox 最小宽保底、状态栏 tooltip 存全文
+    auto* follow = win.findChild<QCheckBox*>(
+        QStringLiteral("titleFollowCheck"));
+    CHECK(follow != nullptr);
+    if (follow)
+      CHECK(follow->minimumWidth() >=
+            QFontMetrics(follow->font()).horizontalAdvance(follow->text()));
+    auto* statusLabel = win.findChild<QLabel*>(
+        QStringLiteral("statusLabel"));
+    CHECK(statusLabel != nullptr);
+    if (statusLabel) {
+      CHECK(statusLabel->toolTip() == win.statusText());
+      CHECK(statusLabel->minimumHeight() > 0);
+    }
     auto* list = win.findChild<QListWidget*>(QStringLiteral("searchResults"));
     CHECK(list->count() == 3);
     CHECK(list->item(0)->text().contains(QStringLiteral("网页搜索")));
@@ -283,7 +303,7 @@ int main(int argc, char** argv) {
       lyriccore::SearchTransportResponse r;
       r.statusCode = 200;
       lyriccore::SearchCandidate c;
-      c.title = "候选";
+      c.title = "测试歌词";
       c.source = "Bing";
       r.candidates.push_back(c);
       return r;

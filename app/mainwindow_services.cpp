@@ -33,7 +33,7 @@
 #include <memory>
 
 #ifndef LYRICTOOL_VERSION
-#define LYRICTOOL_VERSION "1.1.0"  // 无 CMake 注入时的 fallback
+#define LYRICTOOL_VERSION "1.1.1"  // 无 CMake 注入时的 fallback
 #endif
 
 namespace {
@@ -74,7 +74,7 @@ void MainWindow::checkForUpdates() {
   if (!updateDirectBase_.trimmed().isEmpty())
     cfg.directApiBase = updateDirectBase_.trimmed().toStdString();
   updateInFlight_ = true;
-  showStatusKey(QStringLiteral("qt.updateChecking"));
+  beginOpProgress(uiTr(QStringLiteral("qt.updateChecking")));
   startUpdateLeg(cfg, /*useBackup=*/false);
 }
 
@@ -94,6 +94,10 @@ void MainWindow::startUpdateLeg(const lyriccore::UpdateConfig& cfg,
   request.setTransferTimeout(kUpdateTimeoutMs);
   request.setAttribute(QNetworkRequest::RedirectPolicyAttribute,
                        QNetworkRequest::NoLessSafeRedirectPolicy);
+  updateOpProgress(uiTr(QStringLiteral("qt.progressDownloadingRoute"))
+                       .arg(useBackup
+                                ? uiTr(QStringLiteral("qt.routeBackup"))
+                                : uiTr(QStringLiteral("qt.routeDirect"))));
   QNetworkReply* reply = updateNam_->get(request);
   // 整腿超时兜底（transferTimeout 只管无数据传输，慢速滴流另加计时，
   // 同 translate_client）。
@@ -116,6 +120,7 @@ void MainWindow::startUpdateLeg(const lyriccore::UpdateConfig& cfg,
             auto fail = [this](const QString& detail) {
               updateInFlight_ = false;
               showStatusKey(QStringLiteral("qt.updateFailed"), {detail});
+              endOpProgress(false, statusText());
             };
             // 明确拒绝不回退（换线路治不好权限问题）。
             if (status == 401 || status == 403) {
@@ -149,6 +154,7 @@ void MainWindow::startUpdateLeg(const lyriccore::UpdateConfig& cfg,
             if (!r.ok) {
               showStatusKey(QStringLiteral("qt.updateFailed"),
                             {dynTr(QString::fromUtf8(r.error))});
+              endOpProgress(false, statusText());
             } else if (r.updateAvailable) {
               const QString link = !r.releaseUrl.empty()
                                        ? QString::fromUtf8(r.releaseUrl)
@@ -159,6 +165,7 @@ void MainWindow::startUpdateLeg(const lyriccore::UpdateConfig& cfg,
               showStatusKey(QStringLiteral("qt.updateLatestVersion"),
                             {QString::fromUtf8(r.latestVersion)});
             }
+            if (r.ok) endOpProgress(true, statusText());
           });
 }
 

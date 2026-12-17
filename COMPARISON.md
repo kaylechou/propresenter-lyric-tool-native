@@ -1,10 +1,10 @@
-# Qt 版 1.1.0 与 Electron 1.8.1 功能对照表（0.1.0 基线，1.0.0 集成发版更新）
+# Qt 版 1.1.1 与 Electron 1.8.1 功能对照表（0.1.0 基线，1.0.0 集成发版更新）
 
 > 2026-12-16 实读 qt-native 全部文档与代码后逐项核对。状态四档：**完整**（代码+本机/CI 测试）／**部分**（有但不全）／**缺失**（没有入口或未接）／**已写未真机验**（本机/CI 验过，Win/Mac/ProPresenter/PowerPoint 真机未验）。字节一致不等于渲染正确。
 
 ## 汇总
 
-共 122 项：完整 86、部分 3、缺失 1、已写未真机验 32（1.1.0：Paddle随包/云端OCR自设/pdftoppm随包由部分转已写未真机验；说明母语校对等仍部分）（另系统托盘/多窗口 1 项待核不计）。（0.4.0 后 83/17/2/20；1.0.0 四批+集成：搜索备用/更新选线/共识增量部分→已写未真机验，登录抓取缺失→已写未真机验，其余行状态随四批更新。剩余缺失仅 .pro6（用户决定砍掉）；剩余部分为 OCR 多引擎/扫描 PDF 随包、五语母语校对等，见各行）
+共 122 项：完整 86、部分 3、缺失 1、已写未真机验 32（1.1.1 搜索过滤/变体/自动抓正文/实时状态/菜单分组/中央库上传/字体样式拆页界面重整为既有行内补强，计数不变，真机待验；1.1.0：Paddle随包/云端OCR自设/pdftoppm随包由部分转已写未真机验；说明母语校对等仍部分）（另系统托盘/多窗口 1 项待核不计）。（0.4.0 后 83/17/2/20；1.0.0 四批+集成：搜索备用/更新选线/共识增量部分→已写未真机验，登录抓取缺失→已写未真机验，其余行状态随四批更新。剩余缺失仅 .pro6（用户决定砍掉）；剩余部分为 OCR 多引擎/扫描 PDF 随包、五语母语校对等，见各行）
 
 结论：Qt 1.0.0 功能面已基本补齐 Electron 1.8.1（缺失仅用户决定砍掉的 .pro6）；剩余部分多为随包分发（Paddle/云端 OCR、pdftoppm）与母语校对，最大未验面仍是 Win/Mac/ProPresenter/PowerPoint 真机与真实服务接口。
 
@@ -97,7 +97,7 @@
 | 文件夹按分类导出+版权确认 | 层级导出 | 完整 | txt/pro/pptx 三格式，同名加序号 | USER_GUIDE.md:116-118 |
 | 去重（歌词为主） | 同步去重口径 | 完整 | 0.3.0 GitHub 同步按歌词哈希（ssLyrHash 同口径）去重+冲突保留双方，假服务端测试 | ELECTRON_RULES.md:281-288；ARCHITECTURE.md:63 |
 | GitHub 手动同步 | 手动建仓/索引拉取/冲突保留/删除不同步 | 完整 | 0.3.0 歌库页/帮助入口：PAT 本地存、手动建私有仓、索引+单歌文件推送/拉取、冲突保留双方、删除不同步，只歌库；假服务端测试，真实 GitHub 未联调 | core/include/lyriccore/services.hpp:10,139-144；ELECTRON_RULES.md:356-368 |
-| 中央共享歌库 | 共享歌库拉取 | 已写未真机验 | 默认现有中央库 Worker shared.ckaylechou.de5.net，/search?q= 列表→/song?id= 正文入共识池，配置可改/off；真实端点未联调 | ARCHITECTURE.md:63；services.hpp:139 |
+| 中央共享歌库 | 共享歌库拉取 | 已写未真机验 | 默认现有中央库 Worker shared.ckaylechou.de5.net，/search?q= 列表→/song?id= 正文入共识池，配置可改/off；1.1.1 补上传当前歌/同步状态/冲突与不支持项标注（假服务器验，生产上传未验） | ARCHITECTURE.md:63；services.hpp:139 |
 
 ## 搜索
 
@@ -133,7 +133,7 @@
 | 回退链 | 请求语→en→zh-CN | 完整 | 1.0.0 core 文案表+app 补充表统一请求语→en→zh-CN→key，themeSuffix 走通用链（特判已删），services_tests 锁定 | core/src/i18n.cpp uiTextIn；app/i18n_bind.cpp entryText |
 | 5 界面主题色值 | 27 CSS 变量/主题 | 完整 | 逐值对齐，49 格修正 | UI_ALIGN.md:13-73 |
 | 液态玻璃/渐变渲染 | backdrop blur+渐变 | 已写未真机验 | 1.0.0 GlassBackdrop 中央区底 QGraphicsBlurEffect 真模糊+saturate、chrome 半透明层透出（Qt 无 backdrop-filter 的务实等效，模糊对象为 body 背景层）；glass_tests offscreen 验锐边模糊/饱和度/主题参数，Win/Mac 真机视觉未验 | app/ui_style.cpp GlassBackdrop；tests/test_glass.cpp |
-| 菜单六项 | 文件/歌词/编辑/视图/语言/帮助全项 | 完整 | 0.2.0 歌词/编辑补齐（清理三入口/复制分页/示例/撤销重做/剪切复制粘贴/查找替换）、视图缩放/全屏、帮助说明/日志/关于；快捷键齐 | USER_GUIDE.md:119-128；UI_ALIGN.md:136 |
+| 菜单六项 | 文件/歌词/编辑/视图/语言/帮助全项 | 完整 | 1.1.1 分组子菜单五语（更新/反馈/OCR/同步/主题/缩放/背景）；0.2.0 歌词/编辑补齐（清理三入口/复制分页/示例/撤销重做/剪切复制粘贴/查找替换）、视图缩放/全屏、帮助说明/日志/关于；快捷键齐 | USER_GUIDE.md:119-128；UI_ALIGN.md:136 |
 | 快捷键 | 菜单快捷键口径 | 完整 | 菜单快捷键已声明：Ctrl+O/S/Return/F/H、F1/F5/F11、缩放 Ctrl+0 等 | UI_ALIGN.md 菜单节 |
 | app 内使用说明入口 | 帮助菜单 usage | 完整 | 0.2.0 帮助菜单使用说明对话框（五语简版，完整见 USER_GUIDE） | USER_GUIDE.md:128 |
 | 运行日志查看 | runlog 菜单+日志 | 完整 | 0.2.0 状态/错误事件进 core Logger，运行日志对话框查看 | core/include/lyriccore/log.hpp:5；UI_ALIGN.md:136 |

@@ -4,6 +4,10 @@
 // 拒绝不回退。密钥/PAT 只存本地 QSettings 独立键、不回显、不进日志。
 #include "mainwindow_internal.hpp"
 #include <QComboBox>
+#include <QJsonObject>
+#include <QJsonDocument>
+#include <QJsonArray>
+#include <QCheckBox>
 #include <QCoreApplication>
 #include <algorithm>
 #include <memory>
@@ -26,6 +30,7 @@
 #include <QNetworkReply>
 #include <QNetworkRequest>
 #include <QPushButton>
+#include <QProgressBar>
 #include <QSettings>
 #include <QStandardPaths>
 #include <QTimer>
@@ -77,6 +82,27 @@ MainWindow::SyncHttpResult MainWindow::syncHttp(
     reply = updateNam_->post(request, body);
   else reply = updateNam_->get(request);
   bool timedOut = false;
+  // 下载进度/速度实时反馈（1.1.1）：长操作进行中才更新，避免打扰小请求。
+  QElapsedTimer dlTimer;
+  dlTimer.start();
+  connect(reply, &QNetworkReply::downloadProgress, this,
+          [this, &dlTimer](qint64 received, qint64 total) {
+            if (!opActive_ || received <= 0) return;
+            const double secs = qMax(0.001, dlTimer.elapsed() / 1000.0);
+            const double mbps = received / secs / 1e6;
+            opSpeedText_ =
+                uiTr(QStringLiteral("qt.progressSpeed"))
+                    .arg(QString::number(received / 1e6, 'f', 1),
+                         total > 0 ? QString::number(total / 1e6, 'f', 1)
+                                   : QStringLiteral("?"),
+                         QString::number(mbps, 'f', 2));
+            if (total > 0 && opProgress_) {
+              opProgress_->setRange(0, 100);
+              opProgress_->setValue(
+                  (int)qMin<qint64>(100, received * 100 / total));
+            }
+            refreshOpProgressLabel();
+          });
   QTimer watchdog;
   watchdog.setSingleShot(true);
   connect(&watchdog, &QTimer::timeout, reply, [&] {
@@ -176,6 +202,9 @@ bool loadGithubSettings(MainWindow* self, QString* owner, QString* repo,
 }  // namespace
 
 bool MainWindow::githubCreateRepo() {
+  beginOpProgress(uiTr(QStringLiteral("qt.progressSyncing"))
+                      .arg(QStringLiteral("GitHub")));
+  OpProgressGuard guard{this, false, QString()};
   if (!loadGithubSettings(this, &ghOwner_, &ghRepo_, &ghPat_, settingsDir_)) {
     githubSyncStatus_ = QStringLiteral("请先填写 GitHub 用户名、仓库名和 PAT。");
     showStatus(githubSyncStatus_);
@@ -193,7 +222,8 @@ bool MainWindow::githubCreateRepo() {
             : QStringLiteral("仓库已存在，可直接同步：%1/%2")
                   .arg(ghOwner_, ghRepo_);
     showStatus(githubSyncStatus_);
-    return true;
+    guard.ok = true;
+  return true;
   }
   githubSyncStatus_ = QStringLiteral("建仓失败（HTTP %1）。").arg(r.status);
   showStatus(githubSyncStatus_);
@@ -210,6 +240,9 @@ QStringList MainWindow::categoryNamesForSong(
 }
 
 bool MainWindow::githubSyncPush() {
+  beginOpProgress(uiTr(QStringLiteral("qt.progressSyncing"))
+                      .arg(QStringLiteral("GitHub")));
+  OpProgressGuard guard{this, false, QString()};
   if (!loadGithubSettings(this, &ghOwner_, &ghRepo_, &ghPat_, settingsDir_)) {
     githubSyncStatus_ = QStringLiteral("请先填写 GitHub 用户名、仓库名和 PAT。");
     showStatus(githubSyncStatus_);
@@ -330,10 +363,14 @@ bool MainWindow::githubSyncPush() {
                                          .arg(skippedEmpty)
                                    : QString());
   showStatus(githubSyncStatus_);
+  guard.ok = true;
   return true;
 }
 
 bool MainWindow::githubSyncPull() {
+  beginOpProgress(uiTr(QStringLiteral("qt.progressSyncing"))
+                      .arg(QStringLiteral("GitHub")));
+  OpProgressGuard guard{this, false, QString()};
   if (!loadGithubSettings(this, &ghOwner_, &ghRepo_, &ghPat_, settingsDir_)) {
     githubSyncStatus_ = QStringLiteral("请先填写 GitHub 用户名、仓库名和 PAT。");
     showStatus(githubSyncStatus_);
@@ -386,6 +423,7 @@ bool MainWindow::githubSyncPull() {
           .arg(result.conflicts)
           .arg(result.unchanged);
   showStatus(githubSyncStatus_);
+  guard.ok = true;
   return true;
 }
 
@@ -449,23 +487,22 @@ QDialog* MainWindow::createGithubSyncDialog() {
 }
 
 QDialog* MainWindow::createCentralLibraryDialog() {
+  // 中央共享歌库（1.1.1 补全）：搜索（元数据）/载入/上传当前歌/
+  // 同意/同步状态（已同步/待上传/冲突）/失败原因；Worker 不支持
+  // 原地更新、删除、版本、上传者身份，如实标注不假装。
   auto* dialog = new QDialog(this);
   dialog->setObjectName(QStringLiteral("centralLibraryDialog"));
-  dialog->setWindowTitle(QStringLiteral("中央共享歌库"));
+  dialog->setWindowTitle(uiTr(QStringLiteral("qt.centralTitle")));
   dialog->setModal(true);
   auto* layout = new QVBoxLayout(dialog);
-  const QString central = searchNet_
-                              ? searchNet_->config().centralBaseUrl
-                              : SearchNetClient::centralBaseFromEnvOrSettings(
-                                    settingsDir_);
+  const QString central = stripSlash(
+      searchNet_ ? searchNet_->config().centralBaseUrl
+                 : SearchNetClient::centralBaseFromEnvOrSettings(
+                       settingsDir_));
+  const bool enabled = !central.trimmed().isEmpty();
   auto* note = new QLabel(
-      central.trimmed().isEmpty()
-          ? QStringLiteral(
-                "中央共享歌库已在配置中关闭（off）。去掉关闭配置后可在此"
-                "按歌名/歌手搜索共享歌词，候选也会进入全网搜索共识池。")
-          : QStringLiteral(
-                "按歌名/歌手搜索中央共享歌库（默认现有中央库，可配置改），"
-                "双击填入。"),
+      uiTr(enabled ? QStringLiteral("qt.centralNote")
+                   : QStringLiteral("qt.centralOff")),
       dialog);
   note->setObjectName(QStringLiteral("centralNote"));
   note->setWordWrap(true);
@@ -473,57 +510,349 @@ QDialog* MainWindow::createCentralLibraryDialog() {
   auto* titleEdit = new QLineEdit(titleEdit_ ? titleEdit_->text() : QString(),
                                   dialog);
   titleEdit->setObjectName(QStringLiteral("centralTitleEdit"));
-  titleEdit->setPlaceholderText(QStringLiteral("歌名"));
+  titleEdit->setPlaceholderText(uiTr(QStringLiteral("qt.songTitle")));
   auto* artistEdit =
       new QLineEdit(artistEdit_ ? artistEdit_->text() : QString(), dialog);
   artistEdit->setObjectName(QStringLiteral("centralArtistEdit"));
-  artistEdit->setPlaceholderText(QStringLiteral("歌手"));
+  artistEdit->setPlaceholderText(uiTr(QStringLiteral("qt.songArtist")));
+  auto* categoryEdit = new QLineEdit(dialog);
+  categoryEdit->setObjectName(QStringLiteral("centralCategoryEdit"));
+  categoryEdit->setPlaceholderText(uiTr(QStringLiteral("qt.centralCategory")));
   layout->addWidget(titleEdit);
   layout->addWidget(artistEdit);
+  layout->addWidget(categoryEdit);
   auto* list = new QListWidget(dialog);
   list->setObjectName(QStringLiteral("centralResults"));
-  layout->addWidget(list);
-  auto candidates =
-      std::make_shared<std::vector<lyriccore::SearchCandidate>>();
+  layout->addWidget(list, 1);
+  struct CentralEntry {
+    QString id, title, artist, album, language, categories, updatedAt;
+  };
+  auto entries = std::make_shared<std::vector<CentralEntry>>();
+  auto* syncStatus = new QLabel(
+      uiTr(QStringLiteral("qt.centralSyncPending")), dialog);
+  syncStatus->setObjectName(QStringLiteral("centralSyncStatus"));
+  syncStatus->setWordWrap(true);
+  layout->addWidget(syncStatus);
+  QSettings consentSettings(
+      settingsDirOf(settingsDir_) + QStringLiteral("/settings.ini"),
+      QSettings::IniFormat);
+  auto* consent = new QCheckBox(uiTr(QStringLiteral("qt.centralConsent")),
+                                dialog);
+  consent->setObjectName(QStringLiteral("centralConsentCheck"));
+  consent->setChecked(
+      consentSettings.value(QStringLiteral("tqQtCentralConsent")).toBool());
+  layout->addWidget(consent);
+  auto* unsupported = new QLabel(
+      uiTr(QStringLiteral("qt.centralUnsupported")), dialog);
+  unsupported->setObjectName(QStringLiteral("centralUnsupportedNote"));
+  unsupported->setWordWrap(true);
+  layout->addWidget(unsupported);
+
+  auto currentLyrics = [this] {
+    return input_ ? input_->toPlainText() : QString();
+  };
+  auto lyricsHash = [](const QString& title, const QString& artist,
+                       const QString& lyrics) {
+    return QString::fromLatin1(
+        QCryptographicHash::hash(
+            (title.trimmed() + QLatin1Char('|') + artist.trimmed() +
+             QLatin1Char('|') + lyrics.trimmed())
+                .toUtf8(),
+            QCryptographicHash::Sha256)
+            .toHex());
+  };
+  auto setSync = [syncStatus](const QString& text, const char* color) {
+    syncStatus->setText(text);
+    syncStatus->setStyleSheet(
+        QStringLiteral("color:%1;font-weight:600").arg(QLatin1String(color)));
+  };
+  // 已同步初判：本地记录的上次上传哈希与当前内容一致。
+  {
+    QSettings st(settingsDirOf(settingsDir_) +
+                     QStringLiteral("/settings.ini"),
+                 QSettings::IniFormat);
+    const QString last =
+        st.value(QStringLiteral("tqQtCentralLastHash")).toString();
+    if (!last.isEmpty() &&
+        last == lyricsHash(titleEdit->text(), artistEdit->text(),
+                           currentLyrics()))
+      setSync(uiTr(QStringLiteral("qt.centralSyncOk")), "#1a7f37");
+  }
+  auto failText = [this](const SyncHttpResult& r) {
+    if (r.timeout || r.networkError)
+      return uiTr(QStringLiteral("qt.centralNetFail"));
+    if (r.status == 401 || r.status == 403)
+      return uiTr(QStringLiteral("qt.centralPermFail")).arg(r.status);
+    QString detail;
+    const QJsonDocument doc = QJsonDocument::fromJson(r.body);
+    if (doc.isObject())
+      detail = doc.object().value(QStringLiteral("error")).toString();
+    return uiTr(QStringLiteral("qt.centralHttpFail"))
+        .arg(r.status)
+        .arg(detail);
+  };
+  auto doSearch = [this, central, titleEdit, artistEdit, categoryEdit, list,
+                   entries, setSync, failText]() -> bool {
+    beginOpProgress(uiTr(QStringLiteral("qt.centralSearching")));
+    const QString q = (titleEdit->text().trimmed() + QLatin1Char(' ') +
+                       artistEdit->text().trimmed())
+                          .trimmed();
+    QString url = central + QStringLiteral("/search?q=") +
+                  QString::fromLatin1(QUrl::toPercentEncoding(q));
+    if (!categoryEdit->text().trimmed().isEmpty())
+      url += QStringLiteral("&cat=") +
+             QString::fromLatin1(QUrl::toPercentEncoding(
+                 categoryEdit->text().trimmed()));
+    SyncHttpResult r = syncHttp(QStringLiteral("GET"), url, QByteArray());
+    entries->clear();
+    list->clear();
+    if (r.status < 200 || r.status >= 300 || r.timeout || r.networkError) {
+      const QString msg = failText(r);
+      setSync(uiTr(QStringLiteral("qt.centralSyncFailed")).arg(msg),
+              "#c0392b");
+      endOpProgress(false, msg);
+      logger_.log(lyriccore::LogLevel::Error, "central", "search failed status=" +
+                                          std::to_string(r.status));
+      return false;
+    }
+    const QJsonDocument doc = QJsonDocument::fromJson(r.body);
+    QJsonArray arr;
+    if (doc.isArray()) arr = doc.array();
+    if (doc.isObject()) {
+      for (const char* k : {"songs", "results", "items", "list"})
+        if (doc.object().value(QLatin1String(k)).isArray()) {
+          arr = doc.object().value(QLatin1String(k)).toArray();
+          break;
+        }
+    }
+    for (const QJsonValue& v : arr) {
+      if (!v.isObject()) continue;
+      const QJsonObject o = v.toObject();
+      CentralEntry e;
+      e.id = o.value(QStringLiteral("id")).toVariant().toString();
+      if (e.id.isEmpty())
+        e.id = o.value(QStringLiteral("songId")).toVariant().toString();
+      e.title = o.value(QStringLiteral("title")).toString();
+      if (e.title.isEmpty())
+        e.title = o.value(QStringLiteral("name")).toString();
+      e.artist = o.value(QStringLiteral("artist")).toString();
+      if (e.artist.isEmpty())
+        e.artist = o.value(QStringLiteral("singer")).toString();
+      e.album = o.value(QStringLiteral("album")).toString();
+      e.language = o.value(QStringLiteral("language")).toString();
+      if (e.language.isEmpty())
+        e.language = o.value(QStringLiteral("lang")).toString();
+      e.categories = o.value(QStringLiteral("categories")).toString();
+      if (e.categories.isEmpty())
+        e.categories = o.value(QStringLiteral("category")).toString();
+      e.updatedAt = o.value(QStringLiteral("updatedAt")).toString();
+      if (e.updatedAt.isEmpty())
+        e.updatedAt = o.value(QStringLiteral("updated_at")).toString();
+      entries->push_back(e);
+      QString line = e.title;
+      if (!e.artist.isEmpty()) line += QStringLiteral(" · ") + e.artist;
+      if (!e.album.isEmpty()) line += QStringLiteral(" · ") + e.album;
+      if (!e.language.isEmpty())
+        line += QStringLiteral(" · ") + e.language;
+      if (!e.categories.isEmpty())
+        line += QStringLiteral(" · ") + e.categories;
+      if (!e.updatedAt.isEmpty())
+        line += QStringLiteral(" · ") + e.updatedAt;
+      list->addItem(line);
+    }
+    const QString msg = entries->empty()
+                            ? uiTr(QStringLiteral("qt.centralNoResults"))
+                            : uiTr(QStringLiteral("qt.centralResults"))
+                                  .arg((int)entries->size());
+    endOpProgress(true, msg);
+    logger_.log(lyriccore::LogLevel::Info, "central",
+                "search ok count=" + std::to_string(entries->size()));
+    return true;
+  };
+  auto loadSelected = [this, central, list, entries, dialog, setSync,
+                       failText] {
+    const int i = list->currentRow();
+    if (i < 0 || i >= (int)entries->size()) {
+      setSync(uiTr(QStringLiteral("qt.centralSelectFirst")), "#c0392b");
+      return;
+    }
+    const CentralEntry& e = (*entries)[(size_t)i];
+    beginOpProgress(uiTr(QStringLiteral("qt.centralLoading")));
+    SyncHttpResult r = syncHttp(
+        QStringLiteral("GET"),
+        central + QStringLiteral("/song?id=") +
+            QString::fromLatin1(QUrl::toPercentEncoding(e.id)),
+        QByteArray());
+    if (r.status < 200 || r.status >= 300 || r.timeout || r.networkError) {
+      const QString msg = failText(r);
+      setSync(uiTr(QStringLiteral("qt.centralSyncFailed")).arg(msg),
+              "#c0392b");
+      endOpProgress(false, msg);
+      return;
+    }
+    const QJsonDocument doc = QJsonDocument::fromJson(r.body);
+    QJsonObject o = doc.isObject() ? doc.object() : QJsonObject();
+    if (o.value(QStringLiteral("song")).isObject())
+      o = o.value(QStringLiteral("song")).toObject();
+    QString lyrics = o.value(QStringLiteral("lyrics")).toString();
+    if (lyrics.isEmpty())
+      lyrics = o.value(QStringLiteral("text")).toString();
+    if (titleEdit_ && !e.title.isEmpty()) titleEdit_->setText(e.title);
+    if (artistEdit_ && !e.artist.isEmpty()) artistEdit_->setText(e.artist);
+    if (input_ && !lyrics.isEmpty()) input_->setPlainText(lyrics);
+    endOpProgress(true, uiTr(QStringLiteral("qt.centralResults"))
+                            .arg(1));
+    logger_.log(lyriccore::LogLevel::Info, "central", "load ok");
+    dialog->accept();
+  };
+  auto doUpload = [this, central, titleEdit, artistEdit, consent, setSync,
+                   failText, currentLyrics, lyricsHash, doSearch, entries] {
+    const QString title = titleEdit->text().trimmed();
+    const QString artist = artistEdit->text().trimmed();
+    const QString lyrics = currentLyrics();
+    if (!consent->isChecked()) {
+      setSync(uiTr(QStringLiteral("qt.centralNeedConsent")), "#c0392b");
+      return;
+    }
+    if (title.isEmpty() || lyrics.trimmed().isEmpty()) {
+      setSync(uiTr(QStringLiteral("qt.centralNeedTitleLyrics")),
+              "#c0392b");
+      return;
+    }
+    if (lyrics.size() > 20000) {
+      setSync(uiTr(QStringLiteral("qt.centralTooLong")), "#c0392b");
+      return;
+    }
+    QSettings st(settingsDirOf(settingsDir_) +
+                     QStringLiteral("/settings.ini"),
+                 QSettings::IniFormat);
+    st.setValue(QStringLiteral("tqQtCentralConsent"), true);
+    st.sync();
+    // 上传前核对已有条目：相同歌词=已同步；同名不同词=冲突（新增）。
+    if (doSearch()) {
+      for (const auto& e : *entries) {
+        if (e.title.trimmed() != title) continue;
+        SyncHttpResult sr = syncHttp(
+            QStringLiteral("GET"),
+            central + QStringLiteral("/song?id=") +
+                QString::fromLatin1(QUrl::toPercentEncoding(e.id)),
+            QByteArray());
+        if (sr.status < 200 || sr.status >= 300) continue;
+        const QJsonDocument doc = QJsonDocument::fromJson(sr.body);
+        QJsonObject o = doc.isObject() ? doc.object() : QJsonObject();
+        if (o.value(QStringLiteral("song")).isObject())
+          o = o.value(QStringLiteral("song")).toObject();
+        QString existing = o.value(QStringLiteral("lyrics")).toString();
+        if (existing.isEmpty())
+          existing = o.value(QStringLiteral("text")).toString();
+        if (existing.trimmed() == lyrics.trimmed()) {
+          setSync(uiTr(QStringLiteral("qt.centralSyncOk")), "#1a7f37");
+          st.setValue(QStringLiteral("tqQtCentralLastHash"),
+                      lyricsHash(title, artist, lyrics));
+          st.sync();
+          showStatus(uiTr(QStringLiteral("qt.centralAlready")));
+          return;
+        }
+        setSync(uiTr(QStringLiteral("qt.centralSyncConflict")),
+                "#b7791f");
+        break;
+      }
+    }
+    QJsonObject payload;
+    payload.insert(QStringLiteral("title"), title);
+    payload.insert(QStringLiteral("artist"), artist);
+    payload.insert(QStringLiteral("lyrics"), lyrics);
+    payload.insert(QStringLiteral("consent"), true);
+    const QByteArray body =
+        QJsonDocument(payload).toJson(QJsonDocument::Compact);
+    if (body.size() > 65536) {
+      setSync(uiTr(QStringLiteral("qt.centralTooLong")), "#c0392b");
+      return;
+    }
+    setSync(uiTr(QStringLiteral("qt.centralSyncUploading")), "#1a7f37");
+    beginOpProgress(uiTr(QStringLiteral("qt.centralUploading")));
+    // 收到 HTTP 响应后不换线路重发，防重复提交；401/403 不回退。
+    SyncHttpResult r =
+        syncHttp(QStringLiteral("POST"), central + QStringLiteral("/submit"),
+                 body);
+    const QJsonDocument doc = QJsonDocument::fromJson(r.body);
+    const QJsonObject o = doc.isObject() ? doc.object() : QJsonObject();
+    const bool duplicate =
+        r.status == 409 ||
+        o.value(QStringLiteral("exists")).toBool() ||
+        o.value(QStringLiteral("duplicate")).toBool() ||
+        o.value(QStringLiteral("already")).toBool() ||
+        o.value(QStringLiteral("error"))
+            .toString()
+            .contains(QStringLiteral("already"), Qt::CaseInsensitive) ||
+        o.value(QStringLiteral("error"))
+            .toString()
+            .contains(QStringLiteral("duplic"), Qt::CaseInsensitive);
+    if (duplicate) {
+      setSync(uiTr(QStringLiteral("qt.centralSyncOk")), "#1a7f37");
+      st.setValue(QStringLiteral("tqQtCentralLastHash"),
+                  lyricsHash(title, artist, lyrics));
+      st.sync();
+      endOpProgress(true, uiTr(QStringLiteral("qt.centralAlready")));
+      logger_.log(lyriccore::LogLevel::Info, "central", "submit duplicate");
+      return;
+    }
+    if (r.status == 413) {
+      const QString msg = uiTr(QStringLiteral("qt.centralTooLong"));
+      setSync(uiTr(QStringLiteral("qt.centralSyncFailed")).arg(msg),
+              "#c0392b");
+      endOpProgress(false, msg);
+      return;
+    }
+    if (r.status < 200 || r.status >= 300 || r.timeout || r.networkError ||
+        (o.contains(QStringLiteral("ok")) &&
+         !o.value(QStringLiteral("ok")).toBool())) {
+      const QString msg = failText(r);
+      setSync(uiTr(QStringLiteral("qt.centralSyncFailed")).arg(msg),
+              "#c0392b");
+      endOpProgress(false, msg);
+      logger_.log(lyriccore::LogLevel::Error, "central",
+                  "submit failed status=" + std::to_string(r.status));
+      return;
+    }
+    setSync(uiTr(QStringLiteral("qt.centralSyncOk")), "#1a7f37");
+    st.setValue(QStringLiteral("tqQtCentralLastHash"),
+                lyricsHash(title, artist, lyrics));
+    st.sync();
+    endOpProgress(true, uiTr(QStringLiteral("qt.centralUploaded")));
+    logger_.log(lyriccore::LogLevel::Info, "central", "submit ok");
+  };
+
   auto* row = new QHBoxLayout();
-  auto* searchBtn = new QPushButton(QStringLiteral("搜索"), dialog);
+  auto* searchBtn = new QPushButton(
+      uiTr(QStringLiteral("qt.centralSearchBtn")), dialog);
   searchBtn->setObjectName(QStringLiteral("centralSearchBtn"));
-  searchBtn->setEnabled(!central.trimmed().isEmpty());
+  searchBtn->setEnabled(enabled);
   connect(searchBtn, &QPushButton::clicked, this,
-          [this, titleEdit, artistEdit, list, candidates] {
-            if (!searchNet_) return;
-            lyriccore::SearchQuery q;
-            q.title = titleEdit->text().toUtf8().toStdString();
-            q.artist = artistEdit->text().toUtf8().toStdString();
-            *candidates = searchNet_->fetchExtraSources(q);
-            // 只留中央库来源
-            candidates->erase(
-                std::remove_if(candidates->begin(), candidates->end(),
-                               [](const lyriccore::SearchCandidate& c) {
-                                 return c.source.find("中央") ==
-                                        std::string::npos;
-                               }),
-                candidates->end());
-            list->clear();
-            for (const auto& c : *candidates)
-              list->addItem(QString::fromUtf8(c.source) +
-                            QStringLiteral(" · ") +
-                            QString::fromUtf8(c.title));
-          });
+          [doSearch] { doSearch(); });
+  auto* loadBtn =
+      new QPushButton(uiTr(QStringLiteral("qt.centralLoadBtn")), dialog);
+  loadBtn->setObjectName(QStringLiteral("centralLoadBtn"));
+  loadBtn->setEnabled(enabled);
+  connect(loadBtn, &QPushButton::clicked, this, loadSelected);
   connect(list, &QListWidget::itemDoubleClicked, this,
-          [this, list, candidates, dialog](QListWidgetItem* item) {
-            const int i = list->row(item);
-            if (i < 0 || i >= (int)candidates->size()) return;
-            input_->setPlainText(
-                QString::fromUtf8((*candidates)[(size_t)i].text));
-            dialog->accept();
-          });
-  row->addWidget(searchBtn);
-  auto* closeBtn = new QPushButton(QStringLiteral("关闭"), dialog);
+          [loadSelected](QListWidgetItem*) { loadSelected(); });
+  auto* uploadBtn =
+      new QPushButton(uiTr(QStringLiteral("qt.centralUploadBtn")), dialog);
+  uploadBtn->setObjectName(QStringLiteral("centralUploadBtn"));
+  uploadBtn->setEnabled(enabled);
+  connect(uploadBtn, &QPushButton::clicked, this, doUpload);
+  auto* closeBtn =
+      new QPushButton(uiTr(QStringLiteral("qt.closeBtn")), dialog);
+  closeBtn->setObjectName(QStringLiteral("centralCloseBtn"));
   connect(closeBtn, &QPushButton::clicked, dialog, &QDialog::accept);
+  row->addWidget(searchBtn);
+  row->addWidget(loadBtn);
+  row->addWidget(uploadBtn);
+  row->addStretch();
   row->addWidget(closeBtn);
   layout->addLayout(row);
-  dialog->resize(520, 420);
+  dialog->resize(640, 560);
   return dialog;
 }
 
@@ -691,6 +1020,9 @@ bool MainWindow::downloadUpdateFile(const QString& url,
   // 不整单丢弃（校验文件本身取不到仍按旧口径整单不保存）。
   lastDownloadRoute_.clear();
   const QString assetName = QFileInfo(destPath).fileName();
+  beginOpProgress(uiTr(QStringLiteral("qt.progressDownloading"))
+                      .arg(assetName));
+  OpProgressGuard guard{this, false, QString()};
   auto tryDownload = [this](const QString& u,
                             const std::map<QString, QString>& headers = {}) {
     return syncHttp(QStringLiteral("GET"), u, QByteArray(), QString(),
@@ -728,6 +1060,8 @@ bool MainWindow::downloadUpdateFile(const QString& url,
       lastDownloadRoute_.clear();
     }
   };
+  updateOpProgress(uiTr(QStringLiteral("qt.progressDownloadingRoute"))
+                       .arg(QStringLiteral("GitHub")));
   SyncHttpResult r = tryDownload(url);
   if (r.status >= 200 && r.status < 300 && !r.body.isEmpty())
     lastDownloadRoute_ = QStringLiteral("github");
@@ -748,6 +1082,9 @@ bool MainWindow::downloadUpdateFile(const QString& url,
         if (usage.alertLevel > 0)
           usageNote = uiTr(QStringLiteral("qt.enzonicUsageAlert"))
                           .arg(usage.alertLevel);
+        updateOpProgress(
+            uiTr(QStringLiteral("qt.progressDownloadingRoute"))
+                .arg(uiTr(QStringLiteral("qt.routeBackup"))));
         SyncHttpResult er =
             tryDownload(QString::fromUtf8(mirrorUrl));
         if (er.status >= 200 && er.status < 300 && !er.body.isEmpty()) {
@@ -845,6 +1182,7 @@ bool MainWindow::downloadUpdateFile(const QString& url,
       }
     }
   }
+  updateOpProgress(uiTr(QStringLiteral("qt.progressVerifying")), 95, 100);
   if (r.networkError || r.timeout || r.status < 200 || r.status >= 300 ||
       r.body.isEmpty()) {
     showStatus(shaMismatchSeen
@@ -870,6 +1208,7 @@ bool MainWindow::downloadUpdateFile(const QString& url,
                  .arg(lastDownloadRoute_, destPath) +
              (usageNote.isEmpty() ? QString()
                                   : QStringLiteral(" ") + usageNote));
+  guard.ok = true;
   return true;
 }
 

@@ -7,6 +7,7 @@
 #include <QCoreApplication>
 #include <QFileDialog>
 #include <QFileInfo>
+#include <QFontMetrics>
 #include <QGuiApplication>
 #include <QHBoxLayout>
 #include <QLineEdit>
@@ -25,6 +26,10 @@
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QUrl>
+#include <set>
+#include <future>
+#include <chrono>
+#include <QApplication>
 #include "search_client.hpp"
 #include "lyriccore/import.hpp"
 #include "lyriccore/paginate.hpp"
@@ -80,12 +85,25 @@ connect(exportProBtn, &QPushButton::clicked, this, [this] {
 auto* titleRow = new QHBoxLayout();
 titleRow->addWidget(titleEdit_, 2); titleRow->addWidget(artistEdit_, 1);
 il->addLayout(titleRow); il->addWidget(input_, 1);
+// 选项行与按钮行分开（1.1.1）：长文案 checkbox 与四个按钮同行
+// 会被布局挤压截断；拆两行后各自按文本宽度保底。
 auto* optRow = new QHBoxLayout();
-optRow->addWidget(pinyinCheck_); optRow->addWidget(toneCheck_); optRow->addWidget(importBtn);
+optRow->addWidget(pinyinCheck_); optRow->addWidget(toneCheck_);
 titleFollowCheck_ = new QCheckBox(QStringLiteral("歌名页跟随整首最长行规则"), importPage);
 titleFollowCheck_->setObjectName("titleFollowCheck"); titleFollowCheck_->setProperty("class", "pill"); titleFollowCheck_->setChecked(true);
+titleFollowCheck_->setToolTip(titleFollowCheck_->text());
+titleFollowCheck_->setSizePolicy(QSizePolicy::Minimum, QSizePolicy::Fixed);
+titleFollowCheck_->setProperty("keepMinWidth", true);
+{  // 按选中粗体度量保底（pill:checked 为粗体）
+  QFont boldFont = titleFollowCheck_->font();
+  boldFont.setBold(true);
+  titleFollowCheck_->setMinimumWidth(
+      QFontMetrics(boldFont).horizontalAdvance(titleFollowCheck_->text()) +
+      56);
+}
 connect(titleFollowCheck_, &QCheckBox::toggled, this, [this](bool on){ titleFollows_ = on; });
 optRow->addWidget(titleFollowCheck_);
+optRow->addStretch();
 auto* exportPptxBtn = new QPushButton(QStringLiteral("导出.pptx"), importPage);
 exportPptxBtn->setObjectName("exportPptx");
 exportPptxBtn->setProperty("class", "primary");
@@ -95,9 +113,12 @@ connect(exportPptxBtn, &QPushButton::clicked, this, [this] {
       QStringLiteral("PowerPoint (*.pptx)"));
   if (!path.isEmpty()) exportPptxTo(path);
 });
-optRow->addWidget(runBtn); optRow->addWidget(exportTxtBtn); optRow->addWidget(exportProBtn);
-optRow->addWidget(exportPptxBtn);
 il->addLayout(optRow);
+auto* btnRow = new QHBoxLayout();
+btnRow->addWidget(importBtn); btnRow->addWidget(runBtn);
+btnRow->addWidget(exportTxtBtn); btnRow->addWidget(exportProBtn);
+btnRow->addWidget(exportPptxBtn); btnRow->addStretch();
+il->addLayout(btnRow);
 auto* impRow2 = new QHBoxLayout();
 auto* clipBtn = new QPushButton(QStringLiteral("从剪贴板粘贴"), importPage);
 clipBtn->setObjectName("fromClipboard");
@@ -128,6 +149,10 @@ impRow2->addWidget(searchPauseBtn_); impRow2->addWidget(searchStopBtn_);
 impRow2->addStretch();
 il->addLayout(impRow2);
 // 搜索结果列表（来源/标题/片段）+ 共识高亮推荐（只推荐，点选才填入）
+searchProgressLabel_ = new QLabel(importPage);
+searchProgressLabel_->setObjectName("searchProgress");
+searchProgressLabel_->setWordWrap(true);
+il->addWidget(searchProgressLabel_);
 auto* searchResultsTitle = new QLabel(
     QStringLiteral("搜索结果（来源 · 标题 · 片段；双击有正文的候选填入）"),
     importPage);
@@ -169,6 +194,18 @@ connect(searchLoginBtn_, &QPushButton::clicked, this, [this] {
   if (pendingLoginIdx_ >= 0) createLoginFetchDialog(pendingLoginIdx_)->exec();
 });
 searchApplyRow->addWidget(searchLoginBtn_);
+auto* viewSourceBtn = new QPushButton(QStringLiteral("查看来源"), importPage);
+viewSourceBtn->setObjectName("searchViewSource");
+connect(viewSourceBtn, &QPushButton::clicked, this, [this] {
+  const int row = searchResults_ ? searchResults_->currentRow() : -1;
+  if (row >= 0 && row < (int)lastSearchOutcome_.candidates.size()) {
+    const QString url =
+        QString::fromUtf8(lastSearchOutcome_.candidates[(size_t)row].url);
+    if (url.startsWith(QStringLiteral("http")))
+      QDesktopServices::openUrl(QUrl(url));
+  }
+});
+searchApplyRow->addWidget(viewSourceBtn);
 searchApplyRow->addStretch();
 il->addLayout(searchApplyRow);
 // 真实 transport 默认接线：直连四引擎优先，备用线路默认 Enzonic
@@ -188,6 +225,54 @@ searchNet_ = new SearchNetClient(this);
 searchClient_.setConfig(SearchNetClient::defaultSearchConfig(
     searchNet_->config().fallbackBaseUrl));
 searchClient_.setTransport(searchNet_->transport());
+// 实时进度回调（1.1.1）：每引擎阶段/完成、变体、共识比对。
+searchClient_.setProgressCallback(
+    [this](lyriccore::SearchStage stage, std::size_t engineIndex,
+           const std::string& engineName) {
+      const int total = (int)searchClient_.config().engines.size();
+      if (stage == lyriccore::SearchStage::Comparing) {
+        updateOpProgress(uiTr(QStringLiteral("qt.progressComparing")), 95,
+                         100);
+      } else {
+        updateOpProgress(
+            uiTr(QStringLiteral("qt.progressQueryingEngine"))
+                .arg((int)engineIndex + 1)
+                .arg(qMax(total, 1))
+                .arg(QString::fromUtf8(engineName)),
+            5 + (int)engineIndex * 12, 100);
+      }
+    });
+searchClient_.setEngineDoneCallback(
+    [this](const lyriccore::SearchEngineResult& r,
+           std::size_t merged, int variantRounds) {
+      const QString engine = QString::fromUtf8(r.engine);
+      QString line;
+      if (r.restricted)
+        line = uiTr(QStringLiteral("qt.progressEngineRestricted")).arg(engine);
+      else if (!r.ok && r.error.find("超时") != std::string::npos)
+        line = uiTr(QStringLiteral("qt.progressEngineTimeout")).arg(engine);
+      else if (!r.ok)
+        line = uiTr(QStringLiteral("qt.progressEngineFailed"))
+                   .arg(engine, QString::number(r.statusCode));
+      else if (r.candidates.empty())
+        line = uiTr(QStringLiteral("qt.progressEngineEmpty")).arg(engine);
+      else
+        line = uiTr(QStringLiteral("qt.progressEngineOk"))
+                   .arg(engine)
+                   .arg((int)r.candidates.size());
+      searchSourceStatuses_ << line;
+      logger_.log(r.ok && !r.restricted ? lyriccore::LogLevel::Info
+                                        : lyriccore::LogLevel::Warn,
+                  "search-engine", line.toUtf8().toStdString());
+      if (variantRounds > 0)
+        updateOpProgress(uiTr(QStringLiteral("qt.progressVariant"))
+                             .arg(variantRounds),
+                         55, 100);
+      else
+        updateOpProgress(line, qMin(60, 15 + (int)merged * 5), 100);
+      if (searchProgressLabel_)
+        searchProgressLabel_->setText(searchSourceStatusText());
+    });
 refreshSearchUi();
 return importPage;
 }
@@ -199,6 +284,7 @@ titleEdit_->setText(title); artistEdit_->setText(artist);
 
 bool MainWindow::runPipeline() {
 lastError_.clear();
+beginOpProgress(uiTr(QStringLiteral("qt.progressPipeline")), 15, 100);
 const std::string raw = input_->toPlainText().toUtf8().toStdString();
 // 清理并分页经校对六开关（智能清理入口），乱码清单留明细
 std::vector<lyriccore::GarbleHit> garble;
@@ -208,25 +294,28 @@ for (const auto& g : garble)
   garbleLines_ << QStringLiteral("原行：%1｜删掉：%2｜结果：%3")
       .arg(QString::fromUtf8(g.orig), QString::fromUtf8(g.removed),
            QString::fromUtf8(g.result));
-if (cleaned.empty()) { setErrorKey(QStringLiteral("qt.emptyLyrics")); return false;}
+if (cleaned.empty()) { setErrorKey(QStringLiteral("qt.emptyLyrics")); endOpProgress(false, statusText()); return false;}
 auto prevTitleFmts = song_.titleCharFormats;
 auto prevArtistFmts = song_.artistCharFormats;
 const std::string prevTitle = song_.title, prevArtist = song_.artist;
+updateOpProgress(uiTr(QStringLiteral("qt.progressPipeline")), 50, 100);
 song_ = lyriccore::parsePlainText(cleaned);
 song_.title = titleEdit_->text().toUtf8().toStdString();
 song_.artist = artistEdit_->text().toUtf8().toStdString();
 // 歌名/歌手未改时保留已设逐字格式（改名则格式失效，不错位套用）
 if (song_.title == prevTitle) song_.titleCharFormats = prevTitleFmts;
 if (song_.artist == prevArtist) song_.artistCharFormats = prevArtistFmts;
-if (song_.sections.empty()) { setErrorKey(QStringLiteral("qt.noLyricLines")); return false;}
+if (song_.sections.empty()) { setErrorKey(QStringLiteral("qt.noLyricLines")); endOpProgress(false, statusText()); return false;}
 lyriccore::PaginateOptions po; po.maxCharsPerPage = maxChars_;
 po.maxLinesPerPage = maxLines_; po.titlePage = titlePage_;
 po.pageBy = adv_.pageBy; po.mode = adv_.mode; po.labelAsTag = adv_.labelAsTag;
+updateOpProgress(uiTr(QStringLiteral("qt.progressPipeline")), 80, 100);
 pages_ = lyriccore::paginate(song_, po);
 refreshPreview();
 refreshSectionList();
 showStatusKey(QStringLiteral("qt.paginateDone"),
               {QString::number(static_cast<int>(pages_.size()))});
+endOpProgress(true, statusText());
 emit pipelineFinished(static_cast<int>(pages_.size()));
 return true;
 }
@@ -234,19 +323,22 @@ return true;
 
 bool MainWindow::exportTxtTo(const QString& path) {
 if (pages_.empty() &&!runPipeline()) return false;
+beginOpProgress(uiTr(QStringLiteral("qt.progressExporting")).arg(QStringLiteral(".txt")), 40, 100);
 const std::string txt = lyriccore::exportTxt(pages_);
 const int wr = mwdetail::writeFileBytes(
     path, txt.data(), static_cast<qint64>(txt.size()));
-if (wr == 1) { setErrorKey(QStringLiteral("qt.cannotWrite"), {path}); return false; }
-if (wr == 2) { setErrorKey(QStringLiteral("qt.writeFailed"), {path}); return false; }
+if (wr == 1) { setErrorKey(QStringLiteral("qt.cannotWrite"), {path}); endOpProgress(false, statusText()); return false; }
+if (wr == 2) { setErrorKey(QStringLiteral("qt.writeFailed"), {path}); endOpProgress(false, statusText()); return false; }
 recordRecentFile(path);
 recordRecentFile(path);
 showStatusKey(QStringLiteral("qt.exported"), {path});
+endOpProgress(true, statusText());
 return true;
 }
 
 bool MainWindow::exportProTo(const QString& path) {
 if (pages_.empty() &&!runPipeline()) return false;
+beginOpProgress(uiTr(QStringLiteral("qt.progressExporting")).arg(QStringLiteral(".pro")), 40, 100);
 lyriccore::ProOptions opt;
 opt.setCanvas(canvas_);  // 画布随所选输出屏幕，字号按高缩放
 opt.fontName = fontFamily_.toUtf8().toStdString();
@@ -273,21 +365,37 @@ applyAdvToProOptions(opt);
 opt.withPinyin = pinyinCheck_->isChecked();
 opt.pinyinWithTone = toneCheck_->isChecked();
 const auto bytes = lyriccore::exportPro(song_, pages_, opt);
-if (bytes.empty()) { setErrorKey(QStringLiteral("qt.proGenFailed")); return false;}
+if (bytes.empty()) { setErrorKey(QStringLiteral("qt.proGenFailed")); endOpProgress(false, statusText()); return false;}
 const int wr = mwdetail::writeFileBytes(
     path, bytes.data(), static_cast<qint64>(bytes.size()));
-if (wr == 1) { setErrorKey(QStringLiteral("qt.cannotWrite"), {path}); return false; }
-if (wr == 2) { setErrorKey(QStringLiteral("qt.writeFailed"), {path}); return false; }
+if (wr == 1) { setErrorKey(QStringLiteral("qt.cannotWrite"), {path}); endOpProgress(false, statusText()); return false; }
+if (wr == 2) { setErrorKey(QStringLiteral("qt.writeFailed"), {path}); endOpProgress(false, statusText()); return false; }
 recordRecentFile(path);
 showStatusKey(QStringLiteral("qt.exported"), {path});
+endOpProgress(true, statusText());
 return true;
 }
 
 bool MainWindow::importFile(const QString& path) {
   const QString lowerExt = QFileInfo(path).suffix().toLower();
-  if (lowerExt == QStringLiteral("pro")) return importProFile(path);
-  if (lowerExt == QStringLiteral("protheme"))
-    return importProThemeFile(path);
+  const bool isImage = lowerExt == QStringLiteral("png") ||
+                       lowerExt == QStringLiteral("jpg") ||
+                       lowerExt == QStringLiteral("jpeg") ||
+                       lowerExt == QStringLiteral("gif") ||
+                       lowerExt == QStringLiteral("bmp") ||
+                       lowerExt == QStringLiteral("webp");
+  beginOpProgress(
+      uiTr(isImage ? QStringLiteral("qt.progressOcrFile")
+                   : QStringLiteral("qt.progressImporting"))
+          .arg(QFileInfo(path).fileName()));
+  if (lowerExt == QStringLiteral("pro") ||
+      lowerExt == QStringLiteral("protheme")) {
+    const bool ok = lowerExt == QStringLiteral("pro")
+                        ? importProFile(path)
+                        : importProThemeFile(path);
+    if (opActive_) endOpProgress(ok, statusText());
+    return ok;
+  }
   // OCR 多引擎：默认快速 tesseract；帮助→OCR 引擎设置可选
   // Paddle/云端，找不到/未配置时 core 自动降级快速识别并在
   // notice 说明（makeOcrEngine 的 FallbackOcrEngine）。
@@ -309,8 +417,18 @@ bool MainWindow::importFile(const QString& path) {
   }
   lyriccore::ImportOptions importOpt;
   importOpt.clean = cleanOptions();  // 文件导入读校对六开关
-  auto r = lyriccore::importFile(effectivePath.toUtf8().toStdString(),
-                                 importOpt, &ocr);
+  // 后台线程跑导入/OCR，主线程泵送事件+刷新用时，界面不假死。
+  auto importFuture = std::async(
+      std::launch::async, [&] {
+        return lyriccore::importFile(
+            effectivePath.toUtf8().toStdString(), importOpt, &ocr);
+      });
+  while (importFuture.wait_for(std::chrono::milliseconds(100)) !=
+         std::future_status::ready) {
+    refreshOpProgressLabel();
+    QApplication::processEvents();
+  }
+  auto r = importFuture.get();
   // 扫描型 PDF 自动转 OCR：无文本层时用随包优先的 pdftoppm 渲染
   // 页图逐页识别；加密 PDF 不转。渲染工具/OCR 引擎/渲染失败三类
   // 原因分别报错，不假装已识别。
@@ -343,9 +461,16 @@ bool MainWindow::importFile(const QString& path) {
                        .toStdString(),
                    200))
             args << QString::fromUtf8(a);
+          updateOpProgress(uiTr(QStringLiteral("qt.progressOcrRender")));
           QProcess proc;
           proc.start(QString::fromUtf8(renderer.exePath), args);
-          if (!proc.waitForFinished(120000) || proc.exitCode() != 0) {
+          bool renderDone = false;
+          for (int waited = 0; waited < 120000; waited += 100) {
+            if (proc.waitForFinished(100)) { renderDone = true; break; }
+            refreshOpProgressLabel();
+            QApplication::processEvents();
+          }
+          if (!renderDone || proc.exitCode() != 0) {
             r.error = "扫描型 PDF 渲染失败（pdftoppm 退出码 " +
                       std::to_string(proc.exitCode()) +
                       "），请把页面导出为图片后导入。";
@@ -355,12 +480,28 @@ bool MainWindow::importFile(const QString& path) {
                                                QDir::Files, QDir::Name);
             QStringList texts;
             QString pageNotice;
+            int pageIndex = 0;
             for (const QString& pg : pages) {
-              auto page = lyriccore::importImageFile(
-                  (tmpDir.path() + QLatin1Char('/') + pg)
-                      .toUtf8()
-                      .toStdString(),
-                  &ocr, importOpt);
+              ++pageIndex;
+              updateOpProgress(
+                  uiTr(QStringLiteral("qt.progressOcrPage"))
+                      .arg(pageIndex)
+                      .arg((int)pages.size()),
+                  pageIndex, (int)pages.size());
+              auto pageFuture = std::async(std::launch::async, [&] {
+                return lyriccore::importImageFile(
+                    (tmpDir.path() + QLatin1Char('/') + pg)
+                        .toUtf8()
+                        .toStdString(),
+                    &ocr, importOpt);
+              });
+              while (pageFuture.wait_for(
+                         std::chrono::milliseconds(100)) !=
+                     std::future_status::ready) {
+                refreshOpProgressLabel();
+                QApplication::processEvents();
+              }
+              auto page = pageFuture.get();
               if (page.ok) {
                 texts << QString::fromUtf8(page.text);
                 if (pageNotice.isEmpty() && !page.notice.empty())
@@ -386,7 +527,7 @@ bool MainWindow::importFile(const QString& path) {
       }
     }
   }
-  if (!r.ok) { setError(QString::fromUtf8(r.error)); return false; }
+  if (!r.ok) { setError(QString::fromUtf8(r.error)); endOpProgress(false, statusText()); return false; }
   input_->setPlainText(QString::fromUtf8(r.text));
   if (!r.title.empty()) titleEdit_->setText(QString::fromUtf8(r.title));
   else if (titleEdit_->text().trimmed().isEmpty())
@@ -400,11 +541,13 @@ bool MainWindow::importFile(const QString& path) {
                   {QFileInfo(path).fileName(),
                    dynTr(QString::fromUtf8(r.notice))});
   }
+  endOpProgress(true, statusText());
   return true;
 }
 
 bool MainWindow::exportPptxTo(const QString& path) {
 if (pages_.empty() &&!runPipeline()) return false;
+beginOpProgress(uiTr(QStringLiteral("qt.progressExporting")).arg(QStringLiteral(".pptx")), 40, 100);
 lyriccore::PptxOptions opt;
 opt.setCanvas(canvas_);  // 幻灯片比例随所选画布
 opt.fontName = fontFamily_.toUtf8().toStdString();
@@ -426,13 +569,14 @@ opt.pinyinWithTone = toneCheck_->isChecked();
 opt.withEnglish = !englishCheck_ || englishCheck_->isChecked();
 for (const auto& page : pages_) opt.translations.push_back(page.translations);
 const auto bytes = lyriccore::exportPptx(song_, pages_, opt);
-if (bytes.empty()) { setErrorKey(QStringLiteral("qt.pptxGenFailed")); return false;}
+if (bytes.empty()) { setErrorKey(QStringLiteral("qt.pptxGenFailed")); endOpProgress(false, statusText()); return false;}
 const int wr = mwdetail::writeFileBytes(
     path, bytes.data(), static_cast<qint64>(bytes.size()));
-if (wr == 1) { setErrorKey(QStringLiteral("qt.cannotWrite"), {path}); return false; }
-if (wr == 2) { setErrorKey(QStringLiteral("qt.writeFailed"), {path}); return false; }
+if (wr == 1) { setErrorKey(QStringLiteral("qt.cannotWrite"), {path}); endOpProgress(false, statusText()); return false; }
+if (wr == 2) { setErrorKey(QStringLiteral("qt.writeFailed"), {path}); endOpProgress(false, statusText()); return false; }
 recordRecentFile(path);
 showStatusKey(QStringLiteral("qt.exported"), {path});
+endOpProgress(true, statusText());
 return true;
 }
 
@@ -447,43 +591,176 @@ void MainWindow::setSearchConfig(lyriccore::SearchClient::Config cfg) {
 void MainWindow::setSearchTransport(lyriccore::SearchTransport transport) {
   searchClient_.setTransport(std::move(transport));
 }
+QString MainWindow::bodyFetchStatusLine(const QString& source,
+                                        const QString& host,
+                                        const QString& failureKind,
+                                        int statusCode, bool ok,
+                                        bool needsLogin) {
+  const QString src = source.isEmpty() ? host : source;
+  if (ok)
+    return uiTr(QStringLiteral("qt.fetchOkLine")).arg(src, host);
+  QString reason;
+  if (failureKind == QStringLiteral("http"))
+    reason = uiTr(QStringLiteral("qt.fetchFailHttp")).arg(statusCode);
+  else if (failureKind == QStringLiteral("timeout"))
+    reason = uiTr(QStringLiteral("qt.fetchFailTimeout"));
+  else if (failureKind == QStringLiteral("network"))
+    reason = uiTr(QStringLiteral("qt.fetchFailNetwork"));
+  else if (failureKind == QStringLiteral("captcha"))
+    reason = uiTr(QStringLiteral("qt.fetchFailCaptcha"));
+  else if (failureKind == QStringLiteral("login-wall"))
+    reason = uiTr(QStringLiteral("qt.fetchFailLoginWall"));
+  else if (failureKind == QStringLiteral("restricted"))
+    reason = uiTr(QStringLiteral("qt.fetchFailRestricted"));
+  else if (failureKind == QStringLiteral("no-url"))
+    reason = uiTr(QStringLiteral("qt.fetchFailNoUrl"));
+  else
+    reason = uiTr(QStringLiteral("qt.fetchFailParseEmpty"));
+  const QString next =
+      needsLogin ? uiTr(QStringLiteral("qt.fetchNextLogin"))
+      : (failureKind == QStringLiteral("restricted") ||
+         failureKind == QStringLiteral("captcha") ||
+         failureKind == QStringLiteral("parse-empty"))
+            ? uiTr(QStringLiteral("qt.fetchNextManual"))
+            : uiTr(QStringLiteral("qt.fetchNextSwitch"));
+  return uiTr(QStringLiteral("qt.fetchFailLine")).arg(src, host, reason) +
+         QStringLiteral("。") + next;
+}
 bool MainWindow::runSearch(const QString& title, const QString& artist) {
   if (searchRunning_) return false;  // 嵌套事件循环防重入
   lyriccore::SearchQuery q;
   q.title = title.toUtf8().toStdString();
   q.artist = artist.toUtf8().toStdString();
   searchRunning_ = true;
+  searchFetchSummary_.clear();
+  searchSourceStatuses_.clear();
+  if (searchProgressLabel_) searchProgressLabel_->clear();
+  beginOpProgress(uiTr(QStringLiteral("qt.searchRunning")), 2, 100);
   refreshSearchUi();
   auto outcome = searchClient_.search(q);
+  const bool finished =
+      outcome.state != lyriccore::SearchState::Paused &&
+      outcome.state != lyriccore::SearchState::Stopped;
   // 0.3.0 多来源：LRCLIB/Musixmatch/中央库有正文候选入共识池，
   // 与网页候选一起比对（只推荐不覆盖）。测试默认关，注入假基址后开。
-  // 共识增量：网页候选先入会话，多来源候选增量入池（去重后重算）。
-  consensusSession_.reset();
-  consensusSession_.addCandidates(outcome.candidates);
-  if (extraSourcesEnabled_ && searchNet_ &&
-      outcome.state != lyriccore::SearchState::Paused &&
-      outcome.state != lyriccore::SearchState::Stopped) {
+  if (extraSourcesEnabled_ && searchNet_ && finished) {
+    updateOpProgress(uiTr(QStringLiteral("qt.progressExtraSources")), 62,
+                     100);
     auto extra = searchNet_->fetchExtraSources(q);
-    if (!extra.empty()) {
-      auto delta = consensusSession_.addCandidates(extra);
-      outcome.candidates = consensusSession_.candidates();
-      outcome.comparison = delta.comparison;
-      outcome.restrictedHint = lyriccore::shouldShowSearchRestrictedHint(
-          outcome.candidates.size(), outcome.anyEngineRestricted);
+    for (auto& c : extra) outcome.candidates.push_back(std::move(c));
+  }
+  // 1.1.1 自动抓正文：相关网页候选（已按相关性排序）前 N 个自动
+  // 抓正文入共识，不再等用户逐个点开；抓不到如实记状态（受限/
+  // 需登录/失败），不拿片段冒充。已有正文来源足够时少抓。
+  QString pendingCandidateUrl;
+  if (searchNet_ && finished) {
+    int textCount = 0;
+    for (const auto& c : outcome.candidates)
+      if (!c.text.empty()) ++textCount;
+    int attempted = 0, fetched = 0;
+    std::set<QString> fetchedHosts;
+    for (int i = 0; i < (int)outcome.candidates.size() && attempted < 8 &&
+                    textCount < 4;
+         ++i) {
+      auto& c = outcome.candidates[(size_t)i];
+      if (!c.text.empty() || !c.needsFetch) continue;
+      const QString host = QUrl(QString::fromUtf8(c.url)).host().toLower();
+      if (host.contains(QStringLiteral("youtube")) ||
+          host.contains(QStringLiteral("bilibili")) ||
+          host.contains(QStringLiteral("vimeo")))
+        continue;  // 视频站无歌词正文，自动抓取跳过（手动仍可点）
+      if (!host.isEmpty() && fetchedHosts.count(host)) continue;
+      if (!host.isEmpty()) fetchedHosts.insert(host);
+      ++attempted;
+      updateOpProgress(
+          uiTr(QStringLiteral("qt.progressFetchingBody"))
+              .arg(attempted)
+              .arg(8)
+              .arg(QString::fromUtf8(c.title)),
+          65 + attempted * 3, 100);
+      auto r = searchNet_->fetchCandidateBody(c);
+      {
+        const QString line = bodyFetchStatusLine(
+            QString::fromUtf8(c.source), r.host, r.failureKind,
+            r.statusCode, r.ok && !r.text.trimmed().isEmpty(),
+            r.needsLogin);
+        searchSourceStatuses_ << line;
+        logger_.log(r.ok ? lyriccore::LogLevel::Info
+                         : lyriccore::LogLevel::Warn,
+                    "search-body", line.toUtf8().toStdString());
+        if (searchProgressLabel_)
+          searchProgressLabel_->setText(searchSourceStatusText());
+      }
+      if (r.ok && !r.text.trimmed().isEmpty()) {
+        c.text = r.text.toUtf8().toStdString();
+        c.needsFetch = false;
+        ++fetched;
+        ++textCount;
+      } else if (r.needsLogin && pendingLoginIdx_ < 0) {
+        pendingLoginIdx_ = i;
+        pendingLoginUrl_ = r.loginUrl;
+        pendingLoginName_ = r.loginName;
+        pendingCandidateUrl = QString::fromUtf8(c.url);
+        searchBodyError_ = r.error;
+      } else if (!r.error.isEmpty() && searchBodyError_.isEmpty()) {
+        searchBodyError_ = r.error;
+      }
     }
+    if (attempted > 0)
+      searchFetchSummary_ =
+          uiTr(QStringLiteral("qt.progressFetchSummary"))
+              .arg(fetched)
+              .arg(attempted) +
+          (fetched < attempted
+               ? uiTr(QStringLiteral("qt.progressFetchPartial"))
+               : QString());
+    if (outcome.filteredCandidates > 0)
+      searchFetchSummary_ +=
+          (searchFetchSummary_.isEmpty() ? QString() : QStringLiteral("；")) +
+          uiTr(QStringLiteral("qt.progressFiltered"))
+              .arg(outcome.filteredCandidates);
+    if (outcome.variantRounds > 0)
+      searchFetchSummary_ +=
+          (searchFetchSummary_.isEmpty() ? QString() : QStringLiteral("；")) +
+          uiTr(QStringLiteral("qt.progressVariantRounds"))
+              .arg(outcome.variantRounds);
+  }
+  // 共识会话：全部候选（网页+多来源+自动抓到的正文）入池重算。
+  if (finished)
+    updateOpProgress(uiTr(QStringLiteral("qt.progressComparing")), 95, 100);
+  consensusSession_.reset();
+  auto delta = consensusSession_.addCandidates(outcome.candidates);
+  outcome.candidates = consensusSession_.candidates();
+  if (finished) outcome.comparison = delta.comparison;
+  outcome.restrictedHint = lyriccore::shouldShowSearchRestrictedHint(
+      outcome.candidates.size(), outcome.anyEngineRestricted);
+  // pendingLoginIdx_ 是入池前下标：去重可能移位，按 URL 重新定位。
+  if (pendingLoginIdx_ >= 0 && !pendingCandidateUrl.isEmpty()) {
+    int found = -1;
+    for (int i = 0; i < (int)outcome.candidates.size(); ++i)
+      if (QString::fromUtf8(outcome.candidates[(size_t)i].url) ==
+          pendingCandidateUrl)
+        found = i;
+    pendingLoginIdx_ = found;
   }
   searchRunning_ = false;
   applySearchOutcome(outcome);
+  endOpProgress(outcome.state == lyriccore::SearchState::Completed,
+                searchHint_);
   return outcome.state == lyriccore::SearchState::Completed ||
          !outcome.candidates.empty();
 }
 bool MainWindow::requestSearchPause() {
   const bool ok = searchClient_.requestPause();
+  if (ok)  // 即时反馈：不等阶段边界才变文案
+    updateOpProgress(uiTr(QStringLiteral("qt.progressPauseRequested")));
   refreshSearchUi();
   return ok;
 }
 bool MainWindow::requestSearchStop() {
   const bool ok = searchClient_.requestStop();
+  if (ok)
+    updateOpProgress(uiTr(QStringLiteral("qt.progressStopRequested")));
   refreshSearchUi();
   return ok;
 }
@@ -491,10 +768,45 @@ bool MainWindow::resumeSearch() {
   if (searchRunning_) return false;
   if (searchClient_.state() != lyriccore::SearchState::Paused) return false;
   searchRunning_ = true;
+  beginOpProgress(uiTr(QStringLiteral("qt.searchRunning")), 30, 100);
   refreshSearchUi();
   auto outcome = searchClient_.resume();
   searchRunning_ = false;
   applySearchOutcome(outcome);
+  // 继续完成同样自动抓正文入共识（前 5 个相关候选，抓不到如实状态）。
+  if (outcome.state == lyriccore::SearchState::Completed) {
+    int attempted = 0, fetched = 0;
+    std::set<QString> hosts;
+    for (int i = 0;
+         i < (int)lastSearchOutcome_.candidates.size() && attempted < 8;
+         ++i) {
+      const auto& c = lastSearchOutcome_.candidates[(size_t)i];
+      if (!c.text.empty() || !c.needsFetch) continue;
+      const QString host = QUrl(QString::fromUtf8(c.url)).host().toLower();
+      if (!host.isEmpty() && hosts.count(host)) continue;
+      if (!host.isEmpty()) hosts.insert(host);
+      ++attempted;
+      updateOpProgress(
+          uiTr(QStringLiteral("qt.progressFetchingBody"))
+              .arg(attempted)
+              .arg(5)
+              .arg(QString::fromUtf8(c.title)),
+          65 + attempted * 5, 100);
+      if (fetchSearchCandidateBody(i)) ++fetched;
+    }
+    if (attempted > 0) {
+      searchFetchSummary_ =
+          uiTr(QStringLiteral("qt.progressFetchSummary"))
+              .arg(fetched)
+              .arg(attempted);
+      searchHint_ += QStringLiteral("（") + searchFetchSummary_ +
+                     QStringLiteral("）");
+      if (status_) setStatusLabel(searchHint_);
+      refreshSearchUi();
+    }
+  }
+  endOpProgress(outcome.state == lyriccore::SearchState::Completed,
+                searchHint_);
   return outcome.state == lyriccore::SearchState::Completed ||
          !outcome.candidates.empty();
 }
@@ -526,16 +838,31 @@ bool MainWindow::fetchSearchCandidateBody(int idx) {
     return false;
   auto& c = lastSearchOutcome_.candidates[(size_t)idx];
   if (!c.text.empty()) return true;
-  showStatus(QStringLiteral("正在抓取这个网页的歌词正文…"));
+  beginOpProgress(uiTr(QStringLiteral("qt.progressFetchingBody"))
+                      .arg(1)
+                      .arg(1)
+                      .arg(QString::fromUtf8(c.title)));
   auto r = searchNet_->fetchCandidateBody(c);
+  {
+    const QString line = bodyFetchStatusLine(
+        QString::fromUtf8(c.source), r.host, r.failureKind, r.statusCode,
+        r.ok, r.needsLogin);
+    searchSourceStatuses_ << line;
+    logger_.log(r.ok ? lyriccore::LogLevel::Info
+                     : lyriccore::LogLevel::Warn,
+                "search-body", line.toUtf8().toStdString());
+    if (searchProgressLabel_)
+      searchProgressLabel_->setText(searchSourceStatusText());
+    if (!r.ok) searchBodyError_ = line;
+  }
   if (!r.ok) {
-    searchBodyError_ = r.error;
     if (r.needsLogin) {
       pendingLoginIdx_ = idx;
       pendingLoginUrl_ = r.loginUrl;
       pendingLoginName_ = r.loginName;
     }
-    showStatus(r.error);
+    showStatus(searchBodyError_);
+    if (!searchRunning_) endOpProgress(false, searchBodyError_);
     refreshSearchUi();
     return false;
   }
@@ -555,6 +882,8 @@ bool MainWindow::fetchSearchCandidateBody(int idx) {
         consensusSession_.addCandidates(lastSearchOutcome_.candidates)
             .comparison;
   }
+  if (!searchRunning_)
+    endOpProgress(true, uiTr(QStringLiteral("qt.progressComparing")));
   refreshSearchUi();
   return true;
 }
@@ -676,8 +1005,13 @@ void MainWindow::applySearchOutcome(const lyriccore::SearchOutcome& outcome) {
     searchHintSrc_ = StatusSource{QStringLiteral("qt.searchNone"), {}, QString()};
   }
   searchHint_ = renderSource(searchHintSrc_);
+  if (!searchFetchSummary_.isEmpty() &&
+      outcome.state != lyriccore::SearchState::Paused &&
+      outcome.state != lyriccore::SearchState::Stopped)
+    searchHint_ += QStringLiteral("（") + searchFetchSummary_ +
+                   QStringLiteral("）");
   lastStatusSrc_ = searchHintSrc_;
-  if (status_) status_->setText(searchHint_);
+  if (status_) setStatusLabel(searchHint_);
   emit statusMessage(searchHint_);
   refreshSearchUi();
 }

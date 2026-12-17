@@ -299,6 +299,153 @@ int main(int argc, char** argv) {
     CHECK(out.engineResults.size() == 2);
   }
 
+  // ---- 1.1.1 相关性过滤：真机样本「你使一切都更新 / 约书亚乐团」----
+  {
+    const SearchQuery song{"你使一切都更新", "约书亚乐团"};
+    auto web = [](const std::string& title, const std::string& url,
+                  const std::string& snippet = "") {
+      SearchCandidate c;
+      c.title = title;
+      c.snippet = snippet;
+      c.url = url;
+      c.needsFetch = true;
+      return c;
+    };
+    // 垃圾：搜索引擎首页/汉典单字/维基百科/无关歌
+    CHECK(!isRelevantSearchCandidate(
+        song, web("百度一下，你就知道", "https://www.baidu.com/")));
+    CHECK(!isRelevantSearchCandidate(
+        song, web("你_汉典", "https://www.zdic.net/hans/%E4%BD%A0")));
+    CHECK(!isRelevantSearchCandidate(
+        song, web("一切都更新 - 维基百科",
+                  "https://zh.wikipedia.org/wiki/x")));
+    CHECK(!isRelevantSearchCandidate(
+        song, web("别的歌 歌词 - 别人", "https://example.com/other")));
+    CHECK(!isRelevantSearchCandidate(
+        song, web("更新_汉语词典", "https://example.com/dict")));
+    // 好结果：核心「一切都更新」（去你使）、繁体歌手、祢写法、歌手+歌词
+    CHECK(isRelevantSearchCandidate(
+        song, web("一切都更新 歌词 - 约书亚乐团 | Mulanci",
+                  "https://www.mulanci.org/lyric/sl314375/")));
+    CHECK(isRelevantSearchCandidate(
+        song, web("約書亞樂團 - 一切都更新 < 詩歌 | jgospel.net",
+                  "https://www.jgospel.net/c/2/11787/x.aspx")));
+    CHECK(isRelevantSearchCandidate(
+        song, web("祢使一切都更新 歌词", "https://example.com/a")));
+    CHECK(isRelevantSearchCandidate(
+        song, web("约书亚乐团 歌词合集", "https://example.com/b")));
+    // 过滤计数+排序：垃圾丢弃、相关保留
+    int filtered = 0;
+    auto kept = filterRelevantSearchCandidates(
+        song,
+        {web("百度一下", "https://www.baidu.com/"),
+         web("一切都更新 歌词 - 约书亚乐团",
+             "https://www.mulanci.org/lyric/sl314375/"),
+         web("你_汉典", "https://www.zdic.net/hans/x")},
+        &filtered);
+    CHECK(kept.size() == 1 && filtered == 2);
+    // 变体：祢写法、繁体歌手、引号精确核心都在
+    auto variants = searchQueryVariants(song);
+    bool hasNi = false, hasTrad = false, hasQuotedCore = false;
+    for (const auto& v : variants) {
+      if (v.title.find("祢使一切都更新") != std::string::npos) hasNi = true;
+      if (v.artist.find("約書亞樂團") != std::string::npos) hasTrad = true;
+      if (v.title == "\"一切都更新\"") hasQuotedCore = true;
+      CHECK(v.queryString() != song.queryString());
+    }
+    CHECK(hasNi && hasTrad && hasQuotedCore);
+    // 祢原查询的变体含你写法
+    bool hasYou = false;
+    for (const auto& v :
+         searchQueryVariants(SearchQuery{"祢使一切都更新", "约书亚乐团"}))
+      if (v.title.find("你使一切都更新") != std::string::npos) hasYou = true;
+    CHECK(hasYou);
+  }
+  // 变体重试：零相关引擎用变体再搜、合并去重；401 引擎不重试
+  {
+    SearchClient client(twoEngines());
+    int callsA = 0, callsB = 0;
+    std::vector<std::string> titlesB;
+    client.setTransport([&](const SearchTransportRequest& req) {
+      if (req.engine == "EngineA") {
+        ++callsA;
+        SearchTransportResponse r;
+        r.statusCode = 401;
+        return r;
+      }
+      ++callsB;
+      titlesB.push_back(req.query.title);
+      if (req.query.title.find("祢") == std::string::npos)
+        return okResp({[] {
+          SearchCandidate c;
+          c.title = "百度一下，你就知道";
+          c.url = "https://www.baidu.com/";
+          c.needsFetch = true;
+          return c;
+        }()});
+      SearchCandidate good;
+      good.title = "一切都更新 歌词 - 约书亚乐团 | Mulanci";
+      good.url = "https://www.mulanci.org/lyric/sl314375/";
+      good.needsFetch = true;
+      return okResp({good});
+    });
+    auto out = client.search(SearchQuery{"你使一切都更新", "约书亚乐团"});
+    CHECK(out.state == SearchState::Completed);
+    CHECK(callsA == 1);  // 401 明确拒绝：不回退、不变体重试
+    CHECK(callsB == 3);  // 原查询直连垃圾->备用仍垃圾->祢变体命中
+    CHECK(out.candidates.size() == 1);
+    CHECK(out.filteredCandidates >= 1);
+    CHECK(out.variantRounds == 1);
+    if (!out.candidates.empty())
+      CHECK(out.candidates[0].url.find("mulanci") != std::string::npos);
+  }
+  // 直连垃圾全过滤 -> 同查询走备用线路（Enzonic）拿好结果
+  {
+    SearchClient::Config cfg;
+    cfg.engines = {{"Bing", "https://bing.invalid/direct",
+                    "https://backup.invalid/search-check", true}};
+    SearchClient client(cfg);
+    std::vector<SearchRoute> routes;
+    client.setTransport([&](const SearchTransportRequest& req) {
+      routes.push_back(req.route);
+      SearchCandidate c;
+      c.needsFetch = true;
+      if (req.route == SearchRoute::Direct) {
+        c.title = "你_汉典";
+        c.url = "https://www.zdic.net/hans/x";
+      } else {
+        c.title = "一切都更新 歌词 - 约书亚乐团 | Mulanci";
+        c.url = "https://www.mulanci.org/lyric/sl314375/";
+      }
+      return okResp({c});
+    });
+    auto out = client.search(SearchQuery{"你使一切都更新", "约书亚乐团"});
+    CHECK(out.candidates.size() == 1);
+    CHECK(routes.size() == 2 && routes[0] == SearchRoute::Direct &&
+          routes[1] == SearchRoute::Fallback);
+    CHECK(out.engineResults[0].routeUsed == SearchRoute::Fallback);
+    CHECK(out.filteredCandidates >= 1);
+  }
+  // 全垃圾：变体跑满仍空，不硬留垃圾
+  {
+    SearchClient::Config cfg;
+    cfg.engines = {{"Bing", "https://bing.invalid/direct", "", true}};
+    SearchClient client(cfg);
+    int calls = 0;
+    client.setTransport([&](const SearchTransportRequest&) {
+      ++calls;
+      SearchCandidate c;
+      c.title = "百度一下，你就知道";
+      c.url = "https://www.baidu.com/";
+      c.needsFetch = true;
+      return okResp({c});
+    });
+    auto out = client.search(SearchQuery{"你使一切都更新", "约书亚乐团"});
+    CHECK(out.candidates.empty());
+    CHECK(out.variantRounds == 3);
+    CHECK(calls == 4);  // 原查询 + 3 轮变体
+  }
+
   // ---- 四引擎结果页样本解析（fixtures/search，构造样本）----
   {
     // Bing：b_algo 块、b_caption 摘要、p 回落、附加类名、重复不去重、

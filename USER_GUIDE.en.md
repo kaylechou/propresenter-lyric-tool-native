@@ -207,3 +207,11 @@ Menu order follows the app itself: File, Lyrics, Edit, View, Language, Help.
 - ❓ hints: open a ❓ in the interface for a short explanation.
 - Rap sections: Rap is recognised as its own section and group, with group hotkey R; the full section list covers Intro, Verse, Pre-Chorus, Chorus, Post-Chorus, Bridge, Interlude, and Outro.
 - Detailed .proTheme: the 15 example slides now cover the title page, pinyin, translation, decorations, and example lines and styles for every section.
+
+## New in 1.1.1
+
+- Search: irrelevant results are filtered, query variants retry automatically, and relevant candidates fetch body text for comparison; each source shows its failure reason and next step live.
+- Long operations: stage, progress, elapsed time and download speed show at the bottom; green on success, red on failure.
+- Menus are grouped into submenus.
+- Central shared library: upload the current song after ticking sharing consent; sync state shows synced/pending/conflict. Uploaded entries cannot be updated in place or deleted.
+- Font page has a color swatch and live preview; style themes have thumbnails with selection preview; split changes preview paging live, and font size is set on the Font page.

@@ -634,10 +634,16 @@ void appendPinyin(std::vector<Bytes>& elements, UuidSource& ids,
     cellW.push_back(cw); totalW += cw;
   }
   double cx = opt.canvasW / 2 - totalW / 2;
+  // 全行统一拼音字号（1.1.1）：最长音节决定缩比，shuāng/shǒu 同号，
+  // 不再逐音节各缩各的导致字号不一致。
+  double linePs = m.pinSize;
+  for (size_t i = 0; i < chars.size(); ++i)
+    if (!chars[i].py.empty())
+      linePs = std::min(linePs, (cellW[i] - 2.0) /
+                                    ((double)charCount(chars[i].py) * 0.60));
   for (size_t i = 0; i < chars.size(); ++i) {
     if (!chars[i].py.empty()) {
-      double ps = std::min(m.pinSize,
-        (cellW[i] - 2.0) / ((double)charCount(chars[i].py) * 0.60));
+      double ps = linePs;
       if (ps <= 0) ps = 0.1;  // degenerate guard; formula itself has no floor
       elements.push_back(textElement(ids, "Pinyin", chars[i].py,
         cx - 8 * s, y, cellW[i] + 16 * s, m.pinSize * 1.32,

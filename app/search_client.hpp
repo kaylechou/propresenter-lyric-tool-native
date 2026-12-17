@@ -117,6 +117,11 @@ class SearchNetClient : public QObject {
     // 登录后抓取：穷尽直连+备用仍无正文且命中登录门时才为 true。
     bool needsLogin = false;
     QString loginUrl, loginName;
+    // 失败差异化（1.1.1）：restricted/no-url/http/timeout/network/
+    // captcha/login-wall/parse-empty/backup；host 为来源域名。
+    // 界面与日志共用此分类拼每来源原因+下一步。
+    QString failureKind;
+    QString host;
   };
   // 会话 Cookie：用户在系统浏览器登录后手动粘贴 Cookie 头，
 // 只存内存（不落盘、不进日志），关程序即失效；凭据本身从不经过本工具。

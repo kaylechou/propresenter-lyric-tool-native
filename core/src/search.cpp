@@ -1492,6 +1492,217 @@ SearchConsensusDelta SearchConsensusSession::replaceText(
   return delta;
 }
 
+// ---- 相关性过滤与查询变体（1.1.1）----
+namespace {
+// 归一化比对串：繁转简、祢/禰等价为你、全角转半角、英文小写、
+// 去标点空白符号，只留字母数字与 CJK/假名/谚文。
+std::vector<char32_t> relevanceNormCps(const std::string& s) {
+  std::vector<char32_t> out;
+  for (char32_t cp : decodeUtf8(toSimplified(s))) {
+    if (cp == U'祢' || cp == U'禰') cp = U'你';
+    if (cp >= 0xFF01 && cp <= 0xFF5E) cp -= 0xFEE0;
+    if (cp >= U'A' && cp <= U'Z') cp += U'a' - U'A';
+    const bool keep = (cp >= U'a' && cp <= U'z') ||
+                      (cp >= U'0' && cp <= U'9') || cp >= 0x2E80;
+    if (keep) out.push_back(cp);
+  }
+  return out;
+}
+std::string relevanceNorm(const std::string& s) {
+  return encodeUtf8(relevanceNormCps(s));
+}
+// 歌名核心集：全名；首字为代词（你/我/他/她）时去首字；
+// 「你使/祢使/你让…」代词+动词前缀再去一字（如一切都更新）。
+// 核心至少 2 字，单字歌名不靠核心匹配（防单字词典页混入）。
+std::vector<std::string> titleCores(const std::string& title) {
+  const auto cps = relevanceNormCps(title);
+  std::vector<std::string> cores;
+  auto addSuffix = [&](std::size_t drop) {
+    if (cps.size() <= drop || cps.size() - drop < 2) return;
+    std::string core = encodeUtf8(
+        std::vector<char32_t>(cps.begin() + drop, cps.end()));
+    if (std::find(cores.begin(), cores.end(), core) == cores.end())
+      cores.push_back(core);
+  };
+  addSuffix(0);
+  if (!cps.empty() &&
+      (cps[0] == U'你' || cps[0] == U'我' || cps[0] == U'他' ||
+       cps[0] == U'她')) {
+    addSuffix(1);
+    if (cps.size() >= 6 &&
+        (cps[1] == U'使' || cps[1] == U'让' || cps[1] == U'叫' ||
+         cps[1] == U'令' || cps[1] == U'是'))
+      addSuffix(2);
+  }
+  return cores;
+}
+std::string urlPathOf(const std::string& url) {
+  const std::size_t scheme = url.find("://");
+  if (scheme == std::string::npos) return "";
+  const std::size_t slash = url.find('/', scheme + 3);
+  if (slash == std::string::npos) return "/";
+  std::size_t end = url.find_first_of("?#", slash);
+  return url.substr(slash, end == std::string::npos
+                               ? std::string::npos
+                               : end - slash);
+}
+bool hostIsOrSub(const std::string& host, const std::string& domain) {
+  return host == domain ||
+         (host.size() > domain.size() &&
+          host.compare(host.size() - domain.size(), domain.size(),
+                       domain) == 0 &&
+          host[host.size() - domain.size() - 1] == '.');
+}
+// 搜索引擎首页/搜索页、词典、百科、单字页：与歌词无关，直接丢。
+// 注意百度结果链接 www.baidu.com/link?url= 是跳转到真实页，保留；
+// 只丢百度首页与 /s 搜索页本身。
+bool isJunkCandidate(const SearchCandidate& c,
+                     const std::string& normTitle) {
+  const std::string host = hostOf(c.url);
+  const std::string path = urlPathOf(c.url);
+  if (!host.empty()) {
+    static const char* kJunkHosts[] = {
+        "wikipedia.org", "wiktionary.org", "zdic.net", "dict.cn",
+        "iciba.com", "youdao.com", "hanyu.baidu.com",
+        "baike.baidu.com", "zhidao.baidu.com", "dict.baidu.com",
+        "fanyi.baidu.com", "translate.google.com",
+        "dictionary.cambridge.org", "merriam-webster.com",
+    };
+    for (const char* d : kJunkHosts)
+      if (hostIsOrSub(host, d)) return true;
+    const bool searchHost = hostIsOrSub(host, "baidu.com") ||
+                            hostIsOrSub(host, "bing.com") ||
+                            hostIsOrSub(host, "google.com") ||
+                            hostIsOrSub(host, "duckduckgo.com") ||
+                            hostIsOrSub(host, "sogou.com") ||
+                            hostIsOrSub(host, "so.com");
+    if (searchHost &&
+        (path == "/" || path.empty() || path == "/s" ||
+         path.rfind("/search", 0) == 0 || path.rfind("/html", 0) == 0))
+      return true;
+  }
+  static const char* kJunkTitle[] = {
+      "百度一下", "百度首页", "汉典", "新华字典", "维基百科",
+      "百度百科", "百科全书", "在线字典", "在线词典", "汉语词典",
+      "汉语字典", "成语词典", "单字解释",
+  };
+  for (const char* t : kJunkTitle)
+    if (contains(normTitle, relevanceNorm(t))) return true;
+  // 字典/词典/百科类标题且不带歌词字样：单字/词条页，丢。
+  const bool dictLike = contains(normTitle, relevanceNorm("字典")) ||
+                        contains(normTitle, relevanceNorm("词典")) ||
+                        contains(normTitle, relevanceNorm("百科"));
+  if (dictLike && !contains(normTitle, relevanceNorm("歌词")) &&
+      !contains(normTitle, "lyrics"))
+    return true;
+  return false;
+}
+bool isVideoHost(const std::string& url) {
+  const std::string host = hostOf(url);
+  return hostIsOrSub(host, "youtube.com") ||
+         hostIsOrSub(host, "youtu.be") ||
+         hostIsOrSub(host, "bilibili.com") ||
+         hostIsOrSub(host, "vimeo.com");
+}
+}  // namespace
+
+double searchCandidateRelevance(const SearchQuery& query,
+                                const SearchCandidate& candidate) {
+  const std::string normTitle = relevanceNorm(candidate.title);
+  const std::string normSnippet = relevanceNorm(candidate.snippet);
+  if (isJunkCandidate(candidate, normTitle)) return 0.0;
+  const std::string artist = relevanceNorm(query.artist);
+  const bool artistHit = artist.size() >= 2 &&
+                         (contains(normTitle, artist) ||
+                          contains(normSnippet, artist));
+  const bool lyricWord = contains(normTitle, relevanceNorm("歌词")) ||
+                         contains(normSnippet, relevanceNorm("歌词")) ||
+                         contains(normTitle, "lyrics") ||
+                         contains(normSnippet, "lyrics");
+  double score = 0.0;
+  const auto cores = titleCores(query.title);
+  for (std::size_t i = 0; i < cores.size(); ++i) {
+    if (contains(normTitle, cores[i]))
+      score = std::max(score, i == 0 ? 100.0 : 90.0);
+    else if (contains(normSnippet, cores[i]))
+      score = std::max(score, 60.0);
+  }
+  if (score > 0) {
+    if (artistHit) score += 20.0;
+    if (lyricWord) score += 15.0;
+  } else if (artistHit && lyricWord) {
+    score = 40.0;  // 歌手+歌词字样（歌名写法差异大时兜底）
+  }
+  if (score > 0 && isVideoHost(candidate.url)) score -= 30.0;
+  if (score > 0 && !restrictedCandidateKind(candidate.url).empty())
+    score -= 20.0;
+  return score;
+}
+bool isRelevantSearchCandidate(const SearchQuery& query,
+                               const SearchCandidate& candidate) {
+  if (!candidate.text.empty()) return true;  // 已有正文不走网页过滤
+  return searchCandidateRelevance(query, candidate) >= 40.0;
+}
+std::vector<SearchCandidate> filterRelevantSearchCandidates(
+    const SearchQuery& query,
+    const std::vector<SearchCandidate>& candidates,
+    int* filteredCount) {
+  std::vector<SearchCandidate> out;
+  int filtered = 0;
+  for (auto c : candidates) {
+    const double score = searchCandidateRelevance(query, c);
+    if (c.text.empty() && score < 40.0) {
+      ++filtered;
+      continue;
+    }
+    c.relScore = std::max(c.relScore, score);
+    out.push_back(std::move(c));
+  }
+  std::stable_sort(out.begin(), out.end(),
+                   [](const SearchCandidate& a, const SearchCandidate& b) {
+                     return a.relScore > b.relScore;
+                   });
+  if (filteredCount) *filteredCount = filtered;
+  return out;
+}
+std::vector<SearchQuery> searchQueryVariants(const SearchQuery& query) {
+  std::vector<SearchQuery> out;
+  auto add = [&](SearchQuery v) {
+    v.title = trim(v.title);
+    v.artist = trim(v.artist);
+    if (v.title.empty() && v.artist.empty()) return;
+    if (v.queryString() == query.queryString()) return;
+    for (const auto& e : out)
+      if (e.queryString() == v.queryString()) return;
+    out.push_back(std::move(v));
+  };
+  auto replaceAll = [](std::string s, const std::string& from,
+                       const std::string& to) {
+    std::size_t pos = 0;
+    while ((pos = s.find(from, pos)) != std::string::npos) {
+      s.replace(pos, from.size(), to);
+      pos += to.size();
+    }
+    return s;
+  };
+  // 1) 你↔祢（敬拜歌两种写法都常见）
+  if (contains(query.title, "你"))
+    add({replaceAll(query.title, "你", "祢"), query.artist});
+  if (contains(query.title, "祢"))
+    add({replaceAll(query.title, "祢", "你"), query.artist});
+  // 2) 繁体歌名歌手（港台歌词站多繁体；祢繁简一致不转禰）
+  add({toTraditional(query.title), toTraditional(query.artist)});
+  // 3) 引号精确核心（去代词+动词前缀，如「一切都更新」）
+  const auto cores = titleCores(query.title);
+  if (cores.size() > 1) add({"\"" + cores.back() + "\"", query.artist});
+  // 4) 引号精确全名
+  if (!trim(query.title).empty())
+    add({"\"" + trim(query.title) + "\"", query.artist});
+  // 5) 简体歌名歌手
+  add({toSimplified(query.title), toSimplified(query.artist)});
+  return out;
+}
+
 std::string SearchQuery::queryString() const {
 std::string t = trim(title), a = trim(artist);
 if (t.empty()) return a;
@@ -1523,6 +1734,9 @@ SearchOutcome SearchClient::outcome() const {
       out.candidates.size(), out.anyEngineRestricted);
   out.comparison = comparison_;
   out.error = error_;
+  out.variantRounds = variantRounds_;
+  for (const auto& r : engineResults_)
+    out.filteredCandidates += r.filteredCandidates;
   return out;
 }
 
@@ -1566,7 +1780,7 @@ bool SearchClient::settleAtBoundary() {
 }
 
 SearchEngineResult SearchClient::queryEngine(
-    const SearchEngineConfig& engine) {
+    const SearchEngineConfig& engine, const SearchQuery& query) {
   SearchEngineResult result;
   result.engine = engine.name;
 
@@ -1576,7 +1790,7 @@ SearchEngineResult SearchClient::queryEngine(
     req.route = route;
     req.engine = engine.name;
     req.url = url;
-    req.query = query_;
+    req.query = query;
     req.timeoutMs = config_.timeoutMs;
     return transport_(req);
   };
@@ -1586,7 +1800,12 @@ SearchEngineResult SearchClient::queryEngine(
     result.routeUsed = route;
     result.statusCode = resp.statusCode;
     result.restricted = resp.restricted || resp.statusCode == 429;
-    result.candidates = resp.candidates;
+    // 相关性过滤（1.1.1）：按原查询判（变体引号/简繁不影响判定），
+    // 垃圾全过滤时不硬留；已有正文候选保留。
+    int filtered = 0;
+    result.candidates =
+        filterRelevantSearchCandidates(query_, resp.candidates, &filtered);
+    result.filteredCandidates = filtered;
     for (auto& c : result.candidates)
       if (c.source.empty()) c.source = engine.name;
   };
@@ -1619,6 +1838,29 @@ SearchEngineResult SearchClient::queryEngine(
     auto resp = attempt(SearchRoute::Direct, engine.directUrl);
     if (succeeded(resp)) {
       accept(SearchRoute::Direct, resp);
+      // 直连 200 但零相关（垃圾全过滤/空结果）且未受限：同查询
+      // 改走备用线路一次（直连优先口径不变，备用只在直连无可用
+      // 结果时兜底；401/403/受限不走此路，见下与 restricted 判定）。
+      if (result.candidates.empty() && !result.restricted && hasFallback) {
+        auto fb = attempt(SearchRoute::Fallback, engine.fallbackUrl);
+        if (succeeded(fb)) {
+          // 直接过滤判定：备用有相关候选才替换直连空结果。
+          int filtered = 0;
+          auto fbCandidates = filterRelevantSearchCandidates(
+              query_, fb.candidates, &filtered);
+          if (!fbCandidates.empty()) {
+            result.routeUsed = SearchRoute::Fallback;
+            result.statusCode = fb.statusCode;
+            result.restricted = fb.restricted || fb.statusCode == 429;
+            result.filteredCandidates += filtered;
+            result.candidates = std::move(fbCandidates);
+            for (auto& c : result.candidates)
+              if (c.source.empty()) c.source = engine.name;
+          } else {
+            result.filteredCandidates += filtered;
+          }
+        }
+      }
       return result;
     }
     // 401/403 等明确拒绝、及其它不可回退失败：不走备用线路。
@@ -1650,6 +1892,37 @@ void SearchClient::rebuildMergedCandidates() {
       if (seen.insert(key).second) candidates_.push_back(c);
     }
   }
+  // 相关性高者在前（自动抓正文取前 N、界面列表同序）。
+  std::stable_sort(candidates_.begin(), candidates_.end(),
+                   [](const SearchCandidate& a, const SearchCandidate& b) {
+                     return a.relScore > b.relScore;
+                   });
+}
+
+bool SearchClient::advanceVariantStage() {
+  if (variantRounds_ >= config_.maxVariantRounds) return false;
+  if (nextVariant_ >= variants_.size()) return false;
+  if (candidates_.size() >= config_.minRelevantCandidates) return false;
+  // 只重试「零相关」引擎：首轮 ok、未受限、相关候选为 0（回垃圾
+  // 被过滤或空结果）；受限/401/403/网络失败引擎不重试（换查询
+  // 治不好受限与拒绝），已有相关结果的引擎不重复打。
+  std::vector<std::size_t> eligible;
+  for (std::size_t i = 0; i < activeEngines_.size() &&
+                          i < engineResults_.size();
+       ++i) {
+    const auto& first = engineResults_[i];
+    if (!first.ok || first.restricted) continue;
+    bool hasRelevant = false;
+    for (const auto& er : engineResults_)
+      if (er.engine == activeEngines_[i].name && !er.candidates.empty())
+        hasRelevant = true;
+    if (!hasRelevant) eligible.push_back(i);
+  }
+  if (eligible.empty()) return false;
+  variantEngines_ = std::move(eligible);
+  nextVariantEngine_ = 0;
+  ++variantRounds_;
+  return true;
 }
 
 SearchOutcome SearchClient::search(const SearchQuery& query) {
@@ -1672,6 +1945,11 @@ SearchOutcome SearchClient::search(const SearchQuery& query) {
   candidates_.clear();
   comparison_.reset();
   error_.clear();
+  variants_ = searchQueryVariants(query);
+  nextVariant_ = 0;
+  variantEngines_.clear();
+  nextVariantEngine_ = 0;
+  variantRounds_ = 0;
 
   if (isBlank(query.title) && isBlank(query.artist)) {
     state_ = SearchState::Failed;
@@ -1696,15 +1974,42 @@ SearchOutcome SearchClient::resume() {
 }
 
 SearchOutcome SearchClient::runLoop() {
-  while (nextEngine_ < activeEngines_.size()) {
+  while (true) {
+    std::size_t engineIndex;
+    SearchQuery stageQuery;
+    bool variantStage = false;
+    if (nextEngine_ < activeEngines_.size()) {
+      engineIndex = nextEngine_;
+      stageQuery = query_;
+    } else if (nextVariantEngine_ < variantEngines_.size()) {
+      engineIndex = variantEngines_[nextVariantEngine_];
+      stageQuery = variants_[nextVariant_];
+      variantStage = true;
+    } else if (advanceVariantStage()) {
+      continue;
+    } else {
+      break;
+    }
     if (settleAtBoundary()) return outcome();
-    const auto& engine = activeEngines_[nextEngine_];
+    const auto& engine = activeEngines_[engineIndex];
     if (progress_)
-      progress_(SearchStage::QueryingEngine, nextEngine_, engine.name);
+      progress_(SearchStage::QueryingEngine, engineIndex, engine.name);
     if (settleAtBoundary()) return outcome();
-    engineResults_.push_back(queryEngine(engine));
-    ++nextEngine_;
+    engineResults_.push_back(queryEngine(engine, stageQuery));
+    if (variantStage) {
+      ++nextVariantEngine_;
+      if (nextVariantEngine_ >= variantEngines_.size()) {
+        ++nextVariant_;  // 本轮变体跑完，下一轮由 advanceVariantStage 决定
+        variantEngines_.clear();
+        nextVariantEngine_ = 0;
+      }
+    } else {
+      ++nextEngine_;
+    }
     rebuildMergedCandidates();
+    if (engineDone_)
+      engineDone_(engineResults_.back(), candidates_.size(),
+                  variantRounds_);
     // 传输回调中请求的暂停/停止在下一轮循环头的阶段边界生效，
     // 当前引擎阶段已完整跑完（非瞬时取消）。
   }

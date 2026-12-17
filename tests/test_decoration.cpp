@@ -242,6 +242,20 @@ int main() {
       }
     }
   }
+  {
+    // 1.1.1 回归：上下横线不压拼音行——块很高时 fit 缩小，几何行
+    // 必须在缩小后文字块之外，线宽保持细线（非粗实心条）。
+    auto m = fitBlock(720, 3, 84, true, true);
+    const double top = (720 - m.totalHeight) / 2;
+    auto f = fitDecorationCentered(DecorationKind::HorizontalLines, 1280,
+                                   720, top, m.totalHeight, m.totalHeight,
+                                   m.zhSize, 10 * 1.02 * m.zhSize);
+    CHECK(f.geometry.thickness <= 6.0);
+    CHECK(f.geometry.topRow < f.blockTop);
+    CHECK(f.geometry.bottomRow > f.blockTop + f.totalHeight);
+    CHECK(f.geometry.topRow >= 12 - 1e-9);
+    CHECK(f.geometry.bottomRow <= 720 - 12 + 1e-9);
+  }
   if (!failures) std::printf("DECORATION TESTS PASSED\n");
   return failures ? 1 : 0;
 }

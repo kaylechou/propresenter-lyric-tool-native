@@ -3,6 +3,8 @@
 // 列表、OCR 补包、草稿/打印/双击打开。真实接口只冒烟不声称生产可用。
 #include <QApplication>
 #include <QComboBox>
+#include <QCheckBox>
+#include <QPushButton>
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
@@ -119,7 +121,7 @@ int main(int argc, char** argv) {
     CHECK(mx.size() == 1 &&
           mx[0].text.find("Commercial") == std::string::npos);
     auto central = parseCentralCandidates(
-        "{\"ok\":true,\"results\":[{\"title\":\"如鹿\",\"lyrics\":\"行一\"}]}",
+        "{\"ok\":true,\"results\":[{\"id\":7,\"title\":\"如鹿\",\"artist\":\"赞美之泉\",\"album\":\"专辑\",\"updatedAt\":\"2026-12-01\",\"lyrics\":\"行一\"}]}",
         "中央共享歌库");
     CHECK(central.size() == 1 && central[0].source == "中央共享歌库");
     const std::string hex(64, 'a');
@@ -203,9 +205,22 @@ int main(int argc, char** argv) {
                                     QStringLiteral("\\n"))
                            .toUtf8() +
                        "\"}]"};
+    if (p == QStringLiteral("/submit") && method == "POST") {
+      static int submits = 0;
+      if (++submits > 1)
+        return {409, "{\"ok\":false,\"error\":\"already exists\"}"};
+      return {200, "{\"ok\":true,\"id\":42}"};
+    }
+    if (p == QStringLiteral("/song"))
+      return {200, QByteArray("{\"ok\":true,\"song\":{\"title\":\"如鹿\",\"lyrics\":\"") +
+                       QString::fromUtf8(kLyrics)
+                           .replace(QLatin1Char('\n'),
+                                    QStringLiteral("\\n"))
+                           .toUtf8() +
+                       "\"}}"};
     if (p == QStringLiteral("/search"))
-      return {200, QByteArray("{\"ok\":true,\"results\":[{\"title\":\"如鹿\","
-                              "\"lyrics\":\"") +
+      return {200, QByteArray("{\"ok\":true,\"results\":[{\"id\":7,\"title\":\"如鹿\","
+                              "\"artist\":\"赞美之泉\",\"album\":\"专辑\",\"updatedAt\":\"2026-12-01\",\"lyrics\":\"") +
                        QString::fromUtf8(kLyrics)
                            .replace(QLatin1Char('\n'),
                                     QStringLiteral("\\n"))
@@ -370,6 +385,49 @@ int main(int argc, char** argv) {
     auto* central = win.createCentralLibraryDialog();
     CHECK(central != nullptr);
     delete central;
+    // 1.1.1 中央库上传/同步状态（假服务器，env 注入地址）
+    qputenv("LYRICTOOL_CENTRAL_BASE", base.toUtf8());
+    {
+      MainWindow cwin;
+      cwin.setSettingsDir(tmp.path() + QStringLiteral("/central"));
+      cwin.setTitleArtist(QStringLiteral("如鹿切慕溪水"),
+                          QStringLiteral("赞美之泉"));
+      cwin.setInputText(QString::fromUtf8(kLyrics));
+      auto* cdlg = cwin.createCentralLibraryDialog();
+      CHECK(cdlg != nullptr);
+      auto* uploadBtn = cdlg->findChild<QPushButton*>(
+          QStringLiteral("centralUploadBtn"));
+      auto* consent = cdlg->findChild<QCheckBox*>(
+          QStringLiteral("centralConsentCheck"));
+      auto* syncLabel = cdlg->findChild<QLabel*>(
+          QStringLiteral("centralSyncStatus"));
+      auto* searchBtn2 = cdlg->findChild<QPushButton*>(
+          QStringLiteral("centralSearchBtn"));
+      auto* results = cdlg->findChild<QListWidget*>(
+          QStringLiteral("centralResults"));
+      CHECK(uploadBtn && consent && syncLabel && searchBtn2 && results);
+      CHECK(cdlg->findChild<QLabel*>(
+                QStringLiteral("centralUnsupportedNote")) != nullptr);
+      if (searchBtn2) searchBtn2->click();
+      CHECK(results && results->count() == 1);
+      if (results && results->count() == 1)
+        CHECK(results->item(0)->text().contains(
+            QStringLiteral("2026-12-01")));
+      // 未同意不上传
+      if (uploadBtn) uploadBtn->click();
+      CHECK(syncLabel &&
+            syncLabel->text().contains(QStringLiteral("同意")));
+      if (consent) consent->setChecked(true);
+      if (uploadBtn) uploadBtn->click();
+      CHECK(syncLabel &&
+            syncLabel->text().contains(QStringLiteral("已同步")));
+      // 再次上传：服务端 409 duplicate -> 已同步，不报错
+      if (uploadBtn) uploadBtn->click();
+      CHECK(syncLabel &&
+            syncLabel->text().contains(QStringLiteral("已同步")));
+      delete cdlg;
+    }
+    qunsetenv("LYRICTOOL_CENTRAL_BASE");
   }
 
   // ---- 更新自动下载 + 校验 ----

@@ -149,3 +149,10 @@
 
 ## 1.1.0 定案（2026-12-17 用户）
 - Paddle OCR 随包（ONNX 版 PP-OCRv4，包变大接受）；云端 OCR 教程+接口+测试+真实状态，用户自设 API 多家可选；说明校对优先 AI（本机无凭据未调用，术语统一+注明）；.proTheme 尽可能详细 15 页；全工具 ❓ 悬浮教程五语。段落审计缺口一并补齐。
+
+## Enzonic 镜像结合 CF CDN/自定义域评估（2026-12-17，只评估未改 DNS）
+- 现状实测：jksearch-express.enzonic.dev 本身已在 Cloudflare 后（响应 Server: cloudflare、CF-Ray、Cache-Control: public, max-age=14400、CF-Cache-Status: MISS、x-enzonic-cache: BYPASS），即 Enzonic 平台层已用 CF，但包文件未被边缘缓存命中，流量仍计 Enzonic 150GB/月，冷启动仍在（根路径实测曾 12.8s）。
+- 方案一 CF 代理缓存（dl.ckaylechou.de5.net CNAME→jksearch-express.enzonic.dev 开橙云+Cache Rule 缓存 /download/*）：技术可行，单文件 512MB 上限内（包 63-91MB），命中后省 Enzonic 流量、掩盖冷启动；但①CF 条款明确 CDN 免费/Pro/Business 不得主要用于大文件/软件分发，须用 R2 等专用产品，违规可限/停 CDN——B 账号还有 jt/cn 在跑，为省备用镜像流量冒 B 账号风险不值；②缓存按机房逐个、冷门文件易淘汰，教会低频下载命中率有限；③大陆无 CF 边缘（走港/日/美），速度未必优于直连 Enzonic；④自定义域 Host 需 Enzonic 侧认（CNAME 后源站按 Host 路由，未验，可能 404）。
+- 方案二 DNS-only 自定义域（灰云 CNAME）：只换品牌域名，不省流量不改善冷启动，且同样有 Host 识别问题，收益小。
+- 结论建议：不结合 CF CDN 代理缓存，不改 DNS；维持 GitHub 主→Enzonic 镜像→pluwen→备用选线+流量提醒。将来有卡可评估 R2（专用产品合规）。B 账号 DNS 改动需用户确认，本次未动。
+- 2026-12-17 用户实测：关 VPN 大陆直连 Enzonic 镜像下载还行。结论定案：暂不套 CF CDN、直连够用，不改 DNS；将来直连变差或有卡评估 R2 时再议。

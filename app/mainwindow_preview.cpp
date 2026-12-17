@@ -116,10 +116,14 @@ void MainWindow::renderPreviewFit() {
 void MainWindow::refreshPreview() {
 preview_->clear();
 lyriccore::PinyinOptions popt{toneCheck_->isChecked()};
+QString prevSection;
 for (const auto& page: pages_) {
 QStringList lines;
-if (!page.sectionName.empty())
+// 段落名标签只标一次：同一段落首个分组标，后续页不重复（1.1.1）。
+if (!page.sectionName.empty() && !page.isTitlePage &&
+    QString::fromUtf8(page.sectionName) != prevSection)
 lines << QStringLiteral("\u3010%1\u3011").arg(QString::fromUtf8(page.sectionName));
+if (!page.isTitlePage) prevSection = QString::fromUtf8(page.sectionName);
 for (size_t i = 0; i < page.lines.size(); ++i) {
 if (pinyinCheck_->isChecked() && !page.isTitlePage)
 lines << QString::fromUtf8(lyriccore::pinyinLine(page.lines[i], popt));
@@ -155,7 +159,9 @@ if (previewDetail_) {
   } else {
     const double basePt = std::max(1, previewDetail_->font().pointSize());
     QStringList html;
-    if (!page.sectionName.empty())
+    if (!page.sectionName.empty() && !page.isTitlePage &&
+        (idx == 0 || pages_[idx - 1].isTitlePage ||
+         pages_[idx - 1].sectionName != page.sectionName))
       html << QStringLiteral("【%1】").arg(
           QString::fromUtf8(page.sectionName).toHtmlEscaped());
     lyriccore::PinyinOptions popt{toneCheck_->isChecked()};

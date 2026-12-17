@@ -320,7 +320,7 @@ void MainWindow::ensureTranslateClient() {
             }
             translateStatus_ = renderSource(translateStatusSrc_);
             lastStatusSrc_ = translateStatusSrc_;
-            status_->setText(translateStatus_);
+            endOpProgress(ok, translateStatus_);
             emit statusMessage(translateStatus_);
           });
 }
@@ -338,7 +338,7 @@ bool MainWindow::translateCurrent() {
     translateStatusSrc_ = StatusSource{
         QStringLiteral("qt.noLyricsTranslate"), {}, QString()};
     translateStatus_ = renderSource(translateStatusSrc_);
-    status_->setText(translateStatus_);
+    setStatusLabel(translateStatus_);
     return false;
   }
   loadTranslateApiKeyOnce();
@@ -359,6 +359,10 @@ bool MainWindow::translateCurrent() {
   pendingTargetLang_ = targetLang_;  // 所选目标语言真正贯通
   translateInFlight_ = true;
   if (translateBtn_) translateBtn_->setEnabled(false);
+  beginOpProgress(uiTr(QStringLiteral("qt.progressPipeline"))
+                      .arg(uiTr(QStringLiteral("qt.translateWorking"))
+                               .arg(TranslateClient::targetLangName(
+                                   pendingTargetLang_))));
   showStatusKey(QStringLiteral("qt.translateWorking"),
                 {TranslateClient::targetLangName(pendingTargetLang_)});
   translateStatusSrc_ = lastStatusSrc_;

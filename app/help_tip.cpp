@@ -1151,15 +1151,24 @@ int installAll(QWidget* root, LangGetter langCode) {
     if (QLayoutItem* old = layout->replaceWidget(target, wrapper)) {
       delete old;
       if (box) box->setStretch(box->indexOf(wrapper), stretch);
-      if (qobject_cast<QAbstractButton*>(target)) {
+      if (qobject_cast<QAbstractButton*>(target) &&
+          !target->property("keepMinWidth").toBool()) {
+        // 默认允许按钮收缩防撑宽窗口；keepMinWidth 的长文案控件
+        // （如歌名页跟随规则）保留最小宽，防文字截断（1.1.1）。
         target->setMinimumWidth(0);
         auto pol = target->sizePolicy();
         if (!target->objectName().startsWith(QStringLiteral("nav")))
           pol.setHorizontalPolicy(QSizePolicy::Ignored);
         target->setSizePolicy(pol);
       }
-      row->addWidget(target, 1);
+      // 问号紧跟控件（1.1.1）：只有本就拉伸的控件占满行宽，
+      // 其余按自身宽度、问号紧随其后，不再全挤到最右。
+      const auto hpol = target->sizePolicy().horizontalPolicy();
+      const bool expand = hpol == QSizePolicy::Expanding ||
+                          hpol == QSizePolicy::MinimumExpanding;
+      row->addWidget(target, expand ? 1 : 0);
       row->addWidget(new HelpButton(key, langCode, wrapper), 0, Qt::AlignVCenter);
+      if (!expand) row->addStretch();
       target->setProperty("helpTipInstalled", true);
       attachClickTip(target, key, langCode);
       ++installed;

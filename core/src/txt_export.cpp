@@ -3,11 +3,17 @@
 namespace lyriccore {
 std::string exportTxt(const std::vector<Page>& pages) {
   std::string out; bool first = true;
+  std::string prevSection;
   for (const auto& p : pages) {
     if (p.blank()) continue;
     if (!first) out += "\n\n";
     first = false;
-    if (!p.sectionName.empty() && !p.isTitlePage) out += p.sectionName + "\n";
+    // 段落名标签只标一次（2026-12-17 用户定，参考 ProPresenter
+    // 样件分组）：同一段落连续多页只在首页标，后续页不重复。
+    if (!p.sectionName.empty() && !p.isTitlePage &&
+        p.sectionName != prevSection)
+      out += p.sectionName + "\n";
+    if (!p.isTitlePage) prevSection = p.sectionName;
     for (size_t i = 0; i < p.lines.size(); ++i) {
       if (i) out += "\n";
       out += p.lines[i];

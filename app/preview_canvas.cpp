@@ -143,7 +143,13 @@ void PreviewCanvas::paintEvent(QPaintEvent*) {
   auto S = [&](double v) { return v * scale; };
 
   const bool withPin = opt_.withPinyin && !page_.isTitlePage;
-  const bool withEn = opt_.withEnglish;
+  bool withEn = opt_.withEnglish;
+  if (withEn) {  // 无译文不占英文框高，行距不虚增（1.1.1）
+    bool anyEn = false;
+    for (const auto& t : page_.translations)
+      if (!t.empty()) anyEn = true;
+    withEn = anyEn;
+  }
   const int nLines = static_cast<int>(page_.lines.size());
   const double s = lyriccore::canvasScaleH(ch);
   const double baseZh = page_.isTitlePage
@@ -170,7 +176,23 @@ void PreviewCanvas::paintEvent(QPaintEvent*) {
     }
     textW = std::max(textW, w * m.zhSize);
   }
-  const double blockTop = (ch - m.totalHeight) / 2;
+  double blockTop = (ch - m.totalHeight) / 2;
+  // 装饰 fit 若缩小字号，文字块必须同步缩小（1.1.1）：此前只取
+  // geometry 不取 shrunk 尺寸，装饰行落进原文字块压住拼音行。
+  lyriccore::DecoGeometry decoGeo;
+  if (decoration_ != lyriccore::DecorationKind::None) {
+    auto fit = lyriccore::fitDecorationCentered(
+        decoration_, cw, ch, blockTop, m.totalHeight, m.totalHeight,
+        m.zhSize, textW);
+    decoGeo = fit.geometry;
+    if (fit.shrunk && m.zhSize > 0) {
+      const double f = fit.zhSize / m.zhSize;
+      m.zhSize *= f; m.pinSize *= f; m.enSize *= f;
+      m.zhBoxHeight *= f; m.blockHeight *= f; m.totalHeight = fit.totalHeight;
+      blockTop = fit.blockTop;
+      textW = fit.textWidth;
+    }
+  }
   // 主题形状 + 通用形状（底层，几何同导出 themeShapes/shapeRectFor）
   auto drawShape = [&](const QString& kind, double x, double y, double w,
                        double h, const QColor& fill, bool strokeOn,
@@ -234,12 +256,9 @@ void PreviewCanvas::paintEvent(QPaintEvent*) {
   }
   // 装饰图形（主题色，半透明以免压字）
   if (decoration_ != lyriccore::DecorationKind::None) {
-    auto deco = lyriccore::fitDecorationCentered(
-                    decoration_, cw, ch, blockTop, m.totalHeight,
-                    m.totalHeight, m.zhSize, textW)
-                    .geometry;
+    const auto& deco = decoGeo;
     QColor dc = textColor;
-    dc.setAlpha(210);
+    dc.setAlpha(200);
     p.setPen(Qt::NoPen);
     p.setBrush(dc);
     for (const auto& r : deco.rects) {
@@ -260,67 +279,77 @@ void PreviewCanvas::paintEvent(QPaintEvent*) {
       }
     }
   }
-  // 段落名小标签（左上，不上屏口径仅预览提示）
-  if (!page_.sectionName.empty() && !page_.isTitlePage) {
-    QFont f(family);
-    f.setPixelSize(std::max(9, int(S(26 * s))));
-    p.setFont(f);
-    QColor lc = textColor;
-    lc.setAlpha(180);
-    p.setPen(lc);
-    p.drawText(QPointF(X(36 * s), Y(52 * s)),
-               QString::fromUtf8(page_.sectionName));
-  }
+  // 段落名不上屏（铁律）：预览画布不画段落名，只在页列表标识。
   const QColor pinColor(0xff, 0xd5, 0x4f);   // 拼音金（对照版口径）
   const QColor enColor(0x9f, 0xc7, 0xff);    // 英文浅蓝（对照版口径）
   double y = blockTop;
   lyriccore::PinyinOptions popt{opt_.pinyinTone};
   for (size_t i = 0; i < page_.lines.size(); ++i) {
     const QString line = QString::fromUtf8(page_.lines[i]);
-    // 拼音层：逐字一一对应、居中于每字正上方，长音节自动缩字号
+    // 逐字槽位（与导出同一口径）：每字槽宽=中文格宽（空格 0.32 格），
+    // 拼音与中文共用同一槽位划分，逐字一一对应居中（1.1.1）。
+    std::vector<lyriccore::CharPinyin> perChar;
+    std::vector<double> slotW;
+    double slotLineW = 0, slotStartX = 0;
     if (withPin) {
-      const auto perChar =
-          lyriccore::pinyinPerChar(page_.lines[i], popt);
-      const double pinBoxH = m.pinSize * 1.32;
-      // 中文行宽与逐字槽宽（与下方中文同一槽位划分）
-      QFont zhFont(family);
-      zhFont.setPixelSize(std::max(8, int(std::round(S(m.zhSize)))));
-      zhFont.setBold(bold);
-      const QFontMetricsF zfm(zhFont);
-      std::vector<double> slotW;
-      double lineW = 0;
-      for (const auto& cp : perChar) {
-        const double w = std::max(
-            zfm.horizontalAdvance(QString::fromUtf8(cp.ch)), S(m.zhSize));
+      perChar = lyriccore::pinyinPerChar(page_.lines[i], popt);
+      static const std::vector<std::optional<lyriccore::CharFormat>> kEmpty2;
+      const auto& fmts2 =
+          i < page_.charFormats.size() ? page_.charFormats[i] : kEmpty2;
+      for (size_t c = 0; c < perChar.size(); ++c) {
+        double sc = 1.0;
+        if (c < fmts2.size() && fmts2[c] && fmts2[c]->sizeScale &&
+            *fmts2[c]->sizeScale > 0)
+          sc = *fmts2[c]->sizeScale;
+        double w = S(m.zhSize) * sc;
+        if (perChar[c].ch == " ") w *= 0.32;
         slotW.push_back(w);
-        lineW += w;
+        slotLineW += w;
       }
-      double x = align == 0 ? X(70 * s)
-                 : align == 1 ? X(cw - 70 * s) - lineW
-                              : (full.width() - lineW) / 2;
-      QFont pinFont(family);
+      slotStartX = align == 0 ? X(70 * s)
+                   : align == 1 ? X(cw - 70 * s) - slotLineW
+                                : (full.width() - slotLineW) / 2;
+      // 拼音层：全行统一字号（最长音节决定缩比，shuāng/shǒu 同号），
+      // 逐字居中于汉字正上方，不挤不漂移。
+      const double pinBoxH = m.pinSize * 1.32;
+      // 拼音字体回退链（1.1.1）：主题字体缺拉丁/声调字形时逐字形
+      // 替换会把音节拆开、声调错位；整音节同字体绘制不拆字母。
+      QFont pinFont;
+      pinFont.setFamilies({family, QStringLiteral("Microsoft YaHei"),
+                           QStringLiteral("PingFang SC"),
+                           QStringLiteral("Arial")});
+      pinFont.setBold(true);
+      pinFont.setLetterSpacing(QFont::AbsoluteSpacing, 0);
+      pinFont.setKerning(true);
+      double ps = S(m.pinSize);
+      pinFont.setPixelSize(std::max(7, int(std::round(ps))));
+      {
+        const QFontMetricsF pfm0(pinFont);
+        double shrink = 1.0;
+        for (size_t c = 0; c < perChar.size(); ++c) {
+          if (perChar[c].py.empty()) continue;
+          const double pw = pfm0.horizontalAdvance(
+              QString::fromUtf8(perChar[c].py));
+          if (pw > 0)
+            shrink = std::min(shrink, (slotW[c] - S(6 * s)) / pw);
+        }
+        if (shrink < 1.0) ps *= std::max(0.35, shrink);
+        pinFont.setPixelSize(std::max(6, int(std::round(ps))));
+      }
+      const QFontMetricsF pfm(pinFont);
+      p.setFont(pinFont);
+      double x = slotStartX;
       for (size_t c = 0; c < perChar.size(); ++c) {
         if (!perChar[c].py.empty()) {
-          double ps = S(m.pinSize);
-          pinFont.setPixelSize(std::max(7, int(std::round(ps))));
-          pinFont.setBold(true);
-          QFontMetricsF pfm(pinFont);
           const QString py = QString::fromUtf8(perChar[c].py);
-          const double pw = pfm.horizontalAdvance(py);
-          if (pw > slotW[c] && pw > 0) {  // 长音节缩到槽宽内
-            ps *= slotW[c] / pw;
-            pinFont.setPixelSize(std::max(6, int(std::round(ps))));
-            pfm = QFontMetricsF(pinFont);
-          }
-          p.setFont(pinFont);
+          const double px = x + (slotW[c] - pfm.horizontalAdvance(py)) / 2;
+          const double pyBase = Y(y) + S(pinBoxH) - pfm.descent();
           if (hasShadow) {
             p.setPen(shadowColor);
-            p.drawText(QPointF(x + (slotW[c] - pfm.horizontalAdvance(py)) / 2 + 1,
-                               Y(y) + S(pinBoxH) - pfm.descent() + 1), py);
+            p.drawText(QPointF(px + 1, pyBase + 1), py);
           }
           p.setPen(pinColor);
-          p.drawText(QPointF(x + (slotW[c] - pfm.horizontalAdvance(py)) / 2,
-                             Y(y) + S(pinBoxH) - pfm.descent()), py);
+          p.drawText(QPointF(px, pyBase), py);
         }
         x += slotW[c];
       }
@@ -332,10 +361,39 @@ void PreviewCanvas::paintEvent(QPaintEvent*) {
       const auto& fmts =
           i < page_.charFormats.size() ? page_.charFormats[i] : kEmpty;
       const auto runs = lyriccore::resolvedRuns(page_.lines[i], fmts);
-      struct RunDraw { QString text; QFont font; QColor color; double w; };
+      struct RunDraw {
+        QString text; QFont font; QColor color; double w; double adv;
+      };
       std::vector<RunDraw> draws;
       double lineW = 0;
+      if (withPin) {
+        // 有拼音时中文逐字进同一槽位居中，与拼音一一对齐（1.1.1）；
+        // 逐字格式按字取，run 划分不再决定横向位置。
+        for (size_t c = 0; c < perChar.size(); ++c) {
+          const auto fmt = c < fmts.size() ? fmts[c] : std::nullopt;
+          QFont f(fmt && fmt->fontFamily
+                      ? QString::fromUtf8(*fmt->fontFamily)
+                      : family);
+          const double sc = fmt && fmt->sizeScale && *fmt->sizeScale > 0
+                                ? *fmt->sizeScale
+                                : 1.0;
+          f.setPixelSize(
+              std::max(8, int(std::round(S(m.zhSize * sc)))));
+          f.setBold(fmt && fmt->bold ? *fmt->bold : bold);
+          f.setItalic(fmt && fmt->italic ? *fmt->italic : italic);
+          QColor col = textColor;
+          if (fmt && fmt->colorHex) {
+            const QColor parsed(QString::fromUtf8(*fmt->colorHex));
+            if (parsed.isValid()) col = parsed;
+          }
+          const QString t = QString::fromUtf8(perChar[c].ch);
+          draws.push_back(
+              {t, f, col, slotW[c], QFontMetricsF(f).horizontalAdvance(t)});
+          lineW += slotW[c];
+        }
+      }
       for (const auto& r : runs) {
+        if (withPin) break;
         QFont f(r.fontFamily ? QString::fromUtf8(*r.fontFamily) : family);
         f.setPixelSize(std::max(
             8, int(std::round(S(m.zhSize * r.sizeScale)))));
@@ -347,16 +405,18 @@ void PreviewCanvas::paintEvent(QPaintEvent*) {
         }
         const QString t = QString::fromUtf8(r.text);
         const double w = QFontMetricsF(f).horizontalAdvance(t);
-        draws.push_back({t, f, c, w});
+        draws.push_back({t, f, c, w, w});
         lineW += w;
       }
-      double x = align == 0 ? X(70 * s)
+      double x = withPin ? slotStartX
+                 : align == 0 ? X(70 * s)
                  : align == 1 ? X(cw - 70 * s) - lineW
                               : (full.width() - lineW) / 2;
       const double baseline = Y(y) + S(m.zhBoxHeight) * 0.82;
       for (const auto& d : draws) {
         QPainterPath path;
-        path.addText(QPointF(x, baseline), d.font, d.text);
+        path.addText(QPointF(x + (d.w - d.adv) / 2, baseline), d.font,
+                     d.text);
         if (hasShadow) {
           p.save();
           p.translate(std::max(1.0, S(shadowOff) / 2),

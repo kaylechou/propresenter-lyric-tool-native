@@ -19,6 +19,7 @@
 #include <functional>
 #include <QMap>
 #include <QStringList>
+#include <QElapsedTimer>
 class QPlainTextEdit;
 class QListWidget;
 class QLabel;
@@ -37,6 +38,7 @@ class QTextEdit;
 class QDialog;
 class QNetworkAccessManager;
 class QTimer;
+class QProgressBar;
 class QMenu;
 class QCloseEvent;
 class QDragEnterEvent;
@@ -123,6 +125,13 @@ class MainWindow : public QMainWindow {
   bool runSearch(const QString& title, const QString& artist);
   void applySearchOutcome(const lyriccore::SearchOutcome& outcome);
   QString searchHintText() const { return searchHint_; }
+  // 实时进度（1.1.1）：阶段/百分比/用时/每来源状态，测试可读
+  QString opProgressText() const { return opStageText_; }
+  int opProgressValue() const { return opDone_; }
+  bool opProgressVisible() const;
+  QString searchSourceStatusText() const {
+    return searchSourceStatuses_.join(QStringLiteral(" · "));
+  }
   // 搜索结果呈现（只推荐不覆盖：点选才填入输入框）
   int searchCandidateCount() const {
     return static_cast<int>(lastSearchOutcome_.candidates.size());
@@ -233,6 +242,7 @@ class MainWindow : public QMainWindow {
                           const QString& musixmatchBase = QString());
   bool fetchSearchCandidateBody(int idx);  // 抓正文入候选+重算共识
   QString searchBodyError() const { return searchBodyError_; }
+  QString searchFetchSummary() const { return searchFetchSummary_; }
   // 登录后抓取：穷尽直连+备用后才出现入口；系统浏览器登录 +
   // 手动粘贴 Cookie（仅内存、不落盘），无 QWebEngine 时的务实方案。
   bool searchNeedsLogin() const { return pendingLoginIdx_ >= 0; }
@@ -421,6 +431,26 @@ class MainWindow : public QMainWindow {
   void setError(const QString& msg);
   void setErrorKey(const QString& key, const QStringList& args = {});
   void fitNavText();
+  void setStatusLabel(const QString& msg);  // 省略显示+tooltip 全文（1.1.1）
+  // 长操作实时反馈：begin/update/end + 用时定时器 + 成败变色。
+  // done<0 或 total<=0 为忙碌动画（不确定进度）；否则百分比。
+  void beginOpProgress(const QString& stageText, int done = -1,
+                       int total = 0);
+  void updateOpProgress(const QString& stageText, int done = -1,
+                        int total = 0);
+  void endOpProgress(bool ok, const QString& finalText = QString());
+  struct OpProgressGuard {
+    MainWindow* w = nullptr;
+    bool ok = false;
+    QString finalText;
+    ~OpProgressGuard();
+  };
+  QString opElapsedSuffix() const;
+  void refreshOpProgressLabel();
+  // 每来源抓正文状态行（来源/域名/失败分类/下一步），界面与日志一致。
+  QString bodyFetchStatusLine(const QString& source, const QString& host,
+                              const QString& failureKind, int statusCode,
+                              bool ok, bool needsLogin);
   StatusSource lastStatusSrc_;
   StatusSource lastErrorSrc_;
   StatusSource searchHintSrc_;
@@ -430,6 +460,17 @@ class MainWindow : public QMainWindow {
   QString translateStatus_;
   // ---- 外壳/界面（语言/主题/状态栏）----
   QLabel* status_ = nullptr;
+  QString statusFullText_;
+  QProgressBar* opProgress_ = nullptr;
+  QTimer* opTimer_ = nullptr;
+  QElapsedTimer opElapsed_;
+  bool opActive_ = false;
+  QString opStageText_;
+  QString opSpeedText_;
+  int opDone_ = -1;
+  int opTotal_ = 0;
+  QStringList searchSourceStatuses_;  // 每来源差异化状态行
+  QLabel* searchProgressLabel_ = nullptr;
   QString uiLang_ = QStringLiteral("zh-CN");
   QString uiTheme_ = QStringLiteral("theme-vibrant");
   // ---- 导入模块（输入/歌名歌手/拼音开关/搜索）----
@@ -467,6 +508,8 @@ class MainWindow : public QMainWindow {
   QComboBox* fontCombo_ = nullptr;
   QDoubleSpinBox* zhSizeSpin_ = nullptr;
   QLabel* fontHint_ = nullptr;
+  QLabel* fontPreview_ = nullptr;
+  void refreshFontPreview();
   QString textColorHex_ = QStringLiteral("#ffffff");
   bool bold_ = true; bool italic_ = false;
   double lineHeight_ = 1.0; double charSpacing_ = 0;
@@ -475,7 +518,13 @@ class MainWindow : public QMainWindow {
   QListWidget* sectionList_ = nullptr;
   void refreshSectionList();
   // ---- 样式模块（主题/装饰/样式模板）----
+  QLabel* splitPreview_ = nullptr;
+  QLabel* splitZhRef_ = nullptr;
+  void refreshSplitPreview();
   QListWidget* themeList_ = nullptr;
+  QLabel* themePreview_ = nullptr;
+  void refreshThemeCards();
+  void refreshThemePreview();
   QString themeId_;
   lyriccore::DecorationKind decoration_ = lyriccore::DecorationKind::Corners;
   QListWidget* templateList_ = nullptr;
@@ -549,6 +598,7 @@ class MainWindow : public QMainWindow {
   // ---- 0.3.0 服务批状态 ----
   bool extraSourcesEnabled_ = false;  // main 启用；测试注入假基址后启用
   QString searchBodyError_;
+  QString searchFetchSummary_;  // 自动抓正文结果（成功/尝试，如实状态）
   int pendingLoginIdx_ = -1;
   QString pendingLoginUrl_, pendingLoginName_;
   QPushButton* searchLoginBtn_ = nullptr;

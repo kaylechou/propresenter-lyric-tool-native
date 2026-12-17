@@ -33,7 +33,7 @@ int main(int argc, char** argv) {
   win.show();
   CHECK(win.loadSettingsNow());  // 载入即启用自动落盘
   CHECK(win.autoSaveEnabled());
-  CHECK(win.appVersion() == QStringLiteral("1.1.0"));
+  CHECK(win.appVersion() == QStringLiteral("1.1.1"));
 
   // 菜单六项且歌词/编辑非空、帮助含说明/日志/关于、视图含缩放/全屏
   const QList<QAction*> top = win.menuBar()->actions();

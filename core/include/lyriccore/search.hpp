@@ -143,6 +143,12 @@ enum class SearchStage {
 using SearchProgressCallback =
     std::function<void(SearchStage stage, std::size_t engineIndex,
                        const std::string& engineName)>;
+// 每引擎阶段完成回调（1.1.1 动态提示）：该引擎结果（成功/受限/
+// 超时/失败/相关条数/过滤条数）+ 合并后相关候选总数 + 变体轮次。
+struct SearchEngineResult;
+using SearchEngineDoneCallback =
+    std::function<void(const SearchEngineResult& result,
+                       std::size_t mergedCandidates, int variantRounds)>;
 
 struct SearchEngineResult {
   std::string engine;
@@ -153,6 +159,7 @@ struct SearchEngineResult {
   bool ok = false;
   std::string error;
   std::vector<SearchCandidate> candidates;   // 该引擎候选（未去重）
+  int filteredCandidates = 0;  // 相关性过滤丢弃的垃圾条数（1.1.1）
 };
 
 // ---- 结果比对（只推荐，不改用户文本）----
@@ -273,6 +280,31 @@ SearchComparison compareSearchCandidates(
 bool shouldShowSearchRestrictedHint(std::size_t candidateCount,
                                     bool anyEngineRestricted);
 
+// ---- 相关性过滤与查询变体（1.1.1 真机修复）----
+// 背景：歌名「你使一切都更新」歌手「约书亚乐团」时 Bing 直连回百度
+// 首页/汉典单字等垃圾、无正文无共识；Enzonic/DDG 回 mulanci 等
+// 「一切都更新 歌词 - 约书亚乐团」好结果。规则：
+//   1. 搜索引擎首页/词典/百科/单字页等无关结果一律丢弃（域名+标题）；
+//   2. 候选标题/摘要须含歌名核心（全名、去首字你/祢、去「你使/祢使」
+//      类代词+动词前缀后的核心，如「一切都更新」；简繁互转、你/祢
+//      等价比对），或含歌手且带歌词/lyrics 字样；
+//   3. 全过滤时不硬留垃圾（返回空，靠变体重试/其它引擎）。
+// 已有正文的候选（LRCLIB/中央库等）不走此过滤（其标题为歌曲元数据，
+// 由来源 API 按歌名歌手查询）；本函数只判无正文网页候选。
+double searchCandidateRelevance(const SearchQuery& query,
+                                const SearchCandidate& candidate);
+bool isRelevantSearchCandidate(const SearchQuery& query,
+                               const SearchCandidate& candidate);
+// 过滤+按相关性分稳定排序（分高在前，供自动抓正文取前 N）；
+// filteredCount 非空时回填被丢弃条数。
+std::vector<SearchCandidate> filterRelevantSearchCandidates(
+    const SearchQuery& query,
+    const std::vector<SearchCandidate>& candidates,
+    int* filteredCount = nullptr);
+// 查询变体（不含原查询、去重、保序）：你↔祢、繁体歌名歌手、
+// 简体歌名歌手、引号精确歌名。相关候选不足时逐轮重试。
+std::vector<SearchQuery> searchQueryVariants(const SearchQuery& query);
+
 // ---- 搜索结果 ----
 
 struct SearchOutcome {
@@ -281,6 +313,8 @@ struct SearchOutcome {
   std::vector<SearchEngineResult> engineResults;
   bool anyEngineRestricted = false;
   bool restrictedHint = false;  // 见 shouldShowSearchRestrictedHint
+  int filteredCandidates = 0;   // 相关性过滤丢弃总数（界面如实说明）
+  int variantRounds = 0;        // 实际跑的查询变体轮数（你/祢、简繁、引号）
   std::optional<SearchComparison> comparison;  // 比对阶段完成后有值
   std::string error;  // Failed 时的说明（过审叫法，不含查询词）
 };
@@ -294,6 +328,11 @@ class SearchClient {
     // 待生产路由定案后由 app 层注入，此处不写死地址/密钥。
     std::vector<SearchEngineConfig> engines;
     int timeoutMs = 15000;  // 每腿超时（透传给传输层）
+    // 相关候选少于此数且有「零相关」引擎（回垃圾/空结果）时，
+    // 用查询变体对那些引擎逐轮重试（受限/401/403 引擎不重试，
+    // 已有相关结果的引擎不重复打）；最多 maxVariantRounds 轮。
+    std::size_t minRelevantCandidates = 3;
+    int maxVariantRounds = 3;
   };
 
   SearchClient() = default;
@@ -306,6 +345,9 @@ class SearchClient {
   }
   void setProgressCallback(SearchProgressCallback callback) {
     progress_ = std::move(callback);
+  }
+  void setEngineDoneCallback(SearchEngineDoneCallback callback) {
+    engineDone_ = std::move(callback);
   }
 
   // 开始一次搜索（同步跑阶段循环；暂停/停止在阶段边界生效后返回）。
@@ -331,13 +373,17 @@ class SearchClient {
 
  private:
   SearchOutcome runLoop();
-  SearchEngineResult queryEngine(const SearchEngineConfig& engine);
+  SearchEngineResult queryEngine(const SearchEngineConfig& engine,
+                                 const SearchQuery& query);
   void rebuildMergedCandidates();
   bool settleAtBoundary();  // 边界结算暂停/停止；true=应退出循环
+  // 变体重试阶段推进：返回 false 表示无更多变体阶段（或已达标）。
+  bool advanceVariantStage();
 
   Config config_;
   SearchTransport transport_;
   SearchProgressCallback progress_;
+  SearchEngineDoneCallback engineDone_;
 
   SearchState state_ = SearchState::Idle;
   SearchQuery query_;
@@ -350,6 +396,12 @@ class SearchClient {
   std::vector<SearchCandidate> candidates_;
   std::optional<SearchComparison> comparison_;
   std::string error_;
+  // 变体重试状态（阶段边界可暂停/停止，resume 续跑同一轮次）。
+  std::vector<SearchQuery> variants_;
+  std::size_t nextVariant_ = 0;
+  std::vector<std::size_t> variantEngines_;  // 本轮待查引擎下标
+  std::size_t nextVariantEngine_ = 0;
+  int variantRounds_ = 0;
 };
 
 

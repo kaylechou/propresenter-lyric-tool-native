@@ -287,13 +287,19 @@ void addPinyinLayer(const Ctx& ctx, std::vector<Shape>& shapes, const std::strin
   double lineW = 0;
   for (size_t i = 0; i < chars.size(); ++i) lineW += cwOf(i);
   double cx = ctx.opt.canvasW / 2 - lineW / 2;
+  // 全行统一拼音字号（1.1.1，与 .pro/预览同一口径）。
+  double linePs = pin;
+  for (size_t i = 0; i < chars.size(); ++i)
+    if (!chars[i].py.empty()) {
+      double syllChars = static_cast<double>(
+          std::max<size_t>(1, charCount(chars[i].py)));
+      linePs = std::min(linePs,
+                        (cwOf(i) - 6 * ctx.s) / (syllChars * 0.68));
+    }
   for (size_t i = 0; i < chars.size(); ++i) {
     double cw = cwOf(i);
     if (!chars[i].py.empty()) {
-      double syllChars = static_cast<double>(std::max<size_t>(1, charCount(chars[i].py)));
-      // 音节间距（疑点 5）：字宽系数 0.60->0.68 并留 3s 两侧间隙，
-      // 框收进字格内（旧框 cw+16s 溢出字格，相邻音节相贴）。
-      double ps = std::min(pin, (cw - 6 * ctx.s) / (syllChars * 0.68));
+      double ps = linePs;
       shapes.push_back({"Pinyin", chars[i].py, "FFD54F", "402900",
                         cx + 3 * ctx.s, y, cw - 6 * ctx.s, boxH(pin, 1.32), ps,
                         true, "ctr", 0.75, false, 1.0, std::nullopt, false, {}});
@@ -422,7 +428,8 @@ PageLayout layoutTitlePage(const Ctx& ctx, const Song& song, const Page& page,
 }
 
 PageLayout layoutLyricPage(const Ctx& ctx, const Song& song, const Page& page,
-                           size_t pageIdx, size_t pageCount) {
+                           size_t pageIdx, size_t pageCount,
+                           bool firstOfSection = true) {
   const double s = ctx.s, W = ctx.opt.canvasW, H = ctx.opt.canvasH;
   int n = static_cast<int>(page.lines.size());
   bool hasPin = ctx.opt.withPinyin, hasEn = false;
@@ -497,7 +504,7 @@ PageLayout layoutLyricPage(const Ctx& ctx, const Song& song, const Page& page,
     }
     if (i + 1 < n) y += 26 * s + ctx.opt.paraSpacing * s;
   }
-  if (!page.sectionName.empty()) {
+  if (!page.sectionName.empty() && firstOfSection) {
     out.shapes.push_back({"SectionLabel", page.sectionName, "9A9A9A", "",
                           W - 330 * s, H - 40 * s, 260 * s, 30 * s, 16 * s,
                           false, "r", 0, false, 1.0, std::nullopt, false, {}});
@@ -725,9 +732,13 @@ std::vector<uint8_t> exportPptx(const Song& song, const std::vector<Page>& pages
       if (po.italic) pctx.opt.italic = *po.italic;
       if (po.shadow) pctx.opt.shadow = *po.shadow;
     }
+    const bool firstOfSection =
+        i == 0 || pages[i - 1].isTitlePage ||
+        pages[i - 1].sectionName != pages[i].sectionName;
     PageLayout lay = pages[i].isTitlePage
         ? layoutTitlePage(pctx, song, pages[i], i, nSlides)
-        : layoutLyricPage(pctx, song, pages[i], i, nSlides);
+        : layoutLyricPage(pctx, song, pages[i], i, nSlides,
+                          firstOfSection);
     // 主题形状 + 通用形状垫底（文本之前）
     std::vector<Shape> under;
     auto prstOf = [](const std::string& k) {

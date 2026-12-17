@@ -5,6 +5,8 @@
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDoubleSpinBox>
+#include <QFontMetrics>
+#include <QGroupBox>
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
@@ -39,7 +41,7 @@ QString MainWindow::renderSource(const StatusSource& src) const {
 void MainWindow::showStatus(const QString& zh) {
   lastStatusSrc_ = StatusSource{QString(), {}, zh};
   const QString msg = renderSource(lastStatusSrc_);
-  if (status_) status_->setText(msg);
+  if (status_) setStatusLabel(msg);
   logger_.log(lyriccore::LogLevel::Info, "status",
               msg.toUtf8().toStdString());
   emit statusMessage(msg);
@@ -47,7 +49,7 @@ void MainWindow::showStatus(const QString& zh) {
 void MainWindow::showStatusKey(const QString& key, const QStringList& args) {
   lastStatusSrc_ = StatusSource{key, args, QString()};
   const QString msg = renderSource(lastStatusSrc_);
-  if (status_) status_->setText(msg);
+  if (status_) setStatusLabel(msg);
   logger_.log(lyriccore::LogLevel::Info, "status",
               msg.toUtf8().toStdString());
   emit statusMessage(msg);
@@ -56,13 +58,14 @@ void MainWindow::setErrorKey(const QString& key, const QStringList& args) {
   lastErrorSrc_ = StatusSource{key, args, QString()};
   lastError_ = renderSource(lastErrorSrc_);
   lastStatusSrc_ = lastErrorSrc_;
-  if (status_) status_->setText(lastError_);
+  if (status_) setStatusLabel(lastError_);
   logger_.log(lyriccore::LogLevel::Error, "error",
               lastError_.toUtf8().toStdString());
   emit statusMessage(lastError_);
 }
 QString MainWindow::statusText() const {
-  return status_ ? status_->text() : QString();
+  return !statusFullText_.isEmpty() ? statusFullText_
+                                     : (status_ ? status_->text() : QString());
 }
 
 void MainWindow::retranslateUi() {
@@ -88,6 +91,7 @@ void MainWindow::retranslateUi() {
       {"webSearch", "qt.webSearch"}, {"searchStop", "wmSearchStop"},
       {"searchApplyCandidate", "qt.searchApplyCandidate"},
       {"searchApplyRecommend", "qt.searchApplyRecommend"},
+      {"searchViewSource", "qt.viewSource"},
       {"searchResultsTitle", "qt.searchResultsTitle"}, {"prevPage", "prevPage"},
       {"nextPage", "nextPage"}, {"optNotation", "delNumLines"},
       {"optChords", "delChordLines"}, {"optEdges", "trimNumSym"},
@@ -112,7 +116,7 @@ void MainWindow::retranslateUi() {
       {"applyLineFormat", "qt.applyLineFormat"},
       {"applyTitleCharFormat", "qt.applyTitleCharFormat"},
       {"applyArtistCharFormat", "qt.applyArtistCharFormat"},
-      {"themeApply", "qt.applyThemeBtn"},
+      {"themeApply", "qt.applyThemeBtn"}, {"splitZhJumpBtn", "qt.splitZhJump"},
       {"exportProTheme", "qt.exportProThemeEach"},
       {"saveTemplate", "qt.saveTemplate"}, {"applyTemplate", "applyTpl"},
       {"deleteTemplate", "qt.deleteTemplate"},
@@ -125,6 +129,20 @@ void MainWindow::retranslateUi() {
       {"saveTranslateKeyBtn", "qt.saveTranslateKeyBtn"},
       {"clearTranslateKeyBtn", "qt.clearTranslateKeyBtn"},
       {"fontLabel", "qt.fontSystem"}, {"translateNote", "qt.translateNote"},
+      {"textColorLabel", "qt.fontColorLabel"},
+      {"alignLabel", "qt.fontAlignLabel"},
+      {"zhSizeLabel", "qt.fontSizeLabel"},
+      {"lineHeightLabel", "qt.fontLineHeightLabel"},
+      {"themeListLabel", "qt.themeListLabel"},
+      {"themePreviewLabel", "qt.themePreviewLabel"},
+      {"decorationLabel", "qt.decorationLabel"},
+      {"decorationNote", "qt.decorationNote"},
+      {"templateListLabel", "qt.templateListLabel"},
+      {"maxCharsLabel", "qt.maxCharsLabel"},
+      {"maxLinesLabel", "qt.maxLinesLabel"},
+      {"pageByLabel", "qt.pageByLabel"},
+      {"paginateModeLabel", "qt.paginateModeLabel"},
+      {"splitModeNote", "qt.splitModeNote"},
       {"canvasSettingsBtn", "qt.canvasSettingsBtn"},
       {"previewZoomBtn", "qt.previewZoomBtn"},
       {"previewBgBtn", "qt.previewBgBtn"},
@@ -133,6 +151,17 @@ void MainWindow::retranslateUi() {
     if (auto* b = findChild<QPushButton*>(it.key())) b->setText(esc(uiTr(it.value())));
     else if (auto* c = findChild<QCheckBox*>(it.key())) c->setText(esc(uiTr(it.value())));
     else if (auto* l = findChild<QLabel*>(it.key())) l->setText(uiTr(it.value()));
+  }
+  // 长文案 checkbox 按当前语言文本宽度保底，防截断（1.1.1）。
+  if (titleFollowCheck_) {
+    const QString plain =
+        QString(titleFollowCheck_->text()).replace(QStringLiteral("&&"),
+                                                   QStringLiteral("&"));
+    titleFollowCheck_->setToolTip(plain);
+    QFont boldFont = titleFollowCheck_->font();
+    boldFont.setBold(true);
+    titleFollowCheck_->setMinimumWidth(
+        QFontMetrics(boldFont).horizontalAdvance(plain) + 56);
   }
   // 占位文
   static const QHash<QString, QString> kPhKeys = {
@@ -255,7 +284,24 @@ void MainWindow::retranslateUi() {
       {"menuUsage", "qt.usageTitle"}, {"menuRunLog", "qt.runLogTitle"},
       {"checkUpdateAction", "button.checkUpdate"},
       {"feedbackAction", "qt.feedback"}, {"menuAbout", "qt.aboutTitle"},
-      {"menuEnzonicUsage", "qt.enzonicUsageTitle"}};
+      {"menuEnzonicUsage", "qt.enzonicUsageTitle"},
+      {"menuImportPro", "qt.menuImportPro"},
+      {"menuImportProTheme", "qt.menuImportProTheme"},
+      {"menuExportProBundle", "qt.menuExportProBundle"},
+      {"menuPrint", "qt.menuPrint"},
+      {"menuSemantic", "qt.menuSemantic"},
+      {"menuAdvanced", "qt.menuAdvanced"},
+      {"menuPresets", "qt.menuPresets"},
+      {"menuPresent", "qt.menuPresent"},
+      {"menuBgVideo", "qt.menuBgVideo"},
+      {"menuBgVideoToggle", "qt.menuBgVideoToggle"},
+      {"menuBgVideoClear", "qt.menuBgVideoClear"},
+      {"menuDownloadUpdate", "qt.menuDownloadUpdate"},
+      {"menuFeedbackList", "qt.menuFeedbackList"},
+      {"menuOcrPacks", "qt.menuOcrPacks"},
+      {"menuOcrEngine", "qt.menuOcrEngine"},
+      {"menuGithubSync", "qt.menuGithubSync"},
+      {"menuCentralLibrary", "qt.menuCentralLibrary"}};
   for (auto* a : findChildren<QAction*>()) {
     const QString name = a->objectName();
     if (kActionKeys.contains(name)) {
@@ -271,6 +317,32 @@ void MainWindow::retranslateUi() {
           a->setText(esc(uiTr(QStringLiteral("uiTheme.") +
                               QString::fromUtf8(t.electronKey))));
     }
+  }
+  {
+    static const QHash<QString, QString> kGroupKeys = {
+        {"fontGroupFamily", "qt.fontGroupFamily"},
+        {"fontGroupStyle", "qt.fontGroupStyle"},
+        {"fontPreviewGroup", "qt.fontPreviewLabel"},
+        {"menuThemeSub", "qt.menuThemeSub"},
+        {"menuZoomSub", "qt.menuZoomSub"},
+        {"menuBgSub", "qt.menuBgSub"},
+        {"menuUpdateSub", "qt.menuUpdateSub"},
+        {"menuFeedbackSub", "qt.menuFeedbackSub"},
+        {"menuOcrSub", "qt.menuOcrSub"},
+        {"menuSyncSub", "qt.menuSyncSub"},
+        {"splitCapacityGroup", "qt.splitCapacityGroup"},
+        {"splitModeGroup", "qt.splitModeGroup"},
+        {"splitPreviewGroup", "qt.splitPreviewGroup"}};
+    for (auto* g : findChildren<QGroupBox*>())
+      if (kGroupKeys.contains(g->objectName()))
+        g->setTitle(esc(uiTr(kGroupKeys[g->objectName()])));
+    for (auto* m : findChildren<QMenu*>())
+      if (kGroupKeys.contains(m->objectName()))
+        m->setTitle(esc(uiTr(kGroupKeys[m->objectName()])));
+    refreshSplitPreview();
+    refreshThemeCards();
+    if (fontPreview_)
+      fontPreview_->setText(uiTr(QStringLiteral("qt.fontPreviewSample")));
   }
   if (recentMenu_) {
     recentMenu_->setTitle(esc(uiTr(QStringLiteral("qt.recentFiles"))));
@@ -291,7 +363,7 @@ void MainWindow::retranslateUi() {
   if (!translateStatusSrc_.isEmpty())
     translateStatus_ = renderSource(translateStatusSrc_);
   if (status_ && !lastStatusSrc_.isEmpty())
-    status_->setText(renderSource(lastStatusSrc_));
+    setStatusLabel(renderSource(lastStatusSrc_));
   fitNavText();
 }
 
@@ -300,7 +372,7 @@ void MainWindow::setError(const QString& msg) {
 lastErrorSrc_ = StatusSource{QString(), {}, msg};
 lastError_ = renderSource(lastErrorSrc_);
 lastStatusSrc_ = lastErrorSrc_;
-status_->setText(lastError_);
+setStatusLabel(lastError_);
 emit statusMessage(lastError_);
 }
 

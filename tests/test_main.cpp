@@ -49,6 +49,18 @@ int main() {
     for (auto& page : pg)
       for (auto& ln : page.lines)
         CHECK(ln != "桥段三" && ln != "结尾" && ln != "尾句");  // 段落名不上屏
+    // 段落名只标一次：Bridge 连续三页 txt 只出现一次标签
+    {
+      Song s3 = parsePlainText(
+          "[Bridge]\n第一行\n第二行\n第三行\n第四行\n第五行\n第六行\n");
+      auto pg3 = paginate(s3);
+      std::string t3 = exportTxt(pg3);
+      size_t cnt = 0, pos = 0;
+      while ((pos = t3.find("Bridge", pos)) != std::string::npos) {
+        ++cnt; pos += 6;
+      }
+      CHECK(cnt == 1);
+    }
     std::string t2 = exportTxt(pg);
     CHECK(t2.find("桥段三\n我无法停止赞美") != std::string::npos);
     CHECK(t2.find("结尾\n哈利路亚") != std::string::npos);
@@ -68,6 +80,14 @@ int main() {
   CHECK_EQ(pinyinLine("乐歌"), std::string("yuè gē"));
   CHECK_EQ(pinyinLine("不要"), std::string("bú yào"));
   CHECK_EQ(pinyinLine("祢使一切", PinyinOptions{false}), std::string("ni shi yi qie"));  // 不带调开关
+  // 音节完整不拆字母（1.1.1 回归）：逐字音节整串、带调正确
+  {
+    auto pc = pinyinPerChar("双手高举");
+    CHECK(pc.size() == 4);
+    CHECK_EQ(pc[0].py, std::string("shu\u0101ng"));
+    CHECK_EQ(pc[1].py, std::string("sh\u01d2u"));
+    CHECK_EQ(pinyinLine("双手"), std::string("shu\u0101ng sh\u01d2u"));
+  }
   auto pc = pinyinPerChar("祢A使");
   CHECK(pc.size() == 3 && pc[1].py.empty());  // 一一对应，非汉字占位
   // 整块入画布：长行多行自动缩

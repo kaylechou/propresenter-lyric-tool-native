@@ -5,17 +5,17 @@ Qt 6 / C++17 原生桌面版，Windows + macOS，与 Electron 版功能对齐（
 
 > 主线说明：Qt 版为主要版本；此前 Electron/网页嵌入版仅作为功能补缺的对照参考仓库。软件显示名统一 Pro Pages tool，GitHub 仓库名 propresenter-lyric-tool-native 暂保留；待 Qt 版确定可用后仓库去掉 native、网页版仓库加「网页嵌入版」标识（改名时同步更新检查/反馈/Release 链接并核旧链接重定向，见 DECISIONS A14）。
 
-**当前版本：1.1.0（Qt 原生版正式版）**
+**当前版本：1.1.1（Qt 原生版正式版）**
 
 ## 下载
 
-在 [Releases](../../releases) 下载 1.1.0 产物（每个产物附同名 `.sha256` 校验文件；file.pluwen.com 第 9 分享为镜像，由用户手动上传，清单见 [PLUWEN_UPLOAD_1.1.0.md](PLUWEN_UPLOAD_1.1.0.md)）：
+在 [Releases](../../releases) 下载 1.1.1 产物（每个产物附同名 `.sha256` 校验文件；file.pluwen.com 第 9 分享为镜像，由用户手动上传，清单见 [PLUWEN_UPLOAD_1.1.1.md](PLUWEN_UPLOAD_1.1.1.md)）：
 
-- Windows 安装版：`ProPagesTool-1.1.0-windows-x64.exe`（NSIS，未签名，SmartScreen 点「更多信息」→「仍要运行」）
-- Windows 便携版：`ProPagesTool-1.1.0-windows-x64.zip`（解压即用，exe 与同目录文件不要拆开；首次运行同样 SmartScreen 放行一次）
-- macOS：`ProPagesTool-1.1.0-macos-universal.zip`（Intel / Apple Silicon 通用；未签名，拖到「应用程序」后右键打开，提示已损坏在终端执行 `xattr -cr "/Applications/Pro Pages tool.app"` 后再右键打开）
+- Windows 安装版：`ProPagesTool-1.1.1-windows-x64.exe`（NSIS，未签名，SmartScreen 点「更多信息」→「仍要运行」）
+- Windows 便携版：`ProPagesTool-1.1.1-windows-x64.zip`（解压即用，exe 与同目录文件不要拆开；首次运行同样 SmartScreen 放行一次）
+- macOS：`ProPagesTool-1.1.1-macos-universal.zip`（Intel / Apple Silicon 通用；未签名，拖到「应用程序」后右键打开，提示已损坏在终端执行 `xattr -cr "/Applications/Pro Pages tool.app"` 后再右键打开）
 
-发版说明见 [RELEASE_NOTES_1.1.0.md](RELEASE_NOTES_1.1.0.md)（含未签名打开方式与已知未验证项）。
+发版说明见 [RELEASE_NOTES_1.1.1.md](RELEASE_NOTES_1.1.1.md)（含未签名打开方式与已知未验证项）。
 
 开发构建在 [Actions](../../actions) 的每次运行产物（artifact）里，保留 14 天。
 
@@ -41,12 +41,13 @@ Qt 6 / C++17 原生桌面版，Windows + macOS，与 Electron 版功能对齐（
 - **0.4.0 收尾**：预览背景视频（循环播放、随导出）、演示窗（选输出屏幕全屏翻页）、主题形状几何、描边/阴影/渐变/字距/段距/边距/大小写高级设置、歌名页单独字体、逐页主题、通用形状/逐行显示/下一句、设置预设、.pro 转场/媒体/滚动/CCLI 入口、导入 .pro/导入主题样式、导出 .probundle、语义错字建议（只建议不自动改）、拆页模式（按字数/行数/连续排满/段落名标签）、歌库保存捕获主题/删分类保护/文件夹导出格式可选、业务右键菜单、高 DPI、无障碍。快捷键：Ctrl+O 导入、Ctrl+S 保存到歌库、Ctrl+Enter 清理并分页、Ctrl+F/H 查找替换、F5 演示、F11 全屏、F1 使用说明。
 - **1.1.0**：五语回退链复刻 Electron（请求语→en→zh-CN→key）；液态玻璃真模糊（中央区底 QGraphicsBlurEffect 模糊+saturate，chrome 半透明层透出）；.pro 编排（Master/多编排+selected）与时间线（duration/触发点/loop/timecode）写出与导入。
 - **1.1.0**：PaddleOCR 模型随包离线识别（PP-OCRv4 ONNX 版）；云端 OCR 多家自设 API（教程提示/连接测试/真实状态与额度反馈，密钥受保护存储）；全工具 ❓ 悬浮教程提示（139 处，五语）；段落识别三层统一+繁体全表+Rap 多语言+后副歌/前缀修饰/x2；.proTheme 15 页详细示例；pdftoppm 随包、PDF 多栏/表格/旋转还原。
+- **1.1.1**：搜索相关性过滤（丢搜索引擎首页/词典/百科垃圾）+查询变体重试（你↔祢、简繁、引号精确）+相关候选自动抓正文入共识，每来源失败原因（域名/HTTP/超时/验证码/解析不出）界面与日志一致并给下一步；全长操作实时状态（阶段/进度/用时/速度/成功失败变色，OCR 后台线程）；菜单分组子菜单五语；中央共享歌库上传当前歌+同步状态（已同步/待上传/冲突，接口不支持原地更新/删除/版本如实标注）；字体页标签+色块+实时预览、样式主题卡片缩略图+选中预览、拆页分组+实时分页预览+字号单一来源。
 - **导出**：`.txt`（段落名行）、`.pro`（ProPresenter 21.4.2 口径，含编排/时间线）、`.pptx`（真实 OOXML）、`.proTheme`（各页分别文件）。
 - **持久化**：设置/样式模板/歌库变更自动保存+关窗保存，窗口状态记忆、最近文件、拖放导入、查找替换；密钥不落盘。
 
 使用说明五语：[简体中文](USER_GUIDE.md) · [繁體中文](USER_GUIDE.zh-TW.md) · [English](USER_GUIDE.en.md) · [日本語](USER_GUIDE.ja.md) · [한국어](USER_GUIDE.ko.md)。
 版本历史见 [CHANGELOG.md](CHANGELOG.md)；用户决策清单见 [DECISIONS.md](DECISIONS.md)；
-真机验证包见 [VERIFY_PACKAGE.md](VERIFY_PACKAGE.md)；发版说明见 [RELEASE_NOTES_1.1.0.md](RELEASE_NOTES_1.1.0.md)。
+真机验证包见 [VERIFY_PACKAGE.md](VERIFY_PACKAGE.md)；发版说明见 [RELEASE_NOTES_1.1.1.md](RELEASE_NOTES_1.1.1.md)。
 
 ## 构建
 
