@@ -322,7 +322,7 @@ helptip::installAll(this, [this] { return uiLang_; });
 for (int i = 0; i < 9; ++i)
   if (auto* b = findChild<QPushButton*>(QStringLiteral("nav%1").arg(i))) {
     b->setMinimumWidth(0);
-    b->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
+    b->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
     if (auto* w = b->parentWidget()) w->setMinimumWidth(0);
   }
 }
@@ -333,7 +333,7 @@ void MainWindow::fitNavText() {
   // 每格另扣 ❓ 按钮宽（24+间距4），避免长语言模块名溢出胶囊。
   const int avail = qMax(60, (width() - 24 - 8 * 8 - 9 * 28) / 9 - 20);
   int pt = 13;
-  for (; pt > 7; --pt) {
+  for (; pt > 5; --pt) {
     QFont f = font();
     f.setPointSize(pt);
     f.setBold(true);

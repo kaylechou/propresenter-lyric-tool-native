@@ -1154,7 +1154,8 @@ int installAll(QWidget* root, LangGetter langCode) {
       if (qobject_cast<QAbstractButton*>(target)) {
         target->setMinimumWidth(0);
         auto pol = target->sizePolicy();
-        pol.setHorizontalPolicy(QSizePolicy::Ignored);
+        if (!target->objectName().startsWith(QStringLiteral("nav")))
+          pol.setHorizontalPolicy(QSizePolicy::Ignored);
         target->setSizePolicy(pol);
       }
       row->addWidget(target, 1);
