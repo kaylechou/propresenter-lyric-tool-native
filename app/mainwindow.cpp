@@ -333,7 +333,7 @@ void MainWindow::fitNavText() {
   // 每格另扣 ❓ 按钮宽（24+间距4），避免长语言模块名溢出胶囊。
   const int avail = qMax(60, (width() - 24 - 8 * 8 - 9 * 28) / 9 - 20);
   int pt = 13;
-  for (; pt > 5; --pt) {
+  for (; pt > 4; --pt) {
     QFont f = font();
     f.setPointSize(pt);
     f.setBold(true);
