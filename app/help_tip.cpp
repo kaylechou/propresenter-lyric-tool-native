@@ -1023,7 +1023,7 @@ class HelpButton : public QToolButton {
     setAutoRaise(true);
     setCursor(Qt::PointingHandCursor);
     setFocusPolicy(Qt::StrongFocus);
-    setFixedSize(18, 24);
+    setFixedSize(16, 24);
     const QString code = lang_ ? lang_() : QStringLiteral("zh-CN");
     setAccessibleName(titleFor(key_, code));
     setAccessibleDescription(bodyFor(key_, code));

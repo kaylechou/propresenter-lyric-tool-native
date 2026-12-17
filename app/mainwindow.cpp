@@ -280,7 +280,7 @@ setUiThemeId(uiTheme_);
 // 卡片布局；offscreen 截图核对见 tests theme_shots/lang_shots）。
 layout->setContentsMargins(12, 10, 12, 10);
 layout->setSpacing(10);
-nav->setSpacing(8);
+nav->setSpacing(6);
 for (auto* l : findChildren<QLayout*>()) {
   if (l == layout || l == nav) continue;
   l->setContentsMargins(12, 10, 12, 10);
