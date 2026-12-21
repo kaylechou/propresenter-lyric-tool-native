@@ -23,7 +23,7 @@
 | `ProPagesTool-1.2.0-beta.1-macos-universal.zip` | Mac universal（Intel+Apple Silicon） |
 | `ProPagesTool-1.2.0-beta.1-macos-universal.zip.sha256` | 上行校验 |
 
-可选一并传：`RELEASE_NOTES_1.2.0-beta.1.md`（含未签名打开方式），
+可选一并传：`release-notes/RELEASE_NOTES_1.2.0-beta.1.md`（含未签名打开方式），
 教会电脑下载时能直接看到放行步骤。
 
 ## 上传后

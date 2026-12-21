@@ -3,19 +3,19 @@
 把歌词整理、分页，导出 ProPresenter / PowerPoint 可用的文件。
 Qt 6 / C++17 原生桌面版，Windows + macOS，与 Electron 版功能对齐（基线 1.8.1）。
 
-> 主线说明：Qt 版为主要版本；此前 Electron/网页嵌入版仅作为功能补缺的对照参考仓库。软件显示名统一 Pro Pages tool，GitHub 仓库名 propresenter-lyric-tool-native 暂保留；待 Qt 版确定可用后仓库去掉 native、网页版仓库加「网页嵌入版」标识（改名时同步更新检查/反馈/Release 链接并核旧链接重定向，见 DECISIONS A14）。
+> 主线说明：Qt 版为主要版本；此前 Electron/网页嵌入版仅作为功能补缺的对照参考仓库。软件显示名统一 Pro Pages tool，GitHub 仓库名 propresenter-lyric-tool-native 暂保留；待 Qt 版确定可用后仓库去掉 native、网页版仓库加「网页嵌入版」标识（改名时同步更新检查/反馈/Release 链接并核旧链接重定向，见 docs/DECISIONS.md A14）。
 
 **当前版本：1.2.0-beta.2（Qt 原生版验收版，pre-release，真机验收后定正式版）**
 
 ## 下载
 
-在 [Releases](../../releases) 下载 1.2.0-beta.2 产物（每个产物附同名 `.sha256` 校验文件；file.pluwen.com 第 9 分享为镜像，由用户手动上传，清单见 [PLUWEN_UPLOAD_1.2.0-beta.2.md](PLUWEN_UPLOAD_1.2.0-beta.2.md)，本版发布时 pluwen 尚未同步）：
+在 [Releases](../../releases) 下载 1.2.0-beta.2 产物（每个产物附同名 `.sha256` 校验文件；file.pluwen.com 第 9 分享为镜像，由用户手动上传，清单见 [docs/PLUWEN_UPLOAD_1.2.0-beta.2.md](docs/PLUWEN_UPLOAD_1.2.0-beta.2.md)，本版发布时 pluwen 尚未同步）：
 
 - Windows 安装版：`ProPagesTool-1.2.0-beta.2-windows-x64.exe`（NSIS，未签名，SmartScreen 点「更多信息」→「仍要运行」）
 - Windows 便携版：`ProPagesTool-1.2.0-beta.2-windows-x64.zip`（解压即用，exe 与同目录文件不要拆开；首次运行同样 SmartScreen 放行一次）
 - macOS：`ProPagesTool-1.2.0-beta.2-macos-universal.zip`（Intel / Apple Silicon 通用；未签名，拖到「应用程序」后右键打开，提示已损坏在终端执行 `xattr -cr "/Applications/Pro Pages tool.app"` 后再右键打开）
 
-发版说明见 [RELEASE_NOTES_1.2.0-beta.2.md](RELEASE_NOTES_1.2.0-beta.2.md)（含未签名打开方式、已知未验证项与真机验收清单）。
+发版说明见 [docs/release-notes/RELEASE_NOTES_1.2.0-beta.2.md](docs/release-notes/RELEASE_NOTES_1.2.0-beta.2.md)（含未签名打开方式、已知未验证项与真机验收清单）。
 
 开发构建在 [Actions](../../actions) 的每次运行产物（artifact）里，保留 14 天。
 
@@ -48,8 +48,8 @@ Qt 6 / C++17 原生桌面版，Windows + macOS，与 Electron 版功能对齐（
 - **持久化**：设置/样式模板/歌库变更自动保存+关窗保存，窗口状态记忆、最近文件、拖放导入、查找替换；密钥不落盘。
 
 使用说明五语：[简体中文](USER_GUIDE.md) · [繁體中文](USER_GUIDE.zh-TW.md) · [English](USER_GUIDE.en.md) · [日本語](USER_GUIDE.ja.md) · [한국어](USER_GUIDE.ko.md)。
-版本历史见 [CHANGELOG.md](CHANGELOG.md)；用户决策清单见 [DECISIONS.md](DECISIONS.md)；
-真机验证包见 [VERIFY_PACKAGE.md](VERIFY_PACKAGE.md)；发版说明见 [RELEASE_NOTES_1.2.0-beta.2.md](RELEASE_NOTES_1.2.0-beta.2.md)。
+版本历史见 [CHANGELOG.md](CHANGELOG.md)；用户决策清单见 [docs/DECISIONS.md](docs/DECISIONS.md)；
+真机验证包见 [docs/VERIFY_PACKAGE.md](docs/VERIFY_PACKAGE.md)；发版说明见 [docs/release-notes/RELEASE_NOTES_1.2.0-beta.2.md](docs/release-notes/RELEASE_NOTES_1.2.0-beta.2.md)。
 
 ## 构建
 
@@ -61,7 +61,7 @@ cmake --build build --parallel
 ctest --test-dir build --output-on-failure
 ```
 
-无 Qt 时自动只编 core+tests 并警告。打包（Win NSIS+便携 zip / Mac .app zip）见 [PACKAGING.md](PACKAGING.md)。
+无 Qt 时自动只编 core+tests 并警告。打包（Win NSIS+便携 zip / Mac .app zip）见 [docs/PACKAGING.md](docs/PACKAGING.md)。
 
 ## 结构
 
@@ -70,7 +70,7 @@ ctest --test-dir build --output-on-failure
 - `tests/` 模块测试套件（`tests/CMakeLists.txt` 注册 21 个 `add_test`；发版前全量 ctest 21/21（2026-12-16 本机实跑）；ctest 标签按模块，补丁只跑相关套件）
 - `tools/` 导出回验与数据生成脚本
 - `samples/` 真机验证样件与清单
-- [ARCHITECTURE.md](ARCHITECTURE.md) 模块架构/补丁机制；[RELEASE_CHECKLIST.md](RELEASE_CHECKLIST.md) 发版清单
+- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) 模块架构/补丁机制；[docs/RELEASE_CHECKLIST.md](docs/RELEASE_CHECKLIST.md) 发版清单
 
 ## 边界
 

@@ -7,7 +7,7 @@ Electron 客户端解析器（`files/desktop-lyric-tool/app/index.html` 的
 `parseBaidu` / `looksBlocked`）实读的标记，以及各引擎结果页的已知
 DOM 结构（类名/层级）手工构造；标题、摘要、链接均为虚构示例
 （example 域名），不含真实歌词站内容。真实页面结构可能已变化，
-须联网实测后才能确认（见 ../../SEARCH_ALIGN.md 未核实项）。
+须联网实测后才能确认（见 ../../../docs/SEARCH_ALIGN.md 未核实项）。
 
 | 文件 | 构造依据 |
 |---|---|

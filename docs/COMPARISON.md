@@ -166,7 +166,7 @@
 |---|---|---|---|---|
 | Win NSIS+便携 | 安装包可选路径+便携 | 已写未真机验 | CI 双绿生成，安装/卸载/SmartScreen/图标待真机 | PACKAGING.md:170-172；RELEASE_CHECKLIST.md:44-47 |
 | Mac universal .app zip | arm64+x64 分包 | 已写未真机验 | universal 单包 CI 生成，真机启动/Gatekeeper/Intel 切片待验 | PACKAGING.md:173-175 |
-| 代码签名 | 未签名 | 已写未真机验 | 用户决定维持未签名不购证书；Win/Mac 首次打开放行法写清于发版说明/README/使用说明/关于 | DECISIONS A17；RELEASE_NOTES_1.0.0.md |
+| 代码签名 | 未签名 | 已写未真机验 | 用户决定维持未签名不购证书；Win/Mac 首次打开放行法写清于发版说明/README/使用说明/关于 | DECISIONS A17；release-notes/RELEASE_NOTES_1.0.0.md |
 | 应用图标 | LOGO 图标 | 已写未真机验 | ico/icns 接入 CI 编译，实际显示待真机 | PACKAGING.md:178-180 |
 | OCR 随包 | Electron 多引擎 | 已写未真机验 | tesseract 随包 CI 冒烟 HELLO；Paddle/云端为可选接入点、pdftoppm 随包布局与暂存脚本已备但三者均未随包分发；真实歌谱未验 | OCR_PACKAGING.md 多引擎/扫描 PDF 节 |
 | 分发渠道 | GitHub+pluwen 第9分享+TG | 部分 | 1.0.0 用户决定：GitHub Releases 为准+pluwen 第 9 分享用户手动上传（清单 PLUWEN_UPLOAD_1.0.0.md）+TG 每件一份只 push；更新检查只认 GitHub | DECISIONS A16 |

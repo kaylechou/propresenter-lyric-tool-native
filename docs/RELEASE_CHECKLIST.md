@@ -118,7 +118,7 @@
 - [x] 版本号单一来源：根 CMakeLists.txt 的 project VERSION。**已备**。
   现 0.1.0，README 记 0.1.0-dev。改版本只改那里。
 - [ ] 首发版本号定版：**待用户决定**。草稿提案 0.1.0 测试版
-  （pre-release），见 RELEASE_NOTES_0.1.0.md（草稿，未发布）；
+  （pre-release），见 release-notes/RELEASE_NOTES_0.1.0.md（草稿，未发布）；
   版本号方案（0.1.x 修复 / 0.2.0 功能 / 真机齐备再定 1.0.0）
   同在该草稿内，待用户确认。
 - [x] CHANGELOG 流程已定：条目开头标 [模块名]，写依据、改动文件、
@@ -155,7 +155,7 @@
 - [ ] 发版渠道与同步范围：**待用户决定**。
   Electron 版现行路线（GitHub + file.pluwen.com 第 9 分享 + TG）是否沿用，
   Qt 版未定。本清单不预设。
-- [x] 发版说明草稿已备：RELEASE_NOTES_0.1.0.md（[release-draft]
+- [x] 发版说明草稿已备：release-notes/RELEASE_NOTES_0.1.0.md（[release-draft]
   2026-12-16，未发布）。含产物命名、未签名打开说明（Win
   SmartScreen / Mac Gatekeeper + xattr）、已知未验证项等；
   注意草稿内「OCR 待 CI 验证」措辞已过时（CI 已双绿），发布前须更新。

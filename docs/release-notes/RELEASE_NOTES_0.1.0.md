@@ -69,9 +69,9 @@ ProPresenter 21.4.2 真实样件为准，不考虑 7.16。
 - **界面**：9 个模块、5 个界面主题、五语界面与五语使用说明
   （简体/繁体/English/日本語/한국어）。
 
-使用说明：[USER_GUIDE.md](USER_GUIDE.md)（简体）·
-[繁體中文](USER_GUIDE.zh-TW.md) · [English](USER_GUIDE.en.md) ·
-[日本語](USER_GUIDE.ja.md) · [한국어](USER_GUIDE.ko.md)。
+使用说明：[USER_GUIDE.md](../../USER_GUIDE.md)（简体）·
+[繁體中文](../../USER_GUIDE.zh-TW.md) · [English](../../USER_GUIDE.en.md) ·
+[日本語](../../USER_GUIDE.ja.md) · [한국어](../../USER_GUIDE.ko.md)。
 
 ## OCR 说明
 

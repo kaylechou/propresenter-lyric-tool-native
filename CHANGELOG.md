@@ -1,5 +1,8 @@
 # CHANGELOG
 
+## 未发布（文档整理）
+- [docs] 仓库根目录 MD 整理：根目录只留 README/CHANGELOG/USER_GUIDE 五语；RELEASE_NOTES_* 移入 docs/release-notes/，其余文档（ARCHITECTURE/COMPARISON/DECISIONS/REBUILD_PLAN/SEARCH_ALIGN/UI_ALIGN/PACKAGING/PLUWEN_UPLOAD_* 等）移入 docs/；README 与相关链接同步更新。
+
 ## 1.2.0-beta.2（2026-12-21，验收版 pre-release；真机反馈修复）
 - [export-pro/label对齐样件] 用户定对齐真实样件：slide action label 只在同 cue 有媒体时出现（歌名媒体优先、每页背景媒体其次，文本=媒体名、无颜色字段），歌词页不带段落名 label；段落分组由 Cue 名+CueGroup 名/色/快捷键承载，逐段色只进 CueGroup。样件实测 6 份：5 首仅歌名 cue 有媒体有 label，《读经》4 cue 全有媒体全有 label。
 - [app/图标] 真机反馈软件图标不对，LOGO 原图亦不对：重新设计三方案，用户选定方案 B（浅青液态玻璃分页叠页+大金音符+顶部小十字，源图 app/icons/source-icon-b.png 圆角外透明），PNG 16–1024/app.ico/app.icns 全尺寸重生成；窗口/任务栏图标此前从未设置，现 PNG 集经 Qt 资源嵌入、main.cpp setWindowIcon 全尺寸。exe/快捷方式/NSIS/Mac bundle 同源。

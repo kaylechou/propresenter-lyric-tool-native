@@ -22,9 +22,9 @@
 | A12 | 首发时机 | Phase 0–5 全部完成即发 0.1.0 pre-release（用户 2026-12-16 决定），真机项在说明中如实标待验。 |
 | A13 | 使用说明四语 | 已补齐：zh-TW/en/ja/ko 与 zh-CN 章节一一对应（各 18 标题/107 要点，机器翻译自查、未经母语校对），拆 USER_GUIDE.<lang>.md。 |
 | A14 | 仓库改名计划（后续） | Qt 版确定可用后：本仓库去掉 native（改名）、网页版仓库名后加「网页嵌入版」标识；现在不改名（2026-12-16 用户定）。改名时同步更新检查/反馈/Release 链接与 app 内仓库地址，并核对 GitHub 旧链接重定向。Qt 为主线，Electron/网页版仅作功能补缺参考。 |
-| A15 | 正式版本号 1.0.0 | 2026-12-17 用户决定升 1.0.0 正式版（取代 A11 的 D3 待定；0.1.x–0.4.0 pre-release 号段结束）。版本号单一来源根 CMakeLists.txt，关于/更新检查/产物名/Mac bundle 由此注入；发版说明 RELEASE_NOTES_1.0.0.md。真机未验项在说明中如实标，不因 1.0.0 假装已验。 |
+| A15 | 正式版本号 1.0.0 | 2026-12-17 用户决定升 1.0.0 正式版（取代 A11 的 D3 待定；0.1.x–0.4.0 pre-release 号段结束）。版本号单一来源根 CMakeLists.txt，关于/更新检查/产物名/Mac bundle 由此注入；发版说明 release-notes/RELEASE_NOTES_1.0.0.md。真机未验项在说明中如实标，不因 1.0.0 假装已验。 |
 | A16 | 分发渠道 | GitHub Releases 为准 + file.pluwen.com 第 9 分享镜像（用户手动上传，清单 PLUWEN_UPLOAD_1.0.0.md：先同步新包验过再删旧版，传完通知助手核对）+ TG 每件只发一份、只 push 不 dispatch。更新检查只认 GitHub，pluwen 只是下载镜像。原未决 3 关闭。 |
-| A17 | 未签名维持 | 不购证书（原未决 16 关闭）：Win SmartScreen「更多信息→仍要运行」、Mac 右键打开/提示已损坏 `xattr -cr` 后右键打开，写清在 RELEASE_NOTES_1.0.0.md、README、使用说明与关于对话框。 |
+| A17 | 未签名维持 | 不购证书（原未决 16 关闭）：Win SmartScreen「更多信息→仍要运行」、Mac 右键打开/提示已损坏 `xattr -cr` 后右键打开，写清在 release-notes/RELEASE_NOTES_1.0.0.md、README、使用说明与关于对话框。 |
 | A18 | 仓库改名后续 | 见 A14 并细化：Qt 版确定可用后本仓库去掉 native、网页版仓库名后加「网页嵌入版」标识；现在不改名。改名时同步：app 内更新检查/反馈/关于的仓库地址、README/说明链接、Release 链接，核对 GitHub 旧链接重定向是否覆盖 Releases 附件与 Issues；改名与发版不要同日做，先发版验稳再改名。 |
 | A19 | 1.0.0 功能补齐项 | 五语回退链复刻 Electron（请求语→en→zh-CN→key）、液态玻璃真模糊（QGraphicsBlurEffect+半透明 chrome 层）、.pro timeline/arrangement 写出与导入（实读 presentation.proto 与 21.4.2 样件字段）纳入 1.0.0。 |
 | A20 | 主线定位 | Qt 版为主要版本，Electron/网页嵌入版仅作功能补缺对照参考；软件显示名统一 Pro Pages tool，仓库名暂保留 native（改名见 A18）。 |
@@ -47,7 +47,7 @@
 ## 未决定（原 1/2/5 已于 2026-12-16 决定见 A11–A13；3/16 已于 2026-12-17 决定见 A16/A17；其余逐项拍板）
 
 ### 1. 首发版本号（已决定，见 A11）
-- 现状：代码版本 0.1.0、README 记 0.1.0-dev，未发版；RELEASE_NOTES_0.1.0.md 草稿提案 0.1.0 测试版（pre-release），含版本号方案（0.1.x 修复 / 0.2.0 功能 / 真机齐备再定 1.0.0）。
+- 现状：代码版本 0.1.0、README 记 0.1.0-dev，未发版；release-notes/RELEASE_NOTES_0.1.0.md 草稿提案 0.1.0 测试版（pre-release），含版本号方案（0.1.x 修复 / 0.2.0 功能 / 真机齐备再定 1.0.0）。
 - 选项：① 按草稿发 0.1.0 pre-release；② 直接 1.0.0；③ 沿用 Electron 版号线（如 1.9.0）与桌面版对齐。
 - 建议：①。真机（Win/Mac/ProPresenter/PowerPoint）全未验，1.0.0 信号过强；独立仓独立版号也便于更新检查区分。
 - 影响：版本号单一来源是根 CMakeLists.txt，改一处；决定后发版说明草稿、README 版本行、CHANGELOG 发版条目同步定版。

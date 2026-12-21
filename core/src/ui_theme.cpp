@@ -8,7 +8,7 @@ UiColor c(const char* hex, double alpha = 1.0) { return UiColor{hex, alpha}; }
 // 胶囊/按钮配套色按 index.html 基础规则 + 各主题覆盖合成，
 // chrome 参数按 index.html 基础液态玻璃层（blur16/saturate1.6/卡片72%）
 // 与 theme-glass.css 加强层（blur24/saturate1.8/底栏28/1.9/62%）抄录。
-// 核对明细见 qt-native/UI_ALIGN.md。
+// 核对明细见 qt-native/docs/UI_ALIGN.md。
 const std::vector<UiTheme>& builtinUiThemes() {
   static const std::vector<UiTheme> themes = {
 {"theme-vibrant", "活力粉青", c("#fbfcff"), c("#ffffff"), c("#f2f5ff"), c("#1d2438"), c("#667085"), c("#e3e8f5"), c("#ff4d8d"), c("#ffffff"), c("#ff4d8d"), c("#ffffff"), c("#ff4d8d"), c("#ffffff"), c("#f02e7a"), ChromeStyle{true, 16, 0.72, c("#ffffff", 0.85), 1.6, 0.72, 16, 1.6, 0.78, 0, 1.0, 0.92, c("#ffffff", 0.55), c("#000000", 0), c("#000000", 0)}, "vibrant", "Vibrant Pink & Cyan", "ビビッドピンク＆シアン", "비비드 핑크·시안", c("#f02e7a"), c("#ff4d8d"), c("#06b6d4"), c("#e0f7fb"), c("#475069"), c("#166534"), c("#b91c1c"), c("#92400e"), c("#c2185b"), c("#1d2438"), c("#fbfcff"), c("#1d2438"), c("#ffffff"), c("#16a34a"), c("#dc2626"), c("#a33d00"), c("#0b0b12"), c("#ffffff"), c("#ff4d8d"), c("#ffffff"), "0 1px 2px rgba(30,40,90,.06),0 10px 28px rgba(30,40,90,.08)", "", "linear-gradient(135deg,#ff4d8d,#7c5cff 60%,#06b6d4 130%)", "linear-gradient(135deg,#ff4d8d 0%,#7c5cff 55%,#06b6d4 130%)", "linear-gradient(135deg,#f02e7a 0%,#6d4dff 55%,#00a8c8 130%)", "linear-gradient(92deg,#ff4d8d 0%,#7c5cff 52%,#06b6d4 100%)", ""},
