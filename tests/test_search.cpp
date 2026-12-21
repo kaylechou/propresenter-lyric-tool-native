@@ -582,6 +582,7 @@ int main(int argc, char** argv) {
     CHECK(searchBlockedKind(K::Google, "accounts.google.com/signin") ==
           "login");
     CHECK(searchBlockedKind(K::Baidu, "百度安全验证") == "captcha");
+    CHECK(searchBlockedKind(K::Baidu, "<title>安全验证码-独立验证</title> seccaptcha") == "captcha");
     CHECK(searchBlockedKind(K::Bing, "challenge.aspx") == "captcha");
     CHECK(searchBlockedKind(K::DuckDuckGo, "anomaly") == "captcha");
     // 429/403/503 即拦截，哪怕页面带结果块；404 为 HttpError 不采信。

@@ -25,6 +25,7 @@
 #include "secret_store.hpp"
 #include "translate_client.hpp"
 #include <cmath>
+#include <tuple>
 
 namespace {
 // P0-C（2026-12-21 审计 G3/G5）：歌库/模板 JSON 损坏时先把原文件改名
@@ -332,6 +333,16 @@ bool MainWindow::saveSettingsNow() {
   st.setValue(QStringLiteral("tqQtUiTheme"), uiTheme_);
   st.setValue(QStringLiteral("tqQtThemeId"), themeId_);
   st.setValue(QStringLiteral("tqQtFontFamily"), fontFamily_);
+  {
+    QStringList manual;
+    if (manual_.font) manual << QStringLiteral("font");
+    if (manual_.color) manual << QStringLiteral("color");
+    if (manual_.bold) manual << QStringLiteral("bold");
+    if (manual_.italic) manual << QStringLiteral("italic");
+    if (manual_.align) manual << QStringLiteral("align");
+    if (manual_.lineHeight) manual << QStringLiteral("lineHeight");
+    st.setValue(QStringLiteral("tqQtManualStyleOverrides"), manual);
+  }
   st.setValue(QStringLiteral("tqQtZhBaseSize"), zhBaseSize_);
   st.setValue(QStringLiteral("tqQtToneOn"),
               toneCheck_ && toneCheck_->isChecked() ? "1" : "0");
@@ -756,6 +767,67 @@ bool MainWindow::loadSettingsNow() {
     if (!bgv.isEmpty() && QFile::exists(bgv))
       setPreviewBackgroundVideo(bgv);
   }
+  {
+    const QStringList manual =
+        st.value(QStringLiteral("tqQtManualStyleOverrides")).toStringList();
+    manual_.font = manual.contains(QStringLiteral("font"));
+    manual_.color = manual.contains(QStringLiteral("color"));
+    manual_.bold = manual.contains(QStringLiteral("bold"));
+    manual_.italic = manual.contains(QStringLiteral("italic"));
+    manual_.align = manual.contains(QStringLiteral("align"));
+    manual_.lineHeight = manual.contains(QStringLiteral("lineHeight"));
+    if (auto* combo = findChild<QComboBox*>(
+            QStringLiteral("nextLinePosCombo"))) {
+      QString pos = QStringLiteral("bottom");
+      if (auto* v = adv_.extra.find("tqQtNextLinePos");
+          v && v->isString())
+        pos = QString::fromUtf8(
+            lyriccore::normalizeNextLinePos(v->stringValue));
+      const int idx = combo->findData(pos);
+      if (idx >= 0) {
+        QSignalBlocker block(combo);
+        combo->setCurrentIndex(idx);
+      }
+    }
+    if (auto* check = findChild<QCheckBox*>(
+            QStringLiteral("nextLineCheck"))) {
+      QSignalBlocker block(check);
+      if (auto* v = adv_.extra.find("tqQtNextLine");
+          v && v->isBool())
+        check->setChecked(v->boolValue);
+    }
+  }
+  // B路真机审计：段落标签语言/背景/文字色载入后回填段落页控件
+  // （此前只恢复成员， combo/色值框/色块/预览色块仍是默认值，
+  // 界面与实际导出不一致，用户一改就覆盖恢复值）。
+  if (auto* combo = findChild<QComboBox*>(QStringLiteral("labelLangCombo"))) {
+    const int idx = combo->findData(labelLang_);
+    if (idx >= 0) {
+      QSignalBlocker block(combo);
+      combo->setCurrentIndex(idx);
+    }
+  }
+  for (const auto& [swatchName, hexName, value] :
+       {std::tuple{QStringLiteral("labelBgSwatch"),
+                   QStringLiteral("labelBgSwatchHexEdit"), labelBgHex_},
+        std::tuple{QStringLiteral("labelTextSwatch"),
+                   QStringLiteral("labelTextSwatchHexEdit"), labelTextHex_}}) {
+    if (auto* hex = findChild<QLineEdit*>(hexName)) {
+      QSignalBlocker block(hex);
+      hex->setText(value);
+      hex->setStyleSheet(QString());
+    }
+    if (auto* sw = findChild<QPushButton*>(swatchName)) {
+      const QColor c(value);
+      sw->setStyleSheet(
+          QStringLiteral("background:%1;border:1px solid #888;"
+                         "border-radius:6px;min-width:36px;max-width:36px;"
+                         "min-height:28px;max-height:28px")
+              .arg(c.isValid() ? c.name() : QStringLiteral("#ffffff")));
+    }
+  }
+  refreshSectionList();  // 标签预览色块按恢复值刷新
+  refreshFontPreview();
   refreshLibraryUi();
   refreshPreviewCanvas();
   // P0-C（审计 G8）：草稿保存接线——scheduleDraftSave 此前全仓零调用，

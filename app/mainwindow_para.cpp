@@ -227,6 +227,13 @@ auto* labelLayout = new QVBoxLayout(labelGroup);
 labelLayout->setSpacing(5);
 auto* chip = new QLabel(page);
 chip->setObjectName("labelPreviewChip");
+// B路真机审计：标签语言/颜色改动刷新预览时保留当前页，
+// 不跳回第一页（refreshPreview 固定回第 0 页）。
+auto refreshPreviewKeepPage = [this] {
+  const int keep = currentPreviewPage_;
+  refreshPreview();
+  if (keep > 0 && keep < (int)pages_.size()) selectPreviewPage(keep);
+};
 auto refreshChip = [this, chip] {
   const int r = sectionList_ ? sectionList_->currentRow() : -1;
   const std::string name =
@@ -254,12 +261,12 @@ auto refreshChip = [this, chip] {
   langCombo->setCurrentIndex(li >= 0 ? li : 0);
   langCombo->setMaximumWidth(200);
   connect(langCombo, &QComboBox::currentIndexChanged, this,
-          [this, langCombo, refreshChip](int i) {
+          [this, langCombo, refreshChip, refreshPreviewKeepPage](int i) {
             labelLang_ = langCombo->itemData(i).toString();
             refreshChip();
             refreshSectionList();
             refreshSplitPreview();
-            refreshPreview();
+            refreshPreviewKeepPage();
             scheduleAutoSave();
           });
   labRow->addWidget(langCombo);
@@ -279,7 +286,7 @@ auto refreshChip = [this, chip] {
     hex->setMaximumWidth(100);
     hex->setPlaceholderText(QStringLiteral("#rrggbb"));
     connect(b, &QPushButton::clicked, this,
-            [this, b, hex, target, refreshChip] {
+            [this, b, hex, target, refreshChip, refreshPreviewKeepPage] {
               const QColor picked =
                   QColorDialog::getColor(QColor(*target), this);
               if (!picked.isValid()) return;
@@ -289,11 +296,11 @@ auto refreshChip = [this, chip] {
               hex->setText(*target);
               hex->setStyleSheet(QString());
               refreshChip();
-              refreshPreview();
+              refreshPreviewKeepPage();
               scheduleAutoSave();
             });
     connect(hex, &QLineEdit::textChanged, this,
-            [this, b, hex, target, refreshChip](const QString& t) {
+            [this, b, hex, target, refreshChip, refreshPreviewKeepPage](const QString& t) {
               const QString v = t.trimmed();
               const QColor c(v);
               hex->setStyleSheet(
@@ -304,7 +311,7 @@ auto refreshChip = [this, chip] {
               *target = c.name();
               b->setStyleSheet(swatchStyle(*target));
               refreshChip();
-              refreshPreview();
+              refreshPreviewKeepPage();
               scheduleAutoSave();
             });
     labRow->addWidget(b);
@@ -417,12 +424,19 @@ QLineEdit* nxEditPtr = nullptr;
   nxRow->addWidget(nxPosLabel);
   auto* nxPos = new QComboBox(page);
   nxPos->setObjectName("nextLinePosCombo");
-  nxPos->addItem(QStringLiteral("页底"), QStringLiteral("bottom"));
-  nxPos->addItem(QStringLiteral("页顶"), QStringLiteral("top"));
+  nxPos->addItem(QStringLiteral("底部居中"), QStringLiteral("bottom"));
+  nxPos->addItem(QStringLiteral("顶部居中"), QStringLiteral("top"));
+  nxPos->addItem(QStringLiteral("左下"), QStringLiteral("bottom-left"));
+  nxPos->addItem(QStringLiteral("右下"), QStringLiteral("bottom-right"));
+  nxPos->addItem(QStringLiteral("左上"), QStringLiteral("top-left"));
+  nxPos->addItem(QStringLiteral("右上"), QStringLiteral("top-right"));
   if (auto* v = adv_.extra.find("tqQtNextLinePos");
-      v && v->isString() && v->stringValue == "top")
-    nxPos->setCurrentIndex(1);
-  nxPos->setMaximumWidth(120);
+      v && v->isString()) {
+    const int idx = nxPos->findData(QString::fromUtf8(
+        lyriccore::normalizeNextLinePos(v->stringValue)));
+    if (idx >= 0) nxPos->setCurrentIndex(idx);
+  }
+  nxPos->setMaximumWidth(170);
   connect(nxPos, &QComboBox::currentIndexChanged, this,
           [this, nxPos](int i) {
             adv_.extra.set(
@@ -454,6 +468,9 @@ connect(sectionList_, &QListWidget::currentRowChanged, this,
             nxEditPtr->setText(custom);
           }
           refreshChip();
+          // B路真机审计：禁用态即时跟随选择，不等 600ms 定时器
+          // （此前选段落后立刻点改名/上移，按钮仍禁用、点击无反应）。
+          refreshControlStates();
         });
 refreshChip();
 return page;

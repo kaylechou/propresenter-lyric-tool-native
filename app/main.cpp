@@ -2,6 +2,7 @@
 #include <QApplication>
 #include <QFileOpenEvent>
 #include <QGuiApplication>
+#include <QIcon>
 #include "mainwindow.hpp"
 
 // macOS 双击文件打开走 QFileOpenEvent（文件关联见 Info.plist）。
@@ -28,6 +29,11 @@ int main(int argc, char** argv) {
   QApplication::setOrganizationName(QStringLiteral("JK SPACE"));
   QApplication::setApplicationName(QStringLiteral("Pro Pages tool"));
   QApplication::setApplicationDisplayName(QStringLiteral("Pro Pages tool"));
+  // 窗口/任务栏图标：方案B图标全尺寸（资源嵌入，见 app/CMakeLists.txt）。
+  QIcon appIcon;
+  for (int size : {16, 32, 48, 64, 128, 256, 512})
+    appIcon.addFile(QStringLiteral(":/icons/app-%1.png").arg(size));
+  QApplication::setWindowIcon(appIcon);
   MainWindow win;
   app.window = &win;
   win.loadSettingsNow();  // 含画布记录：有记录不弹向导

@@ -47,6 +47,11 @@ struct RtfRun {
   std::optional<bool> italic;
   std::optional<double> size;
   std::optional<std::string> fontName;  // RTF 字体名（无空格口径同 style）
+  double offsetX = 0, offsetY = 0;      // 画布单位，右/下为正
+  std::optional<Rgb> strokeColor;
+  std::optional<double> strokeWidth;    // 画布单位
+  std::optional<double> charSpacing;    // 画布单位
+  std::optional<int> textTransform;
 };
 // RTF 生成唯一入口（RTF 三坑，AGENTS 2026-12-15）：
 // 1) 扩展色表三项依次文字色/描边色/背景透明，必须按元素真实色生成；

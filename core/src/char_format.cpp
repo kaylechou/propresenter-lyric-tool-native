@@ -26,6 +26,23 @@ bool applyToText(const std::string& text,
     if (fmt.colorHex) cur.colorHex = fmt.colorHex;
     if (fmt.bold) cur.bold = fmt.bold;
     if (fmt.italic) cur.italic = fmt.italic;
+    if (fmt.offsetX) cur.offsetX = fmt.offsetX;
+    if (fmt.offsetY) cur.offsetY = fmt.offsetY;
+    if (fmt.strokeColorHex) cur.strokeColorHex = fmt.strokeColorHex;
+    if (fmt.strokeWidth) cur.strokeWidth = fmt.strokeWidth;
+    if (fmt.shadowOn) cur.shadowOn = fmt.shadowOn;
+    if (fmt.shadowColorHex) cur.shadowColorHex = fmt.shadowColorHex;
+    if (fmt.shadowAngle) cur.shadowAngle = fmt.shadowAngle;
+    if (fmt.shadowOffset) cur.shadowOffset = fmt.shadowOffset;
+    if (fmt.shadowRadius) cur.shadowRadius = fmt.shadowRadius;
+    if (fmt.shadowOpacity) cur.shadowOpacity = fmt.shadowOpacity;
+    if (fmt.gradientOn) cur.gradientOn = fmt.gradientOn;
+    if (fmt.gradientFromHex) cur.gradientFromHex = fmt.gradientFromHex;
+    if (fmt.gradientToHex) cur.gradientToHex = fmt.gradientToHex;
+    if (fmt.gradientAngle) cur.gradientAngle = fmt.gradientAngle;
+    if (fmt.textTransform) cur.textTransform = fmt.textTransform;
+    if (fmt.charSpacing) cur.charSpacing = fmt.charSpacing;
+    if (fmt.lineHeight) cur.lineHeight = fmt.lineHeight;
     fmts[i] = cur;
   }
   return true;
@@ -74,7 +91,22 @@ std::vector<FormatRun> formatRuns(const Line& line) {
       if (!a) return true;
       return a->fontFamily == b->fontFamily && a->sizeScale == b->sizeScale &&
              a->colorHex == b->colorHex && a->bold == b->bold &&
-             a->italic == b->italic;
+             a->italic == b->italic && a->offsetX == b->offsetX &&
+             a->offsetY == b->offsetY &&
+             a->strokeColorHex == b->strokeColorHex &&
+             a->strokeWidth == b->strokeWidth && a->shadowOn == b->shadowOn &&
+             a->shadowColorHex == b->shadowColorHex &&
+             a->shadowAngle == b->shadowAngle &&
+             a->shadowOffset == b->shadowOffset &&
+             a->shadowRadius == b->shadowRadius &&
+             a->shadowOpacity == b->shadowOpacity &&
+             a->gradientOn == b->gradientOn &&
+             a->gradientFromHex == b->gradientFromHex &&
+             a->gradientToHex == b->gradientToHex &&
+             a->gradientAngle == b->gradientAngle &&
+             a->textTransform == b->textTransform &&
+             a->charSpacing == b->charSpacing &&
+             a->lineHeight == b->lineHeight;
     };
     if (!out.empty() && same(out.back().format, f)) out.back().text += ch;
     else out.push_back({ch, f});
@@ -96,6 +128,27 @@ std::vector<ResolvedRun> resolvedRuns(
       if (fr.format->colorHex) r.color = parseHexColor(*fr.format->colorHex);
       r.bold = fr.format->bold;
       r.italic = fr.format->italic;
+      r.offsetX = fr.format->offsetX.value_or(0);
+      r.offsetY = fr.format->offsetY.value_or(0);
+      if (fr.format->strokeColorHex)
+        r.strokeColor = parseHexColor(*fr.format->strokeColorHex);
+      r.strokeWidth = fr.format->strokeWidth;
+      r.shadowOn = fr.format->shadowOn;
+      if (fr.format->shadowColorHex)
+        r.shadowColor = parseHexColor(*fr.format->shadowColorHex);
+      r.shadowAngle = fr.format->shadowAngle;
+      r.shadowOffset = fr.format->shadowOffset;
+      r.shadowRadius = fr.format->shadowRadius;
+      r.shadowOpacity = fr.format->shadowOpacity;
+      r.gradientOn = fr.format->gradientOn;
+      if (fr.format->gradientFromHex)
+        r.gradientFrom = parseHexColor(*fr.format->gradientFromHex);
+      if (fr.format->gradientToHex)
+        r.gradientTo = parseHexColor(*fr.format->gradientToHex);
+      r.gradientAngle = fr.format->gradientAngle;
+      r.textTransform = fr.format->textTransform;
+      r.charSpacing = fr.format->charSpacing;
+      r.lineHeight = fr.format->lineHeight;
     }
     auto sameStyle = [](const ResolvedRun& a, const ResolvedRun& b) {
       auto sameColor = [](const std::optional<Rgb>& x,
@@ -105,7 +158,21 @@ std::vector<ResolvedRun> resolvedRuns(
       };
       return a.fontFamily == b.fontFamily && a.sizeScale == b.sizeScale &&
              sameColor(a.color, b.color) && a.bold == b.bold &&
-             a.italic == b.italic;
+             a.italic == b.italic && a.offsetX == b.offsetX &&
+             a.offsetY == b.offsetY &&
+             sameColor(a.strokeColor, b.strokeColor) &&
+             a.strokeWidth == b.strokeWidth && a.shadowOn == b.shadowOn &&
+             sameColor(a.shadowColor, b.shadowColor) &&
+             a.shadowAngle == b.shadowAngle &&
+             a.shadowOffset == b.shadowOffset &&
+             a.shadowRadius == b.shadowRadius &&
+             a.shadowOpacity == b.shadowOpacity &&
+             a.gradientOn == b.gradientOn &&
+             sameColor(a.gradientFrom, b.gradientFrom) &&
+             sameColor(a.gradientTo, b.gradientTo) &&
+             a.gradientAngle == b.gradientAngle &&
+             a.textTransform == b.textTransform &&
+             a.charSpacing == b.charSpacing && a.lineHeight == b.lineHeight;
     };
     if (!out.empty() && sameStyle(out.back(), r)) out.back().text += r.text;
     else out.push_back(r);

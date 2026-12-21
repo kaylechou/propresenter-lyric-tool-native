@@ -3,6 +3,9 @@
 namespace lyriccore {
 std::string exportTxt(const std::vector<Page>& pages,
                       const std::string& labelLang) {
+  // 无有效歌词页返回空串，调用方据此报错不写文件（不导出只有
+  // 歌名/段落名的空壳 txt）。
+  if (!hasExportableLyricPages(pages)) return "";
   std::string out; bool first = true;
   std::string prevSection;
   for (const auto& p : pages) {

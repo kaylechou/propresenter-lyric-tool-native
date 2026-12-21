@@ -20,10 +20,12 @@ std::vector<Page> paginate(const Song& song, const PaginateOptions& opt) {
       return out;
     };
     p.charFormats = {norm(song.title, song.titleCharFormats)};
+    p.sourceSections = {-1}; p.sourceLines = {0};
     if (!song.artist.empty()) {
       p.lines.push_back(song.artist);
       p.translations.push_back(song.artistTranslation);
       p.charFormats.push_back(norm(song.artist, song.artistCharFormats));
+      p.sourceSections.push_back(-1); p.sourceLines.push_back(1);
     }
     pages.push_back(p);
   }
@@ -35,16 +37,22 @@ std::vector<Page> paginate(const Song& song, const PaginateOptions& opt) {
     if (!cur.lines.empty()) pages.push_back(cur);
     cur = Page{}; chars = 0;
   };
-  for (const auto& sec : song.sections) {
+  for (size_t secIdx = 0; secIdx < song.sections.size(); ++secIdx) {
+    const auto& sec = song.sections[secIdx];
     if (!flow) flush();
     if (cur.lines.empty()) { cur.sectionName = sec.name; cur.format = sec.format; }
     // labelAsTag=false：段落名作正文首行（计入行数/字数）
     std::vector<Line> secLines = sec.lines;
+    std::vector<int> secLineIdx;
+    for (size_t li = 0; li < sec.lines.size(); ++li)
+      secLineIdx.push_back((int)li);
     if (!opt.labelAsTag && !sec.name.empty()) {
       Line lab; lab.text = sec.name;
       secLines.insert(secLines.begin(), lab);
+      secLineIdx.insert(secLineIdx.begin(), -1);
     }
-    for (const auto& ln : secLines) {
+    for (size_t linePos = 0; linePos < secLines.size(); ++linePos) {
+      const auto& ln = secLines[linePos];
       std::string t = trim(ln.text);
       if (t.empty()) continue;
       int c = static_cast<int>(charCount(t));
@@ -73,6 +81,9 @@ std::vector<Page> paginate(const Song& song, const PaginateOptions& opt) {
           fmts[i - b] = ln.charFormats[i];
       }
       cur.charFormats.push_back(fmts);
+      cur.sourceSections.push_back(secLineIdx[linePos] < 0 ? -2
+                                                            : (int)secIdx);
+      cur.sourceLines.push_back(secLineIdx[linePos]);
       chars += c;
     }
   }

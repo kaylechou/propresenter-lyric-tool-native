@@ -1,6 +1,7 @@
 #include "lyriccore/import.hpp"
 
 #include <algorithm>
+#include <chrono>
 #include <cctype>
 #include <cmath>
 #include <cstdio>
@@ -10,6 +11,7 @@
 #include <map>
 #include <utility>
 
+#include "lyriccore/extras040.hpp"  // zipRead（docx 解包）
 #include "lyriccore/json.hpp"
 #include "lyriccore/utf8.hpp"
 
@@ -23,6 +25,9 @@
 #include <windows.h>
 #include <io.h>
 #else
+#include <fcntl.h>
+#include <poll.h>
+#include <signal.h>
 #include <sys/wait.h>
 #include <unistd.h>
 #if defined(__unix__) || defined(__APPLE__)
@@ -159,6 +164,7 @@ const char* importSourceName(ImportSource s) {
     case ImportSource::Ass: return "ass";
     case ImportSource::ImageOcr: return "image-ocr";
     case ImportSource::Pdf: return "pdf";
+    case ImportSource::Docx: return "docx";
     default: return "unknown";
   }
 }
@@ -548,21 +554,6 @@ bool fileExists(const std::string& path) {
 #endif
   return static_cast<bool>(in);
 }
-std::string quoteArg(const std::string& arg, bool* ok) {
-#if defined(_WIN32)
-  if (arg.find('"') != std::string::npos) { *ok = false; return ""; }
-  return "\"" + arg + "\"";
-#else
-  (void)ok;
-  std::string out = "'";
-  for (char c : arg) {
-    if (c == '\'') out += "'\\''";
-    else out += c;
-  }
-  out += "'";
-  return out;
-#endif
-}
 }  // namespace
 
 namespace {
@@ -649,63 +640,335 @@ std::string normalizeSlashes(std::string v) {
   std::replace(v.begin(), v.end(), '\\', '/');
   return v;
 }
-// 审计 F19/F20：OCR 子进程超时（卡死不再永久挂起）。POSIX 用
-// coreutils timeout（存在才用，120s 上限、5s 后强杀，退出码 124）；
-// Windows 无等价保证，未做（如实标注，靠上层取消/关窗拦截兜底）。
-std::string ocrTimeoutPrefix() {
+}  // namespace
+
+// P1 OCR 子进程超时/取消（见 import.hpp）：不经 shell 直接启动，
+// 超时/取消杀整个进程组（POSIX）/Job 对象（Windows）并回收子进程，
+// 不留僵尸、不假死。stdout 上限 32MB，超限杀进程如实报错。
+CliProcessResult runCliProcess(const std::string& exe,
+                               const std::vector<std::string>& args,
+                               int timeoutMs,
+                               const CliCancelCheck& shouldCancel) {
+  CliProcessResult result;
+  if (exe.empty()) return result;
+  const int timeout = timeoutMs > 0 ? timeoutMs : kOcrCliTimeoutMs;
+  if (shouldCancel && shouldCancel()) {
+    result.cancelled = true;
+    return result;
+  }
+  const auto deadline = std::chrono::steady_clock::now() +
+                        std::chrono::milliseconds(timeout);
+  constexpr size_t kMaxOutputBytes = 32u * 1024u * 1024u;
 #if defined(_WIN32)
-  return "";
+  // Windows 命令行引号（MSVC 规则）：含空格/引号才加引号，反斜杠
+  // 在引号前翻倍、结尾反斜杠翻倍，避免路径被拆/转义吃掉。
+  auto quoteWinArg = [](const std::string& arg) {
+    if (!arg.empty() &&
+        arg.find_first_of(" \t\"") == std::string::npos)
+      return arg;
+    std::string out = "\"";
+    size_t backslashes = 0;
+    for (char c : arg) {
+      if (c == '\\') {
+        ++backslashes;
+        continue;
+      }
+      if (c == '"') out.append(backslashes * 2 + 1, '\\');
+      else out.append(backslashes, '\\');
+      backslashes = 0;
+      out += c;
+    }
+    out.append(backslashes * 2, '\\');
+    out += '"';
+    return out;
+  };
+  std::string cmdline = quoteWinArg(exe);
+  for (const std::string& a : args) cmdline += " " + quoteWinArg(a);
+  SECURITY_ATTRIBUTES sa{};
+  sa.nLength = sizeof(sa);
+  sa.bInheritHandle = TRUE;
+  HANDLE readPipe = nullptr, writePipe = nullptr;
+  if (!CreatePipe(&readPipe, &writePipe, &sa, 0)) return result;
+  SetHandleInformation(readPipe, HANDLE_FLAG_INHERIT, 0);
+  HANDLE nul = CreateFileW(L"NUL", GENERIC_READ | GENERIC_WRITE,
+                           FILE_SHARE_READ | FILE_SHARE_WRITE, &sa,
+                           OPEN_EXISTING, 0, nullptr);
+  STARTUPINFOW si{};
+  si.cb = sizeof(si);
+  si.dwFlags = STARTF_USESTDHANDLES;
+  si.hStdOutput = writePipe;
+  si.hStdError = nul;
+  si.hStdInput = nul;
+  PROCESS_INFORMATION pi{};
+  std::wstring cmdW = widePath(cmdline);
+  const BOOL created =
+      CreateProcessW(nullptr, cmdW.empty() ? nullptr : &cmdW[0], nullptr,
+                     nullptr, TRUE, CREATE_NO_WINDOW, nullptr, nullptr,
+                     &si, &pi);
+  CloseHandle(writePipe);
+  if (nul) CloseHandle(nul);
+  if (!created) {
+    CloseHandle(readPipe);
+    return result;
+  }
+  result.started = true;
+  // Job 对象：超时/取消时连同子孙进程一起杀（Paddle 可能派生子进程，
+  // 只 TerminateProcess 主进程会留下卡死的孙进程占文件/内存）。
+  HANDLE job = CreateJobObjectW(nullptr, nullptr);
+  if (job) {
+    JOBOBJECT_EXTENDED_LIMIT_INFORMATION info{};
+    info.BasicLimitInformation.LimitFlags =
+        JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+    SetInformationJobObject(job, JobObjectExtendedLimitInformation, &info,
+                            sizeof(info));
+    if (!AssignProcessToJobObject(job, pi.hProcess)) {
+      CloseHandle(job);
+      job = nullptr;
+    }
+  }
+  auto drainPipe = [&]() {
+    for (;;) {
+      DWORD avail = 0;
+      if (!PeekNamedPipe(readPipe, nullptr, 0, nullptr, &avail, nullptr) ||
+          avail == 0)
+        return;
+      char buf[4096];
+      DWORD want = avail < sizeof(buf) ? avail : (DWORD)sizeof(buf);
+      DWORD got = 0;
+      if (!ReadFile(readPipe, buf, want, &got, nullptr) || got == 0)
+        return;
+      if (result.output.size() + got > kMaxOutputBytes) {
+        result.outputTooLarge = true;
+        return;
+      }
+      result.output.append(buf, got);
+    }
+  };
+  bool killed = false;
+  for (;;) {
+    drainPipe();
+    if (result.outputTooLarge) break;
+    const DWORD wait = WaitForSingleObject(pi.hProcess, 20);
+    if (wait == WAIT_OBJECT_0) {
+      drainPipe();
+      break;
+    }
+    if (shouldCancel && shouldCancel()) {
+      result.cancelled = true;
+      break;
+    }
+    if (std::chrono::steady_clock::now() >= deadline) {
+      result.timedOut = true;
+      break;
+    }
+  }
+  if (result.timedOut || result.cancelled || result.outputTooLarge) {
+    killed = true;
+    if (job) TerminateJobObject(job, 124);
+    else TerminateProcess(pi.hProcess, 124);
+    WaitForSingleObject(pi.hProcess, 3000);
+  }
+  if (!killed) {
+    DWORD code = 0;
+    if (GetExitCodeProcess(pi.hProcess, &code))
+      result.exitCode = static_cast<int>(code);
+  }
+  CloseHandle(pi.hThread);
+  CloseHandle(pi.hProcess);
+  CloseHandle(readPipe);
+  if (job) CloseHandle(job);  // KILL_ON_JOB_CLOSE 清残留子孙进程
+  return result;
 #else
-  if (access("/usr/bin/timeout", X_OK) == 0) return "/usr/bin/timeout -k 5 120 ";
-  if (access("/bin/timeout", X_OK) == 0) return "/bin/timeout -k 5 120 ";
-  return "";
+  // argv 在 fork 前备好，子进程只做 dup2/exec，不分配内存。
+  std::vector<std::string> all;
+  all.reserve(args.size() + 1);
+  all.push_back(exe);
+  for (const std::string& a : args) all.push_back(a);
+  std::vector<char*> argv;
+  argv.reserve(all.size() + 1);
+  for (std::string& s : all) argv.push_back(s.data());
+  argv.push_back(nullptr);
+  int outPipe[2] = {-1, -1};
+  int errPipe[2] = {-1, -1};
+  if (pipe(outPipe) != 0) return result;
+  if (pipe(errPipe) != 0) {
+    close(outPipe[0]);
+    close(outPipe[1]);
+    return result;
+  }
+  // errPipe 写端 CLOEXEC：exec 成功自动关闭，父进程读到 EOF；
+  // exec 失败子进程把 errno 写回，父进程据此报「启动失败」而非
+  // 把 127 误报成引擎执行失败。
+  fcntl(errPipe[1], F_SETFD, FD_CLOEXEC);
+  const pid_t pid = fork();
+  if (pid < 0) {
+    close(outPipe[0]);
+    close(outPipe[1]);
+    close(errPipe[0]);
+    close(errPipe[1]);
+    return result;
+  }
+  if (pid == 0) {
+    setpgid(0, 0);  // 独立进程组，超时整组杀（含孙进程）
+    const int devNullIn = open("/dev/null", O_RDONLY);
+    const int devNullOut = open("/dev/null", O_WRONLY);
+    if (devNullIn >= 0) dup2(devNullIn, STDIN_FILENO);
+    dup2(outPipe[1], STDOUT_FILENO);
+    if (devNullOut >= 0) dup2(devNullOut, STDERR_FILENO);
+    close(outPipe[0]);
+    close(outPipe[1]);
+    close(errPipe[0]);
+    execvp(argv[0], argv.data());
+    const int e = errno;
+    const ssize_t ignored = write(errPipe[1], &e, sizeof(e));
+    (void)ignored;
+    _exit(127);
+  }
+  close(outPipe[1]);
+  close(errPipe[1]);
+  setpgid(pid, pid);  // 与子进程 setpgid 竞争，任一成功即可，忽略失败
+  int childErrno = 0;
+  {
+    char* dst = reinterpret_cast<char*>(&childErrno);
+    size_t got = 0;
+    while (got < sizeof(childErrno)) {
+      const ssize_t n = read(errPipe[0], dst + got, sizeof(childErrno) - got);
+      if (n <= 0) break;
+      got += static_cast<size_t>(n);
+    }
+    if (got < sizeof(childErrno)) childErrno = 0;
+  }
+  close(errPipe[0]);
+  if (childErrno != 0) {
+    int status = 0;
+    while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {
+    }
+    close(outPipe[0]);
+    return result;  // started=false
+  }
+  result.started = true;
+  const int flags = fcntl(outPipe[0], F_GETFL, 0);
+  if (flags >= 0) fcntl(outPipe[0], F_SETFL, flags | O_NONBLOCK);
+  auto drainPipe = [&]() {
+    for (;;) {
+      char buf[4096];
+      const ssize_t n = read(outPipe[0], buf, sizeof(buf));
+      if (n > 0) {
+        if (result.output.size() + static_cast<size_t>(n) >
+            kMaxOutputBytes) {
+          result.outputTooLarge = true;
+          return;
+        }
+        result.output.append(buf, static_cast<size_t>(n));
+        continue;
+      }
+      return;  // EAGAIN（暂无数据）或 EOF
+    }
+  };
+  auto killAndReap = [&]() {
+    kill(-pid, SIGTERM);
+    kill(pid, SIGTERM);
+    const auto graceEnd = std::chrono::steady_clock::now() +
+                          std::chrono::milliseconds(500);
+    int status = 0;
+    for (;;) {
+      drainPipe();
+      const pid_t w = waitpid(pid, &status, WNOHANG);
+      if (w == pid) return status;
+      if (std::chrono::steady_clock::now() >= graceEnd) break;
+      struct pollfd pfd {};
+      pfd.fd = outPipe[0];
+      pfd.events = POLLIN;
+      poll(&pfd, 1, 20);
+    }
+    kill(-pid, SIGKILL);
+    kill(pid, SIGKILL);
+    while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {
+    }
+    return status;
+  };
+  int status = 0;
+  bool exited = false;
+  for (;;) {
+    struct pollfd pfd {};
+    pfd.fd = outPipe[0];
+    pfd.events = POLLIN;
+    poll(&pfd, 1, 20);
+    drainPipe();
+    const pid_t w = waitpid(pid, &status, WNOHANG);
+    if (w == pid) {
+      exited = true;
+      drainPipe();
+      break;
+    }
+    if (result.outputTooLarge) break;
+    if (shouldCancel && shouldCancel()) {
+      result.cancelled = true;
+      break;
+    }
+    if (std::chrono::steady_clock::now() >= deadline) {
+      result.timedOut = true;
+      break;
+    }
+  }
+  if (!exited) status = killAndReap();
+  close(outPipe[0]);
+  if (!result.timedOut && !result.cancelled && !result.outputTooLarge &&
+      WIFEXITED(status))
+    result.exitCode = WEXITSTATUS(status);
+  return result;
 #endif
 }
-// 外部命令行引擎共用执行：拼引号、跑、收 stdout、判退出码。
+
+namespace {
+// 外部命令行引擎共用执行：统一走 runCliProcess（超时/取消杀进程），
+// 把结果翻成 OcrResult 文案。errorCode="timeout"/"cancelled" 供
+// FallbackOcrEngine 区分（取消不降级再跑一遍）。
 OcrResult runCliOcr(const std::string& exe,
                     const std::vector<std::string>& args,
-                    const std::string& engineLabel) {
+                    const std::string& engineLabel, int timeoutMs,
+                    const CliCancelCheck& cancelCheck,
+                    const std::string& failureHint = "") {
   OcrResult r;
-  bool ok = true;
-  std::string cmd = ocrTimeoutPrefix() + quoteArg(exe, &ok);
-  for (const std::string& a : args) cmd += " " + quoteArg(a, &ok);
-#if defined(_WIN32)
-  cmd += " 2>nul";
-#else
-  cmd += " 2>/dev/null";
-#endif
-  if (!ok) { r.error = "路径含不支持的字符，无法调用 OCR。"; return r; }
-#if defined(_WIN32)
-  FILE* pipe = _popen(cmd.c_str(), "r");
-#else
-  FILE* pipe = popen(cmd.c_str(), "r");
-#endif
-  if (!pipe) {
+  const CliProcessResult proc =
+      runCliProcess(exe, args, timeoutMs, cancelCheck);
+  if (proc.cancelled) {
+    r.error = engineLabel + " 识别已取消。";
+    r.errorCode = "cancelled";
+    return r;
+  }
+  if (proc.timedOut) {
+    const int effMs = timeoutMs > 0 ? timeoutMs : kOcrCliTimeoutMs;
+    std::string secs = std::to_string(effMs / 1000);
+    if (effMs % 1000 != 0) {
+      std::string frac = std::to_string(effMs % 1000 + 1000).substr(1);
+      while (!frac.empty() && frac.back() == '0') frac.pop_back();
+      secs += "." + frac;
+    }
+    r.error = engineLabel + " 识别超时（" + secs +
+              " 秒），已停止；可换小图或换引擎重试。";
+    r.errorCode = "timeout";
+    return r;
+  }
+  if (proc.outputTooLarge) {
+    r.error = std::string(ocrComponentLoadFailedNotice()) + "（" +
+              engineLabel + " 输出异常过大，已停止。）";
+    return r;
+  }
+  if (!proc.started) {
     r.error = std::string(ocrComponentLoadFailedNotice()) +
               "（启动 " + engineLabel + " 失败。）";
     return r;
   }
-  std::string out;
-  char buf[4096];
-  size_t n;
-  while ((n = std::fread(buf, 1, sizeof(buf), pipe)) > 0) out.append(buf, n);
-#if defined(_WIN32)
-  int exitCode = _pclose(pipe);
-#else
-  int status = pclose(pipe);
-  int exitCode = WIFEXITED(status) ? WEXITSTATUS(status) : -1;
-#endif
-  if (exitCode != 0) {
-    r.error = exitCode == 124
-        ? engineLabel + " 识别超时（120 秒），已停止；可换小图或换引擎重试。"
-        : std::string(ocrComponentLoadFailedNotice()) + "（" +
+  if (proc.exitCode != 0) {
+    r.error = std::string(ocrComponentLoadFailedNotice()) + "（" +
               engineLabel + " 执行失败，退出码 " +
-              std::to_string(exitCode) + "。）";
+              std::to_string(proc.exitCode) + "。" + failureHint + "）";
     return r;
   }
-  if (trim(out).empty()) { r.error = ocrNoTextNotice(); return r; }
+  if (trim(proc.output).empty()) { r.error = ocrNoTextNotice(); return r; }
   r.ok = true;
-  r.text = out;
+  r.text = proc.output;
   return r;
 }
 }  // namespace
@@ -974,7 +1237,7 @@ OcrResult PaddleCliOcrEngine::recognize(const std::string& imagePath) {
   r = runCliOcr(resolution_.exePath,
                 {"--image", imagePath, "--model-dir", resolution_.modelDir,
                  "--lang", languages_},
-                "增强识别（PaddleOCR）");
+                "增强识别（PaddleOCR）", timeoutMs_, cancelCheck_);
   if (r.ok) r.engineUsed = "paddle-cli";
   return r;
 }
@@ -1001,6 +1264,8 @@ OcrResult FallbackOcrEngine::recognize(const std::string& imagePath) {
   if (primary_ && primary_->available()) {
     OcrResult r = primary_->recognize(imagePath);
     if (r.ok) return r;
+    // 用户取消不降级：否则取消后兜底引擎又跑一遍，取消形同虚设。
+    if (r.errorCode == "cancelled") return r;
     primaryError = r.error;
   } else if (primary_) {
     primaryError = primary_->unavailableReason();
@@ -1031,15 +1296,20 @@ std::unique_ptr<OcrEngine> makeOcrEngine(const std::string& appDir,
                                          const OcrEngineConfig& config) {
   auto tesseract = std::make_unique<TesseractCliOcrEngine>(
       makeTesseractEngine(appDir, config.languages, config.tessdataDir));
+  tesseract->setTimeoutMs(config.timeoutMs);
+  tesseract->setCancelCheck(config.cancelCheck);
   if (config.kind == OcrEngineKind::Tesseract) return tesseract;
   std::unique_ptr<OcrEngine> primary;
   if (config.kind == OcrEngineKind::Paddle) {
     const char* pathEnv = std::getenv("PATH");
-    primary = std::make_unique<PaddleCliOcrEngine>(
+    auto paddle = std::make_unique<PaddleCliOcrEngine>(
         resolvePaddleOcr(appDir, pathEnv ? pathEnv : "",
                          currentOcrPlatform(), config.paddleExe,
                          config.paddleModelDir),
         config.languages);
+    paddle->setTimeoutMs(config.timeoutMs);
+    paddle->setCancelCheck(config.cancelCheck);
+    primary = std::move(paddle);
   } else {
     CloudOcrConfig cloud = config.cloud;
     if (cloud.languages.empty()) cloud.languages = config.languages;
@@ -1863,49 +2133,20 @@ OcrResult TesseractCliOcrEngine::recognize(const std::string& imagePath) {
       return r;
     }
   }
-  bool ok = true;
-  std::string cmd = ocrTimeoutPrefix() + quoteArg(exe, &ok) + " " +
-                    quoteArg(imagePath, &ok) +
-                    " stdout -l " + languages_ + " --psm 6";
-  if (!tessdataDir_.empty())
-    cmd += " --tessdata-dir " + quoteArg(tessdataDir_, &ok);
-#if defined(_WIN32)
-  cmd += " 2>nul";
-#else
-  cmd += " 2>/dev/null";
-#endif
-  if (!ok) { r.error = "路径含不支持的字符，无法调用 OCR。"; return r; }
-#if defined(_WIN32)
-  FILE* pipe = _popen(cmd.c_str(), "r");
-#else
-  FILE* pipe = popen(cmd.c_str(), "r");
-#endif
-  if (!pipe) { r.error = "启动 OCR 引擎失败。"; return r; }
-  std::string out;
-  char buf[4096];
-  size_t n;
-  while ((n = std::fread(buf, 1, sizeof(buf), pipe)) > 0) out.append(buf, n);
-#if defined(_WIN32)
-  int status = _pclose(pipe);
-  int exitCode = status;
-#else
-  int status = pclose(pipe);
-  int exitCode = WIFEXITED(status) ? WEXITSTATUS(status) : -1;
-#endif
-  if (exitCode != 0) {
-    // 系统 PATH 引擎语言包未预检，缺包多半在这里暴露；文案仍 Electron 打头。
-    r.error = std::string(ocrComponentLoadFailedNotice()) +
-              "（OCR 引擎执行失败，退出码 " + std::to_string(exitCode) +
-              "，请确认图片格式与语言包 " + languages_ + " 已安装。）";
-    return r;
+  // 统一走 runCliProcess：Windows 亦有超时/取消杀进程（此前 _popen
+  // 无超时，tesseract 卡死永久挂起）。参数直传不经 shell，路径含
+  // 空格/引号不再需要拼引号。
+  std::vector<std::string> args = {imagePath, "stdout", "-l", languages_,
+                                   "--psm", "6"};
+  if (!tessdataDir_.empty()) {
+    args.push_back("--tessdata-dir");
+    args.push_back(tessdataDir_);
   }
-  if (trim(out).empty()) {
-    r.error = ocrNoTextNotice();
-    return r;
-  }
-  r.ok = true;
-  r.text = out;
-  r.engineUsed = "tesseract-cli";
+  // 系统 PATH 引擎语言包未预检，缺包多半在执行失败暴露；文案
+  // Electron 打头 + 语言包提示（failureHint）。
+  r = runCliOcr(exe, args, "OCR 引擎", timeoutMs_, cancelCheck_,
+                "请确认图片格式与语言包 " + languages_ + " 已安装。");
+  if (r.ok) r.engineUsed = "tesseract-cli";
   return r;
 }
 
@@ -3067,6 +3308,121 @@ FileImportResult importPdfFile(const std::string& path, const ImportOptions& opt
   return importPdfBytes(bytes, opt);
 }
 
+
+// ---------------- docx 导入（A路审计：此前 .docx 被当纯文本解码，
+// 必然失败或乱码；现解 zip 抽 word/document.xml 段落文本）----------------
+namespace {
+std::string xmlUnescape(const std::string& in) {
+  std::string out;
+  for (size_t i = 0; i < in.size();) {
+    if (in[i] == '&') {
+      size_t semi = in.find(';', i);
+      if (semi != std::string::npos && semi - i <= 10) {
+        std::string ent = in.substr(i + 1, semi - i - 1);
+        if (ent == "amp") { out += '&'; i = semi + 1; continue; }
+        if (ent == "lt") { out += '<'; i = semi + 1; continue; }
+        if (ent == "gt") { out += '>'; i = semi + 1; continue; }
+        if (ent == "quot") { out += '"'; i = semi + 1; continue; }
+        if (ent == "apos") { out += '\''; i = semi + 1; continue; }
+        if (!ent.empty() && ent[0] == '#') {
+          long cp = std::strtol(ent.c_str() + 1, nullptr,
+                                ent.size() > 1 && (ent[1] == 'x' || ent[1] == 'X')
+                                    ? 16 : 10);
+          if (cp > 0 && cp < 0x110000) {
+            // UTF-8 编码
+            if (cp < 0x80) out += static_cast<char>(cp);
+            else if (cp < 0x800) {
+              out += static_cast<char>(0xC0 | (cp >> 6));
+              out += static_cast<char>(0x80 | (cp & 0x3F));
+            } else if (cp < 0x10000) {
+              out += static_cast<char>(0xE0 | (cp >> 12));
+              out += static_cast<char>(0x80 | ((cp >> 6) & 0x3F));
+              out += static_cast<char>(0x80 | (cp & 0x3F));
+            } else {
+              out += static_cast<char>(0xF0 | (cp >> 18));
+              out += static_cast<char>(0x80 | ((cp >> 12) & 0x3F));
+              out += static_cast<char>(0x80 | ((cp >> 6) & 0x3F));
+              out += static_cast<char>(0x80 | (cp & 0x3F));
+            }
+            i = semi + 1;
+            continue;
+          }
+        }
+      }
+    }
+    out += in[i++];
+  }
+  return out;
+}
+}  // namespace
+
+FileImportResult importDocxBytes(const std::vector<uint8_t>& bytes,
+                                 const ImportOptions& opt) {
+  FileImportResult r;
+  r.source = ImportSource::Docx;
+  std::vector<ZipReadEntry> entries;
+  std::string zipErr;
+  if (!zipRead(bytes, &entries, &zipErr)) {
+    r.error = "无法读取 Word 文档（.docx 解包失败：" + zipErr +
+              "），请在 Word 里另存为 .txt 后再导入。";
+    return r;
+  }
+  std::string xml;
+  for (const auto& e : entries)
+    if (e.name == "word/document.xml")
+      xml.assign(e.data.begin(), e.data.end());
+  if (xml.empty()) {
+    r.error = "这不是有效的 Word 文档（缺 word/document.xml），"
+              "请另存为 .txt 后再导入。";
+    return r;
+  }
+  // 段落 <w:p> 一行，段内 <w:t> 文本拼接，<w:br/>/<w:tab/> 断行/空格。
+  std::vector<std::string> lines;
+  size_t pos = 0;
+  while (pos < xml.size()) {
+    size_t pOpen = xml.find("<w:p", pos);
+    if (pOpen == std::string::npos) break;
+    // <w:p> 或 <w:p ...>（排除 <w:pPr> 等）
+    char after = pOpen + 4 < xml.size() ? xml[pOpen + 4] : '\0';
+    if (after != '>' && after != ' ' && after != '\t' && after != '/') {
+      pos = pOpen + 4;
+      continue;
+    }
+    size_t pEnd = xml.find("</w:p>", pOpen);
+    if (pEnd == std::string::npos) break;
+    std::string para = xml.substr(pOpen, pEnd - pOpen);
+    std::string line;
+    size_t q = 0;
+    while (q < para.size()) {
+      size_t tOpen = para.find("<w:t", q);
+      size_t br = para.find("<w:br", q);
+      size_t tab = para.find("<w:tab", q);
+      size_t next = std::min({tOpen, br, tab});
+      if (next == std::string::npos) break;
+      if (next == br) { line += '\n'; q = br + 5; continue; }
+      if (next == tab) { line += ' '; q = tab + 6; continue; }
+      char tAfter = tOpen + 4 < para.size() ? para[tOpen + 4] : '\0';
+      if (tAfter != '>' && tAfter != ' ') { q = tOpen + 4; continue; }
+      size_t gt = para.find('>', tOpen);
+      if (gt == std::string::npos) break;
+      if (gt > tOpen && para[gt - 1] == '/') { q = gt + 1; continue; }
+      size_t tEnd = para.find("</w:t>", gt);
+      if (tEnd == std::string::npos) break;
+      line += xmlUnescape(para.substr(gt + 1, tEnd - gt - 1));
+      q = tEnd + 6;
+    }
+    lines.push_back(line);
+    pos = pEnd + 6;
+  }
+  std::string text;
+  for (size_t i = 0; i < lines.size(); ++i) {
+    if (i) text += '\n';
+    text += lines[i];
+  }
+  r = finishImport(text, ImportSource::Docx, opt, /*defaultSheet=*/false);
+  return r;
+}
+
 // ---------------- 统一入口 ----------------
 FileImportResult importFile(const std::string& path, const ImportOptions& opt,
                         OcrEngine* ocrEngine) {
@@ -3084,6 +3440,7 @@ FileImportResult importFile(const std::string& path, const ImportOptions& opt,
     return r;
   }
   std::string ext = extensionOf(path);
+  if (ext == "docx") return importDocxBytes(bytes, opt);
   if (ext == "pdf" || startsWithBytes(bytes, "%PDF-"))
     return importPdfBytes(bytes, opt);
   static const char* kImageExts[] = {"png", "jpg", "jpeg", "bmp",

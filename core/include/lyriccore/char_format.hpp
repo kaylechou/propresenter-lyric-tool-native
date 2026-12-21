@@ -31,8 +31,25 @@ struct ResolvedRun {
   std::optional<Rgb> color;
   std::optional<bool> bold;
   std::optional<bool> italic;
+  double offsetX = 0, offsetY = 0;
+  std::optional<Rgb> strokeColor;
+  std::optional<double> strokeWidth;
+  std::optional<bool> shadowOn;
+  std::optional<Rgb> shadowColor;
+  std::optional<double> shadowAngle, shadowOffset, shadowRadius,
+      shadowOpacity;
+  std::optional<bool> gradientOn;
+  std::optional<Rgb> gradientFrom, gradientTo;
+  std::optional<double> gradientAngle;
+  std::optional<int> textTransform;
+  std::optional<double> charSpacing, lineHeight;
   bool plain() const {
-    return !fontFamily && sizeScale == 1.0 && !color && !bold && !italic;
+    return !fontFamily && sizeScale == 1.0 && !color && !bold && !italic &&
+           offsetX == 0 && offsetY == 0 && !strokeColor && !strokeWidth &&
+           !shadowOn && !shadowColor && !shadowAngle && !shadowOffset &&
+           !shadowRadius && !shadowOpacity && !gradientOn && !gradientFrom &&
+           !gradientTo && !gradientAngle && !textTransform && !charSpacing &&
+           !lineHeight;
   }
 };
 std::vector<ResolvedRun> resolvedRuns(

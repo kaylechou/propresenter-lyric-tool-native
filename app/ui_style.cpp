@@ -15,6 +15,9 @@
 //    活力粉青胶囊 3.14/青端 2.43、冰蓝/玻璃弱化字 4.47/4.31）；
 // 3) 深色液态玻璃档（审计 B29/G34）：数据在本层，见 ui_style.hpp。
 // 歌词内容区（预览列表/幻灯）恒 slideBg/slideInk 纯色，不带玻璃。
+// 勾选对勾/单选圆点图在静态库 qrc 里，全局初始化防链接器丢弃
+// （Q_INIT_RESOURCE 必须在全局作用域，命名空间内符号名对不上）。
+static void initUiIcons() { Q_INIT_RESOURCE(ui_icons); }
 namespace uistyle {
 namespace {
 QString rgba(const QColor& c, double alpha) {
@@ -237,6 +240,7 @@ const lyriccore::UiTheme& resolveUiTheme(const std::string& id) {
 }
 
 QString styleSheetForTheme(const lyriccore::UiTheme& t) {
+  initUiIcons();
   // 批4集成性能：纯函数按主题 id 缓存生成串（主题切换只剩
   // setStyleSheet 全树 repolish 本身成本，生成段不再重复算
   // 渐变解析/AA 校正）。主题数据为静态表，id 唯一。
@@ -396,14 +400,26 @@ QString styleSheetForTheme(const lyriccore::UiTheme& t) {
       "QLabel#fontHint{color:@muted@}"
       "QLabel#statusLabel{color:@muted@;padding:2px 6px}"
       "QLabel{color:@text@}"
-      // 复选/单选指示：圆角玻璃框，选中胶囊配套底
-      "QCheckBox,QRadioButton{spacing:6px;padding:4px 2px;color:@text@}"
-      "QCheckBox::indicator,QRadioButton::indicator{width:16px;height:16px;"
-      "border:1px solid @btnBorder@;border-radius:5px;"
+      // 复选/单选指示（真机 2026-12-21：勾选状态看不清）：
+      // 加大到 20px、2px 明显边框；勾选为强调色实底 + 粗白对勾图
+      // （此前只换底色无对勾，自定义 indicator 吞掉原生勾），
+      // 单选勾选为强调色底 + 白圆点；悬停/焦点边框变强调色。
+      "QCheckBox,QRadioButton{spacing:8px;padding:5px 2px;color:@text@}"
+      "QCheckBox::indicator,QRadioButton::indicator{width:20px;height:20px;"
+      "border:2px solid @muted@;border-radius:5px;"
       "background:@inputBg@}"
-      "QRadioButton::indicator{border-radius:8px}"
-      "QCheckBox::indicator:checked,QRadioButton::indicator:checked{"
-      "background:@capsuleBg@;border:1px solid transparent}"
+      "QRadioButton::indicator{border-radius:10px}"
+      "QCheckBox::indicator:hover,QRadioButton::indicator:hover,"
+      "QCheckBox::indicator:focus,QRadioButton::indicator:focus{"
+      "border:2px solid @accentStrong@}"
+      "QCheckBox::indicator:checked{background:@accentStrong@;"
+      "border:2px solid @accentStrong@;"
+      "image:url(:/ui/check-white.png)}"
+      "QRadioButton::indicator:checked{background:@accentStrong@;"
+      "border:2px solid @accentStrong@;"
+      "image:url(:/ui/dot-white.png)}"
+      "QCheckBox::indicator:disabled,QRadioButton::indicator:disabled{"
+      "border:2px solid @btnBorder@;background:@hoverBg@}"
       "QCheckBox[class=\"pill\"]::indicator{width:0;height:0;background:transparent;border:none}"
       "QSpinBox::up-button,QDoubleSpinBox::up-button{width:18px}"
       "QSpinBox::down-button,QDoubleSpinBox::down-button{width:18px}"
@@ -417,6 +433,21 @@ QString styleSheetForTheme(const lyriccore::UiTheme& t) {
       "border:1px solid @cardBorder@;border-radius:10px;padding:4px;"
       "selection-background-color:@selectedBg@;"
       "selection-color:@onAccent@}"
+      // 下拉弹出层滚动条（真机 2026-12-21：字体下拉无可见拖拉条）：
+      // 比全局细滚动条更宽、轨道有底、滑块用强调色不透明，
+      // 长列表（字体数百项）一眼可见可拖。
+      "QComboBox QAbstractItemView QScrollBar:vertical{"
+      "background:@hoverBg@;width:14px;margin:2px;border-radius:7px}"
+      "QComboBox QAbstractItemView QScrollBar::handle:vertical{"
+      "background:@accentStrong@;border-radius:6px;min-height:36px}"
+      "QComboBox QAbstractItemView QScrollBar::handle:vertical:hover{"
+      "background:@scrollHandleHover@}"
+      "QComboBox QAbstractItemView QScrollBar::add-line:vertical,"
+      "QComboBox QAbstractItemView QScrollBar::sub-line:vertical{"
+      "width:0;height:0}"
+      "QComboBox QAbstractItemView QScrollBar::add-page:vertical,"
+      "QComboBox QAbstractItemView QScrollBar::sub-page:vertical{"
+      "background:transparent}"
       "QLineEdit:focus,QPlainTextEdit:focus,QTextEdit:focus,"
       "QComboBox:focus,QSpinBox:focus,QDoubleSpinBox:focus{"
       "border:1px solid @accentStrong@}"

@@ -42,6 +42,7 @@ struct TextStyle {
   // 照对照版 keep_gradient 时 RTF 文字色用基准色/白色的口径），
   // 粗体/斜体/字号/字体仍逐 run 生效。
   std::vector<ResolvedRun> charRuns;
+  double canvasScale = 1.0;
 };
 std::string stripSpaces(const std::string& v) {
   std::string o;
@@ -167,6 +168,15 @@ Bytes textMsg(const TextStyle& st, const std::string& text, double boxW,
       run.bold = r.bold; run.italic = r.italic;
       if (r.sizeScale != 1.0) run.size = st.fontSize * r.sizeScale;
       if (r.fontFamily) run.fontName = stripSpaces(*r.fontFamily);
+      run.offsetX = r.offsetX * st.canvasScale;
+      run.offsetY = r.offsetY * st.canvasScale;
+      run.strokeColor = r.strokeColor;
+      if (r.strokeWidth)
+        run.strokeWidth = *r.strokeWidth * st.fontSize / 100.0;
+      if (r.charSpacing) run.charSpacing = *r.charSpacing * st.canvasScale;
+      run.textTransform = r.textTransform;
+      if (r.gradientOn && *r.gradientOn && r.gradientFrom)
+        run.color = r.gradientFrom;
       runs.push_back(run);
     }
     rtf = makeRtfRuns(runs, rs);
@@ -671,8 +681,12 @@ void appendPinyin(std::vector<Bytes>& elements, UuidSource& ids,
     if (!chars[i].py.empty()) {
       double ps = linePs;
       if (ps <= 0) ps = 0.1;  // degenerate guard; formula itself has no floor
+      const double offX = i < fmts.size() && fmts[i] && fmts[i]->offsetX
+                              ? *fmts[i]->offsetX * s : 0;
+      const double offY = i < fmts.size() && fmts[i] && fmts[i]->offsetY
+                              ? *fmts[i]->offsetY * s : 0;
       elements.push_back(textElement(ids, "Pinyin", chars[i].py,
-        cx - pad, y, cellW[i] + 2 * pad, pinSize * kPinBoxRatio,
+        cx - pad + offX, y + offY, cellW[i] + 2 * pad, pinSize * kPinBoxRatio,
         latinStyle(ps, Rgb{1.0, 0.835, 0.31}, Rgb{0.25, 0.16, 0}, s, 34.0)));
     }
     cx += cellW[i];
@@ -682,6 +696,8 @@ void appendPinyin(std::vector<Bytes>& elements, UuidSource& ids,
 
 std::vector<uint8_t> exportPro(const Song& song, const std::vector<Page>& pages,
                                const ProOptions& opt, const std::vector<std::string>& uuids) {
+  // 无有效歌词页返回空，调用方报错不写文件（不生成只有歌名页的 .pro）。
+  if (!hasExportableLyricPages(pages)) return {};
   UuidSource ids{uuids};
   const double s = opt.canvasH / kCanvasBaseH;
   const double marginX = 70.0 * s + opt.marginL * s;
@@ -872,6 +888,8 @@ std::vector<uint8_t> exportPro(const Song& song, const std::vector<Page>& pages,
       zh.strokeW = eff.strokeWidthAt720 * zhActual / 100.0;
       zh.kerning = opt.charSpacing * s;
       zh.textTransform = opt.textTransform;
+      double lineOffX = 0, lineOffY = 0;
+      zh.canvasScale = s;
       // 逐字/逐句格式贯通：整行同值（逐句，或逐字恰好全行一致）折叠
       // 进元素级样式（字体/字号/粗斜/纯色与 RTF 同值，不留元素与 RTF
       // 字号不一致）；多段则 charRuns 进 RTF 多段 + original_font 分段。
@@ -889,6 +907,32 @@ std::vector<uint8_t> exportPro(const Song& song, const std::vector<Page>& pages,
           if (r.bold) zh.bold = *r.bold;
           if (r.italic) zh.italic = *r.italic;
           if (r.color && !zh.gradient) zh.color = *r.color;
+          lineOffX = r.offsetX * s; lineOffY = r.offsetY * s;
+          if (r.strokeColor) zh.strokeColor = *r.strokeColor;
+          if (r.strokeWidth) zh.strokeW = *r.strokeWidth * zhActual / 100.0;
+          if (r.charSpacing) zh.kerning = *r.charSpacing * s;
+          if (r.lineHeight) zh.lineHeight = *r.lineHeight;
+          if (r.textTransform) {
+            zh.textTransform = *r.textTransform;
+            zh.capitalization = *r.textTransform == 1 ? 1 : 0;
+          }
+          if (r.gradientOn) {
+            if (*r.gradientOn && r.gradientFrom && r.gradientTo) {
+              TextGradient g; g.start = *r.gradientFrom; g.end = *r.gradientTo;
+              g.angle = r.gradientAngle.value_or(315); zh.gradient = g;
+            } else if (!*r.gradientOn) zh.gradient.reset();
+          }
+          if (r.shadowOn) {
+            if (*r.shadowOn) {
+              TextShadow sh;
+              sh.angle = r.shadowAngle.value_or(315);
+              sh.offset = r.shadowOffset.value_or(5) * s;
+              sh.radius = r.shadowRadius.value_or(5) * s;
+              sh.opacity = r.shadowOpacity.value_or(0.75);
+              sh.color = r.shadowColor.value_or(Rgb{0,0,0});
+              zh.shadow = sh; zh.shadowOff = false;
+            } else { zh.shadow.reset(); zh.shadowOff = true; }
+          }
         } else if (runs.size() > 1) {
           zh.charRuns = runs;
         }
@@ -901,7 +945,8 @@ std::vector<uint8_t> exportPro(const Song& song, const std::vector<Page>& pages,
           wordScroller.repeatDistance = 0.0520833;
         }
         int revealCount = (opt.revealMode == "line" && i == 0) ? n : 0;
-        elements.push_back(textElement(ids, "Lyrics", ln, marginX, y, boxW,
+        elements.push_back(textElement(ids, "Lyrics", ln,
+                                       marginX + lineOffX, y + lineOffY, boxW,
                                        m.zhBoxHeight, zh, &wordScroller,
                                        revealCount));
       }
@@ -945,12 +990,12 @@ std::vector<uint8_t> exportPro(const Song& song, const std::vector<Page>& pages,
         }
         nx.bold = false; nx.italic = eff.italic;
         nx.strokeColor = eff.strokeColor; nx.strokeW = 1.5 * s;
-        nx.align = opt.align; nx.shadowOff = true;
-        const double nxY = opt.nextLinePos == "top"
-                               ? 34.0 * s + opt.marginT * s
-                               : opt.canvasH - 84.0 * s - opt.marginB * s;
-        elements.push_back(textElement(ids, "NextLine", nxText, marginX,
-                                       nxY, boxW, 50.0 * s, nx));
+        const auto nxPlace = nextLinePlacement(
+            opt.nextLinePos, opt.canvasW, opt.canvasH, opt.marginL,
+            opt.marginT, opt.marginR, opt.marginB);
+        nx.align = nxPlace.align; nx.shadowOff = true;
+        elements.push_back(textElement(ids, "NextLine", nxText, nxPlace.x,
+                                       nxPlace.y, nxPlace.w, 50.0 * s, nx));
       }
     }
     // Slide {1 elements, 5 background_color, 6 size, 7 uuid}
@@ -966,24 +1011,18 @@ std::vector<uint8_t> exportPro(const Song& song, const std::vector<Page>& pages,
                                            eff.transitionDuration));
     Bytes actSlide; lenField(actSlide, 2, presSlide);
     // Action {1 uuid, 3 label (title+media only), 6 isEnabled, 9 type=11, 23 slide}
-    // Label lives on the SLIDE action (sample-verified), text = media name.
+    // 对齐真实样件（2026-12-21 用户定）：slide action 的 label 只在
+    // 歌名页挂媒体的 cue 上出现，文本 = 媒体名、无颜色字段；歌词页
+    // slide action 不带段落名 label。段落分组仍由 Cue 名（字段 2）与
+    // CueGroup（名/分组色/快捷键）承载，逐段色只进 CueGroup。
     const bool attachMedia = page.isTitlePage && opt.media.has_value();
     Bytes act; lenField(act, 1, uuidMsg(ids.next()));
-    {
-      std::string groupName = page.isTitlePage ? "歌名"
-          : (page.sectionName.empty()
-                 ? "歌词"
-                 : localizedSectionLabel(page.sectionName, opt.labelLang));
-      Bytes label; strField(label, 2, attachMedia
-          ? mediaDisplayName(*opt.media) : groupName);
-      // 审计 F02：用户逐段色以原文段落名为键，标签语言切换后
-      // 本地化名查不到——原文名与本地化名双查（原文优先）。
-      auto lcIt = opt.labelColors.find(
-          page.isTitlePage ? groupName : page.sectionName);
-      if (lcIt == opt.labelColors.end())
-        lcIt = opt.labelColors.find(groupName);
-      if (lcIt != opt.labelColors.end())
-        lenField(label, 3, colorMsg(lcIt->second, 1.0));
+    // 同 cue 有媒体才有 label（样件《读经》4 cue 全有媒体全有 label）：
+    // 歌名媒体优先，其次每页背景媒体；无媒体歌词页不带。
+    if (attachMedia || opt.backgroundMedia) {
+      Bytes label;
+      strField(label, 2, mediaDisplayName(
+          attachMedia ? *opt.media : *opt.backgroundMedia));
       lenField(act, 3, label);
     }
     varField(act, 6, 1); varField(act, 9, 11); lenField(act, 23, actSlide);

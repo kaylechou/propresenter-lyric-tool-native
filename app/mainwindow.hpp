@@ -92,6 +92,21 @@ class MainWindow : public QMainWindow {
   QString previewFitText() const;
   bool exportProThemeTo(const QString& dirPath);  // 各页分别文件（主题页用）
   void setThemeId(const QString& id);
+  struct ManualStyleOverrides {
+    bool font = false, color = false, bold = false, italic = false;
+    bool align = false, lineHeight = false;
+    bool any() const { return font || color || bold || italic || align ||
+                              lineHeight; }
+  };
+  ManualStyleOverrides manualStyleOverrides() const { return manual_; }
+  QString textColorHex() const { return textColorHex_; }
+  // 分页预览点选编辑：line/char 为当前页行/码点；wholeLine=true 逐句。
+  bool selectPreviewText(int lineIdx, int charIdx, bool wholeLine = false);
+  bool applyPreviewTextEdit(const QString& text,
+                            const lyriccore::CharFormat& fmt,
+                            bool wholeLine);
+  bool clearPreviewTextFormat(bool wholeLine);
+  QString previewSelectionText() const;
   void setDecorationKind(int kind);  // 0无 1横线 2竖线 3四角 4边框
   int decorationKind() const { return static_cast<int>(decoration_); }
   QString themeId() const { return themeId_; }
@@ -354,7 +369,8 @@ class MainWindow : public QMainWindow {
     return static_cast<int>(feedbackIssues_.size());
   }
   QStringList feedbackReceipts() const;
-  void recordFeedbackReceipt(const QString& title);
+  // submitted=true 为 Worker 已提交成功回执；false 为 Issues 预填待确认
+  void recordFeedbackReceipt(const QString& title, bool submitted = false);
   // OCR 多引擎（默认快速 tesseract；Paddle/云端可选，找不到明确降级）
   // 设置键：tqQtOcrEngine/tqQtOcrLanguages/tqQtPaddleExe/
   // tqQtPaddleModelDir/tqQtCloudOcrProvider，云端端点/模型/密钥按提供方
@@ -819,7 +835,14 @@ class MainWindow : public QMainWindow {
   // 逐键 secret_store 迁移，失败键保留原文件并在状态栏点名）。
   void migratePlaintextSecrets(const QString& iniPath);
   lyriccore::Settings adv_;  // 高级设置（67 字段口径，预设共用）
-  bool fontPageTouched_ = false;  // 字体页改动后优先于主题
+  ManualStyleOverrides manual_;  // 逐字段手选覆盖主题（beta.2）
+  int previewSelLine_ = -1, previewSelChar_ = -1;
+  bool previewSelWholeLine_ = false;
+  void markManualStyle(const QString& field);
+  QString manualStyleSummary() const;
+  void fillManualPreviewOpt(PreviewCanvas::Options& opt) const;
+  void refreshPreviewEditPanel();
+  bool syncSongTextToInput();
   std::map<int, QString> pageThemes_;  // 页序->主题 id（逐页主题）
   std::vector<lyriccore::ThemeStyle> importedThemes_;
   QString previewBgVideoPath_;
@@ -859,6 +882,11 @@ class MainWindow : public QMainWindow {
     QString previewBgPath;        // pptx 背景图
     QString previewBgVideoPath;   // pro 背景视频引用
     std::vector<lyriccore::ThemeStyle> importedThemes;
+    ManualStyleOverrides manual;
+    QString fontFamily, textColorHex;
+    bool bold = true, italic = false;
+    int align = 2;
+    double lineHeight = 1.0;
   };
   AdvExportSnapshot advExportSnapshot() const;
   static const lyriccore::ThemeStyle* resolveThemeIn(
@@ -868,9 +896,9 @@ class MainWindow : public QMainWindow {
       lyriccore::ProOptions& opt,
       const std::map<int, QString>& pageThemes,
       const std::vector<lyriccore::Page>& labelPages,
-      const AdvExportSnapshot& snap);
+      const AdvExportSnapshot& snap, bool applyManual = true);
   static void applyAdvToPptxOptionsFor(
       lyriccore::PptxOptions& opt,
       const std::map<int, QString>& pageThemes,
-      const AdvExportSnapshot& snap);
+      const AdvExportSnapshot& snap, bool applyManual = true);
 };

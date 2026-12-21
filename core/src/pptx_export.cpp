@@ -101,6 +101,15 @@ struct Shape {
     double size = 0;                       // 画布单位字号（已乘 sizeScale）
     bool bold = true, italic = false;
     std::optional<std::string> font;       // typeface；空用 options 字体
+    double offsetX = 0, offsetY = 0;
+    std::optional<std::string> stroke;
+    std::optional<double> strokePt;
+    std::optional<TextShadow> shadow;
+    bool shadowOff = false;
+    std::optional<std::pair<std::string,std::string>> gradient;
+    bool gradientOff = false;
+    std::optional<int> textTransform;
+    std::optional<double> charSpacing;
   };
   std::vector<Run> runs;
   std::string prst = "rect";       // prstGeom（形状）
@@ -133,10 +142,15 @@ Shape zhShape(const PptxOptions& opt, const std::string& name,
 // run 带覆盖。pptx 无渐变字段，逐字颜色照常生效（.pro 渐变让位
 // 口径见 pro_export）。
 void addRuns(Shape& sh, const std::string& text, const CharFormats& fmts,
-             double baseSize) {
+             double baseSize, double canvasScale = 1.0) {
   if (fmts.empty()) return;
   auto runs = resolvedRuns(text, fmts);
   if (runs.size() == 1 && runs[0].plain()) return;
+  if (runs.size() == 1) {
+    sh.x += runs[0].offsetX * canvasScale;
+    sh.y += runs[0].offsetY * canvasScale;
+    if (runs[0].lineHeight) sh.lineHeight = *runs[0].lineHeight;
+  }
   for (const auto& r : runs) {
     Shape::Run run;
     run.text = r.text;
@@ -145,6 +159,22 @@ void addRuns(Shape& sh, const std::string& text, const CharFormats& fmts,
     run.bold = r.bold.value_or(sh.bold);
     run.italic = r.italic.value_or(sh.italic);
     run.font = r.fontFamily;
+    run.offsetX = r.offsetX * canvasScale;
+    run.offsetY = r.offsetY * canvasScale;
+    if (r.strokeColor) run.stroke = rgbToHex(*r.strokeColor);
+    if (r.strokeWidth) run.strokePt = *r.strokeWidth * run.size / 100.0 * 0.75;
+    if (r.shadowOn && *r.shadowOn) {
+      TextShadow shd; shd.angle = r.shadowAngle.value_or(315);
+      shd.offset = r.shadowOffset.value_or(5) * 0.75;
+      shd.radius = r.shadowRadius.value_or(5) * 0.75;
+      shd.opacity = r.shadowOpacity.value_or(0.75);
+      shd.color = r.shadowColor.value_or(Rgb{0,0,0}); run.shadow = shd;
+    } else if (r.shadowOn) run.shadowOff = true;
+    if (r.gradientOn && *r.gradientOn && r.gradientFrom && r.gradientTo)
+      run.gradient = {rgbToHex(*r.gradientFrom), rgbToHex(*r.gradientTo)};
+    else if (r.gradientOn) run.gradientOff = true;
+    run.textTransform = r.textTransform;
+    run.charSpacing = r.charSpacing;
     sh.runs.push_back(run);
   }
 }
@@ -213,34 +243,52 @@ std::string shapeXml(const Ctx& ctx, const Shape& sh, int id) {
   o += "\"";
   if (run.bold) o += " b=\"1\"";
   if (run.italic) o += " i=\"1\"";
-  if (ctx.opt.charSpacing != 0 && (sh.name == "Lyrics" || sh.name == "Title"))
-    o += " spc=\"" + std::to_string(std::llround(ctx.opt.charSpacing * 100)) + "\"";
+  {
+    const double spc = run.charSpacing.value_or(ctx.opt.charSpacing) +
+                       (sh.runs.size() > 1 ? run.offsetX / ctx.s : 0);
+    if (spc != 0 && (sh.name == "Lyrics" || sh.name == "Title"))
+      o += " spc=\"" + std::to_string(std::llround(spc * 100)) + "\"";
+  }
+  if (sh.runs.size() > 1 && run.offsetY != 0 && run.size > 0)
+    o += " baseline=\"" +
+         std::to_string(std::llround(-run.offsetY / run.size * 100000.0)) +
+         "\"";
   // 审计 F13：大小写只作用歌词/歌名（同 .pro），拼音/英文/歌手/
   // 标签/下一句不套；2=全小写、3=首字母大写为真文本变换（下方），
   // 不再用 cap=small 冒充小写、3 不再无映射。
   const bool capScope = sh.name == "Lyrics" || sh.name == "Title";
-  if (capScope && ctx.opt.textTransform == 1) o += " cap=\"all\"";
+  const int transform = run.textTransform.value_or(ctx.opt.textTransform);
+  if (capScope && transform == 1) o += " cap=\"all\"";
   o += " dirty=\"0\">";
-  double runStrokePt = sh.size > 0 ? sh.strokePt * run.size / sh.size
-                                   : sh.strokePt;
-  if (!sh.stroke.empty() && runStrokePt > 0) {
+  double runStrokePt = run.strokePt.value_or(
+      sh.size > 0 ? sh.strokePt * run.size / sh.size : sh.strokePt);
+  const std::string runStroke = run.stroke.value_or(sh.stroke);
+  if (!runStroke.empty() && runStrokePt > 0) {
     o += "<a:ln w=\"" + std::to_string(std::llround(runStrokePt * 12700.0)) +
-         "\"><a:solidFill><a:srgbClr val=\"" + sh.stroke + "\"/></a:solidFill></a:ln>";
+         "\"><a:solidFill><a:srgbClr val=\"" + runStroke + "\"/></a:solidFill></a:ln>";
   }
-  if (ctx.opt.gradient && (sh.name == "Lyrics" || sh.name == "Title"))
+  if ((run.gradient || (ctx.opt.gradient && !run.gradientOff)) &&
+      (sh.name == "Lyrics" || sh.name == "Title")) {
+    const std::string g0 = run.gradient ? run.gradient->first
+                                        : rgbToHex(ctx.opt.gradient->start);
+    const std::string g1 = run.gradient ? run.gradient->second
+                                        : rgbToHex(ctx.opt.gradient->end);
     o += "<a:gradFill rotWithShape=\"1\"><a:gsLst>"
-         "<a:gs pos=\"0\"><a:srgbClr val=\"" + rgbToHex(ctx.opt.gradient->start) + "\"/></a:gs>"
-         "<a:gs pos=\"100000\"><a:srgbClr val=\"" + rgbToHex(ctx.opt.gradient->end) + "\"/></a:gs>"
+         "<a:gs pos=\"0\"><a:srgbClr val=\"" + g0 + "\"/></a:gs>"
+         "<a:gs pos=\"100000\"><a:srgbClr val=\"" + g1 + "\"/></a:gs>"
          "</a:gsLst><a:lin ang=\"" +
-         std::to_string(std::llround(ctx.opt.gradient->angle * 60000.0)) +
+         std::to_string(std::llround(
+             (ctx.opt.gradient ? ctx.opt.gradient->angle : 315) * 60000.0)) +
          "\" scaled=\"1\"/></a:gradFill>";
+  }
   else
     o += "<a:solidFill><a:srgbClr val=\"" + run.color + "\"/></a:solidFill>";
-  if (sh.shadow) {
+  if (run.shadow || (sh.shadow && !run.shadowOff)) {
+    const TextShadow& runShadow = run.shadow ? *run.shadow : *sh.shadow;
     // outerShdw 照 Electron ebRunXml：blurRad/dist 为 pt*12700 EMU，
     // dir 为角度*60000，alpha 为 opacity*100000；子元素顺序 ln->solidFill
     // ->effectLst->latin 符合 CT_TextCharacterProperties 序列。
-    const TextShadow& s = *sh.shadow;
+    const TextShadow& s = runShadow;
     double angle = std::fmod(s.angle, 360.0);
     if (angle < 0) angle += 360.0;
     o += "<a:effectLst><a:outerShdw blurRad=\"" +
@@ -254,10 +302,10 @@ std::string shapeXml(const Ctx& ctx, const Shape& sh, int id) {
   }
   std::string font = esc(run.font.value_or(ctx.opt.fontName));
   std::string runText = run.text;
-  if (capScope && ctx.opt.textTransform == 2) {
+  if (capScope && transform == 2) {
     for (char& c : runText)
       if (c >= 'A' && c <= 'Z') c = char(c - 'A' + 'a');
-  } else if (capScope && ctx.opt.textTransform == 3) {
+  } else if (capScope && transform == 3) {
     bool wordStart = true;
     for (char& c : runText) {
       if (c >= 'a' && c <= 'z' && wordStart) c = char(c - 'a' + 'A');
@@ -335,8 +383,13 @@ void addPinyinLayer(const Ctx& ctx, std::vector<Shape>& shapes, const std::strin
     double cw = cwOf(i);
     if (!chars[i].py.empty()) {
       double ps = linePs;
+      const double offX = i < fmts.size() && fmts[i] && fmts[i]->offsetX
+                              ? *fmts[i]->offsetX * ctx.s : 0;
+      const double offY = i < fmts.size() && fmts[i] && fmts[i]->offsetY
+                              ? *fmts[i]->offsetY * ctx.s : 0;
       shapes.push_back({"Pinyin", chars[i].py, "FFD54F", "402900",
-                        cx + inset, y, cw - 2 * inset, boxH(pin, kPinBoxRatio), ps,
+                        cx + inset + offX, y + offY, cw - 2 * inset,
+                        boxH(pin, kPinBoxRatio), ps,
                         true, "ctr", 0.75, false, 1.0, std::nullopt, false, {}});
     }
     cx += cw;
@@ -450,7 +503,7 @@ PageLayout layoutTitlePage(const Ctx& ctx, const Song& song, const Page& page,
   if (pin > 0) { addPinyinLayer(ctx, out.shapes, title, y, z, pin, titleFmts); y += boxH(pin, kPinBoxRatio) + gapAfterPinyinForZh(z); }
   Shape titleShape = zhShape(ctx.opt, "Title", title, x, y, boxW,
                              boxH(z * effTitle, kZhBoxRatio), z);
-  addRuns(titleShape, title, titleFmts, z);  // 歌名逐字多 run
+  addRuns(titleShape, title, titleFmts, z, ctx.s);  // 歌名逐字多 run
   out.shapes.push_back(titleShape);
   y += boxH(z * effTitle, kZhBoxRatio);
   if (e > 0) {
@@ -468,7 +521,7 @@ PageLayout layoutTitlePage(const Ctx& ctx, const Song& song, const Page& page,
                                 boxH(art * effArtist, kZhBoxRatio), art);
     artistShape.color = "D9D9D9"; artistShape.bold = false;
     artistShape.strokePt = ctx.opt.strokeWidthPt * 2.0 / 3.0;
-    addRuns(artistShape, artist, artistFmts, art);  // 歌手逐字多 run
+    addRuns(artistShape, artist, artistFmts, art, ctx.s);  // 歌手逐字多 run
     out.shapes.push_back(artistShape);
     y += boxH(art * effArtist, kZhBoxRatio);
   }
@@ -481,7 +534,7 @@ PageLayout layoutTitlePage(const Ctx& ctx, const Song& song, const Page& page,
     Shape extraShape = zhShape(ctx.opt, "TitleExtra", page.lines[li], x, y,
                                boxW, boxH(extra, kZhBoxRatio), extra);
     extraShape.color = "D9D9D9"; extraShape.bold = false;
-    addRuns(extraShape, page.lines[li], formatsAt(page, li), extra);
+    addRuns(extraShape, page.lines[li], formatsAt(page, li), extra, ctx.s);
     out.shapes.push_back(extraShape);
     y += boxH(extra, kZhBoxRatio);
   }
@@ -565,7 +618,7 @@ PageLayout layoutLyricPage(const Ctx& ctx, const Song& song, const Page& page,
     Shape zhSh = zhShape(ctx.opt, "Lyrics", line, x, y, boxW,
                          boxH(zh * effScale, kZhBoxRatio), zhActual);
     // 逐字/逐句多 run（addRuns）；框高已含最大倍率（见 total）。
-    addRuns(zhSh, line, fmts, zhActual);
+    addRuns(zhSh, line, fmts, zhActual, s);
     if (page.format.customized) {
       zhSh.align = page.format.alignment == 0 ? "l"
                    : page.format.alignment == 1 ? "r" : "ctr";
@@ -771,20 +824,10 @@ std::string nowUtc() {
 
 std::vector<uint8_t> exportPptx(const Song& song, const std::vector<Page>& pagesIn,
                                 const PptxOptions& opt) {
+  // 无有效歌词页返回空，调用方报错不写文件。此前 pages 为空时自造
+  // 歌名/空白页保证至少一页，空歌词也会导出成功——已取消该兜底。
+  if (!hasExportableLyricPages(pagesIn)) return {};
   std::vector<Page> pages = pagesIn;
-  if (pages.empty()) {
-    Page p;
-    if (!song.title.empty()) {
-      p.isTitlePage = true;
-      p.lines = {song.title};
-      p.charFormats = {song.titleCharFormats};
-      if (!song.artist.empty()) {
-        p.lines.push_back(song.artist);
-        p.charFormats.push_back(song.artistCharFormats);
-      }
-    }
-    pages.push_back(p);
-  }
   const int nSlides = static_cast<int>(pages.size());
   const long long slideW = 12192000;  // 13.333 inch * 914400
   const long long slideH = std::llround(slideW * opt.canvasH / opt.canvasW);
@@ -898,14 +941,15 @@ std::vector<uint8_t> exportPptx(const Song& song, const std::vector<Page>& pages
           dim.r *= 0.75; dim.g *= 0.75; dim.b *= 0.75;
         }
         nx.color = rgbToHex(dim); nx.stroke = rgbToHex(pctx.opt.strokeColor);
-        nx.x = 70 * ctx.s;
-        nx.y = opt.nextLinePos == "top"
-                   ? 34 * ctx.s + opt.marginT * ctx.s
-                   : opt.canvasH - 84 * ctx.s - opt.marginB * ctx.s;
-        nx.w = opt.canvasW - 140 * ctx.s;
+        const auto nxPlace = nextLinePlacement(
+            opt.nextLinePos, opt.canvasW, opt.canvasH, opt.marginL,
+            opt.marginT, opt.marginR, opt.marginB);
+        nx.x = nxPlace.x;
+        nx.y = nxPlace.y;
+        nx.w = nxPlace.w;
         nx.h = boxH(opt.nextLineSize * ctx.s, 1.16);
         nx.size = opt.nextLineSize * ctx.s; nx.bold = false;
-        nx.align = alignCode(opt.align); nx.strokePt = 0.75;
+        nx.align = alignCode(nxPlace.align); nx.strokePt = 0.75;
         lay.shapes.push_back(nx);
       }
     }

@@ -68,7 +68,7 @@ std::string makeRtfRuns(const std::vector<RtfRun>& runsIn, const RtfStyle& st) {
     return (int)fonts.size() - 1;
   };
   struct Resolved { const RtfRun* run; int cf; int font; bool bold; bool italic;
-                    double size; };
+                    double size; int strokeCf; };
   std::vector<Resolved> resolved;
   for (const auto& r : runs) {
     Resolved x;
@@ -78,6 +78,8 @@ std::string makeRtfRuns(const std::vector<RtfRun>& runsIn, const RtfStyle& st) {
     x.bold = r.bold.value_or(st.bold);
     x.italic = r.italic.value_or(st.italic);
     x.size = r.size.value_or(st.size);
+    x.strokeCf = r.strokeColor && !sameColor(*r.strokeColor, st.strokeColor)
+                     ? colorIndex(*r.strokeColor) : 2;
     resolved.push_back(x);
   }
   std::string o = "{\\rtf0\\ansi\\ansicpg1252{\\fonttbl";
@@ -114,9 +116,10 @@ std::string makeRtfRuns(const std::vector<RtfRun>& runsIn, const RtfStyle& st) {
   o += "\\strokec2\\nosupersub\\ulc0\\highlight3\\cb3";
   o += " ";  // 分隔空格：防首词被吃（RTF 三坑之二）
   // 当前状态 = 头部基准控制字；逐 run 只写变化项。
-  int curCf = 1, curFont = 0;
+  int curCf = 1, curFont = 0, curStrokeCf = 2;
   bool curBold = st.bold, curItalic = st.italic;
-  double curSize = st.size;
+  double curSize = st.size, curOffsetY = 0, curSpacing = st.kerning;
+  int curTransform = 0;
   for (const auto& x : resolved) {
     std::string ctrl;
     if (x.font != curFont) ctrl += "\\f" + std::to_string(x.font);
@@ -130,13 +133,37 @@ std::string makeRtfRuns(const std::vector<RtfRun>& runsIn, const RtfStyle& st) {
       ctrl += "\\strokewidth" + std::to_string((long)(sw * 20)) + "\\strokec2";
     }
     if (x.cf != curCf) ctrl += "\\cf" + std::to_string(x.cf);
+    if (x.run->strokeWidth) {
+      ctrl += "\\strokewidth" +
+              std::to_string((long)(*x.run->strokeWidth * 20));
+    }
+    if (x.strokeCf != curStrokeCf)
+      ctrl += "\\strokec" + std::to_string(x.strokeCf);
+    const double spacing = x.run->charSpacing.value_or(st.kerning) +
+                           x.run->offsetX;
+    if (spacing != curSpacing) {
+      ctrl += "\\expnd" + std::to_string((long)(spacing * 4)) +
+              "\\expndtw" + std::to_string((long)(spacing * 20));
+    }
+    if (x.run->offsetY != curOffsetY) {
+      // RTF \up/\dn 单位 half-point；画布单位近似 pt（720 高口径）。
+      const long hp = std::lround(std::abs(x.run->offsetY) * 2);
+      ctrl += x.run->offsetY > 0 ? "\\dn" + std::to_string(hp)
+                                 : "\\up" + std::to_string(hp);
+      if (hp == 0) ctrl += "\\nosupersub";
+    }
+    const int transform = x.run->textTransform.value_or(0);
+    if (transform != curTransform)
+      ctrl += transform == 1 ? "\\caps" : "\\caps0";
     o += ctrl;
     // 控制字以字母结尾（\b/\i）时补分隔空格，否则与紧跟的英文首词
     // 粘连成未知控制字、首词被吃（与 \cb3 分隔空格同一坑）。
     if (!ctrl.empty() && ctrl.back() >= 'a' && ctrl.back() <= 'z') o += " ";
     o += esc(x.run->text);
     curCf = x.cf; curFont = x.font; curBold = x.bold;
-    curItalic = x.italic; curSize = x.size;
+    curItalic = x.italic; curSize = x.size; curStrokeCf = x.strokeCf;
+    curOffsetY = x.run->offsetY; curSpacing = spacing;
+    curTransform = transform;
   }
   o += "}";
   return o;

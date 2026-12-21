@@ -50,6 +50,7 @@ enum class ImportSource {
   Ass,        // .ass/.ssa
   ImageOcr,   // 图片经 OCR
   Pdf,        // PDF 文本提取
+  Docx,       // Word .docx（zip 内 word/document.xml 段落文本）
 };
 const char* importSourceName(ImportSource s);
 
@@ -104,6 +105,27 @@ struct OcrResult {
   long long quotaRemaining = -1;  // 接口/响应头返回的剩余额度；-1=未返回
   std::string providerUsed;     // 云端服务商 id（baidu/tencent/google/...）
 };
+// ---- OCR 子进程运行器（P1：Windows 卡死无超时修复）----
+// tesseract/Paddle 均为外部子进程。此前 POSIX 靠 coreutils timeout、
+// Windows 用 _popen 无任何超时，子进程卡死即永久挂起（上层取消也
+// 杀不掉它）。现统一走本运行器：不经 shell、直接 exec/CreateProcess，
+// 超时或取消即杀整个进程组/Job 对象并回收，stdout 有上限防失控
+// 输出撑爆内存。timeoutMs<=0 用默认 kOcrCliTimeoutMs。
+inline constexpr int kOcrCliTimeoutMs = 120000;
+struct CliProcessResult {
+  bool started = false;     // 子进程是否成功启动
+  bool timedOut = false;    // 超时被杀
+  bool cancelled = false;   // shouldCancel 命中被杀
+  bool outputTooLarge = false;  // stdout 超上限被杀
+  int exitCode = -1;        // 正常退出码；被信号杀/未启动为 -1
+  std::string output;       // stdout（UTF-8 原样）
+};
+using CliCancelCheck = std::function<bool()>;
+CliProcessResult runCliProcess(const std::string& exe,
+                               const std::vector<std::string>& args,
+                               int timeoutMs = kOcrCliTimeoutMs,
+                               const CliCancelCheck& shouldCancel = {});
+
 class OcrEngine {
  public:
   virtual ~OcrEngine() = default;
@@ -202,6 +224,11 @@ class TesseractCliOcrEngine : public OcrEngine {
   OcrResult recognize(const std::string& imagePath) override;
   std::string resolvedExePath() const;  // 找不到返回空串
   const OcrResolution& resolution() const { return resolution_; }
+  // 子进程超时/取消注入（默认 120s；测试传短超时，app 传取消令牌）。
+  void setTimeoutMs(int ms) { timeoutMs_ = ms; }
+  void setCancelCheck(CliCancelCheck check) {
+    cancelCheck_ = std::move(check);
+  }
 
  private:
   std::string exePath_;
@@ -209,6 +236,8 @@ class TesseractCliOcrEngine : public OcrEngine {
   std::string tessdataDir_;
   OcrResolution resolution_{};
   bool hasResolution_ = false;
+  int timeoutMs_ = kOcrCliTimeoutMs;
+  CliCancelCheck cancelCheck_;
 };
 // app 层一行接法：makeTesseractEngine(程序所在目录) 后传给 importFile。
 TesseractCliOcrEngine makeTesseractEngine(
@@ -300,10 +329,16 @@ class PaddleCliOcrEngine : public OcrEngine {
   std::string unavailableReason() const override;
   OcrResult recognize(const std::string& imagePath) override;
   const PaddleResolution& resolution() const { return resolution_; }
+  void setTimeoutMs(int ms) { timeoutMs_ = ms; }
+  void setCancelCheck(CliCancelCheck check) {
+    cancelCheck_ = std::move(check);
+  }
 
  private:
   PaddleResolution resolution_;
   std::string languages_;
+  int timeoutMs_ = kOcrCliTimeoutMs;
+  CliCancelCheck cancelCheck_;
 };
 
 // 首选+兜底组合：首选可用先跑首选，失败/不可用改跑兜底，notice 点名
@@ -330,6 +365,8 @@ struct OcrEngineConfig {
   std::string tessdataDir;     // 可写语言包目录（下载包，批3B F22）
   CloudOcrConfig cloud;
   CloudOcrTransport cloudTransport;  // app 注入；空则云端不可用并降级
+  int timeoutMs = kOcrCliTimeoutMs;  // 本地子进程（tesseract/Paddle）超时
+  CliCancelCheck cancelCheck;        // app 取消令牌；命中即杀子进程
 };
 
 // ---- 云端 OCR 多家契约（1.1.0：百度/腾讯/Google/OpenAI 兼容/通用）----

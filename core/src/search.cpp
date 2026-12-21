@@ -624,7 +624,9 @@ case SearchEngineKind::Bing:
 if (contains(low, "challenge.aspx")) return "captcha";
 break;
 case SearchEngineKind::Baidu:
-if (contains(html, "百度安全验证")) return "captcha";
+if (contains(html, "百度安全验证") || contains(html, "安全验证码") ||
+contains(low, "seccaptcha") || contains(low, "ds_svcp") ||
+contains(low, "bioc-static")) return "captcha";
 break;
 case SearchEngineKind::DuckDuckGo:
 if (contains(low, "anomaly")) return "captcha";

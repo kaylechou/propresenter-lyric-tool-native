@@ -20,6 +20,8 @@
 #include <QColor>
 #include <QSignalBlocker>
 #include <QStyledItemDelegate>
+#include <QListView>
+#include <QAbstractItemView>
 
 namespace {
 // 字体下拉 delegate（批4集成性能）：此前每项 setItemData(FontRole)
@@ -63,6 +65,20 @@ fontCombo_->setItemDelegate(new FontItemDelegate(fontCombo_));
 fontCombo_->setMinimumWidth(420);
 fontCombo_->setMaximumWidth(560);
 fontCombo_->setMaxVisibleItems(18);
+// 真机反馈（2026-12-21）：字体下拉展开没有可见拖拉条（滚动条），
+// 数百字体只能滚轮盲滚。显式装 QListView 并常显垂直滚动条
+// （不依赖平台默认 AsNeeded 在弹出层里的表现），横向关闭防挤占，
+// 按项滚动与滚轮一致；uniformItemSizes 兼顾长列表滚动性能。
+auto* fontView = new QListView(fontCombo_);
+fontView->setObjectName("fontComboView");
+fontCombo_->setView(fontView);
+// 注意顺序：QComboBox::setView 会重置 view 的滚动条策略（实测
+// vertical 被改回 AlwaysOff，这正是真机无拖拉条的根源），
+// 必须在 setView 之后再设，常显才生效。
+fontView->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOn);
+fontView->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+fontView->setVerticalScrollMode(QAbstractItemView::ScrollPerItem);
+fontView->setUniformItemSizes(true);
 const QStringList allFams = systemFontFamilies();
 auto* fontCount = new QLabel(page);
 fontCount->setObjectName("fontCountLabel");
@@ -145,8 +161,12 @@ connect(fontCombo_, &QComboBox::currentIndexChanged, this,
         [this](int i) {
           if (i < 0) return;
           const QString fam = fontCombo_->itemData(i).toString();
-          if (!fam.isEmpty()) setFontFamily(fam);
+          if (!fam.isEmpty()) {
+            setFontFamily(fam);
+            markManualStyle(QStringLiteral("font"));
+          }
           refreshFontPreview();
+          refreshPreviewCanvas();
         });
 connect(zhSizeSpin_, &QDoubleSpinBox::valueChanged, this,
         [this](double v){ setZhBaseSize(v); refreshFontPreview(); });
@@ -198,8 +218,10 @@ connect(swatch, &QPushButton::clicked, this, [this, colorEdit] {
 });
 connect(colorEdit, &QLineEdit::textChanged, this,
         [this](const QString& t){
-          textColorHex_ = t.trimmed(); fontPageTouched_ = true;
+          textColorHex_ = t.trimmed();
+          markManualStyle(QStringLiteral("color"));
           refreshFontPreview();
+          refreshPreviewCanvas();
         });
 auto* colorLabel = new QLabel(QStringLiteral("文字颜色"), page);
 colorLabel->setObjectName("textColorLabel");
@@ -207,11 +229,13 @@ styleForm->addRow(colorLabel, colorRow);
 auto* boldCheck = new QCheckBox(QStringLiteral("粗体"), page);
 boldCheck->setObjectName("boldCheck"); boldCheck->setChecked(bold_);
 connect(boldCheck, &QCheckBox::toggled, this,
-        [this](bool on){ bold_ = on; fontPageTouched_ = true; refreshFontPreview(); });
+        [this](bool on){ bold_ = on; markManualStyle(QStringLiteral("bold"));
+                         refreshFontPreview(); refreshPreviewCanvas(); });
 auto* italicCheck = new QCheckBox(QStringLiteral("斜体"), page);
 italicCheck->setObjectName("italicCheck"); italicCheck->setChecked(italic_);
 connect(italicCheck, &QCheckBox::toggled, this,
-        [this](bool on){ italic_ = on; fontPageTouched_ = true; refreshFontPreview(); });
+        [this](bool on){ italic_ = on; markManualStyle(QStringLiteral("italic"));
+                         refreshFontPreview(); refreshPreviewCanvas(); });
 auto* styleRow = new QHBoxLayout();
 styleRow->setSpacing(28);
 styleRow->addWidget(boldCheck); styleRow->addWidget(italicCheck);
@@ -225,7 +249,8 @@ alignCombo->addItems({QStringLiteral("左对齐"), QStringLiteral("右对齐"),
 alignCombo->setCurrentIndex(align_);
 alignCombo->setMaximumWidth(200);
 connect(alignCombo, &QComboBox::currentIndexChanged, this,
-        [this](int i){ align_ = i; fontPageTouched_ = true; refreshFontPreview(); });
+        [this](int i){ align_ = i; markManualStyle(QStringLiteral("align"));
+                       refreshFontPreview(); refreshPreviewCanvas(); });
 auto* alignLabel = new QLabel(QStringLiteral("对齐方式"), page);
 alignLabel->setObjectName("alignLabel");
 styleForm->addRow(alignLabel, alignCombo);
@@ -234,7 +259,9 @@ lhSpin2->setRange(0.5, 3.0); lhSpin2->setSingleStep(0.1);
 lhSpin2->setValue(lineHeight_);
 lhSpin2->setMaximumWidth(180);
 connect(lhSpin2, &QDoubleSpinBox::valueChanged, this,
-        [this](double v){ lineHeight_ = v; fontPageTouched_ = true; refreshFontPreview(); });
+        [this](double v){ lineHeight_ = v;
+                          markManualStyle(QStringLiteral("lineHeight"));
+                          refreshFontPreview(); refreshPreviewCanvas(); });
 auto* lhLabel = new QLabel(QStringLiteral("行距倍数"), page);
 lhLabel->setObjectName("lineHeightLabel");
 styleForm->addRow(lhLabel, lhSpin2);
@@ -261,7 +288,7 @@ return page;
 
 void MainWindow::refreshFontPreview() {
   // B09 回同步：主题/模板/歌库载入改了字体状态后，字体页控件跟随
-  // 实际值（全部信号阻断，不触发 fontPageTouched_、不递归）。
+  // 实际值（全部信号阻断，不触发手选标记、不递归）。
   const QColor c(textColorHex_);
   if (auto* swatch = findChild<QPushButton*>(
           QStringLiteral("textColorSwatch"))) {
@@ -393,8 +420,55 @@ static const QStringList kRec = {
   "PMingLiU", "DFKai-SB", "Arial", "Times New Roman", "Calibri"};
 return kRec.contains(family.trimmed(), Qt::CaseInsensitive);
 }
+void MainWindow::markManualStyle(const QString& field) {
+  if (field == QStringLiteral("font")) manual_.font = true;
+  else if (field == QStringLiteral("color")) {
+    manual_.color = true;
+    adv_.textGradOn = false;  // 手选纯色覆盖主题/高级渐变
+  } else if (field == QStringLiteral("bold")) manual_.bold = true;
+  else if (field == QStringLiteral("italic")) manual_.italic = true;
+  else if (field == QStringLiteral("align")) manual_.align = true;
+  else if (field == QStringLiteral("lineHeight")) manual_.lineHeight = true;
+  scheduleAutoSave();
+}
+QString MainWindow::manualStyleSummary() const {
+  QStringList parts;
+  if (manual_.font) parts << QStringLiteral("字体");
+  if (manual_.color) parts << QStringLiteral("颜色");
+  if (manual_.bold) parts << QStringLiteral("粗体");
+  if (manual_.italic) parts << QStringLiteral("斜体");
+  if (manual_.align) parts << QStringLiteral("对齐");
+  if (manual_.lineHeight) parts << QStringLiteral("行距");
+  return parts.join(QStringLiteral("、"));
+}
+void MainWindow::fillManualPreviewOpt(PreviewCanvas::Options& opt) const {
+  opt.manualFont = manual_.font;
+  opt.manualColor = manual_.color;
+  opt.manualBold = manual_.bold;
+  opt.manualItalic = manual_.italic;
+  opt.manualAlign = manual_.align;
+  opt.lineHeight = lineHeight_;
+  opt.marginL = adv_.marginL; opt.marginT = adv_.marginT;
+  opt.marginR = adv_.marginR; opt.marginB = adv_.marginB;
+  opt.gradientOn = adv_.textGradOn;
+  opt.gradientFrom = QString::fromUtf8(adv_.textGradFrom);
+  opt.gradientTo = QString::fromUtf8(adv_.textGradTo);
+  opt.gradientAngle = adv_.textGradAngle;
+  opt.textTransform = (int)adv_.textTransform;
+  opt.strokeOn = adv_.strokeOn;
+  opt.strokeWidth = adv_.strokeWidth;
+  opt.strokeColor = QString::fromUtf8(adv_.strokeColor);
+  opt.shadowOn = adv_.shadowOn;
+  opt.shadowColor = QString::fromUtf8(adv_.shadowColor);
+  opt.shadowAngle = adv_.shadowAngle;
+  opt.shadowOffset = adv_.shadowOffset;
+  opt.shadowRadius = adv_.shadowRadius;
+  opt.shadowOpacity = adv_.shadowOpacity;
+  opt.selectedLine = previewSelLine_;
+  opt.selectedChar = previewSelChar_;
+  opt.selectedWholeLine = previewSelWholeLine_;
+}
 void MainWindow::setFontFamily(const QString& family) {
-fontPageTouched_ = true;
 // 界面显示中文名（微软雅黑），内部/导出仍用英文 family 名。
 // 入参若已是下拉 data 里的 family 原值，直接采用（同名显示不串项，
 // B06）；否则才按显示名反查（菜单/模板传中文名的旧路径）。

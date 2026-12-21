@@ -142,8 +142,9 @@ void MainWindow::refreshControlStates() {
   const int libRow = libraryList_ ? libraryList_->currentRow() : -1;
   setBtn("loadLibrarySong", libRow >= 0);
   setBtn("deleteLibrarySong", libRow >= 0);
-  setBtn("categorizeSong", libRow >= 0);
   const bool hasCat = categoryTree_ && categoryTree_->currentItem();
+  // B路真机审计：归类须同时选歌+选分类，只选歌时点归类此前静默无反应。
+  setBtn("categorizeSong", libRow >= 0 && hasCat);
   setBtn("renameCategory", hasCat);
   setBtn("deleteCategory", hasCat);
   const int tplRow = templateList_ ? templateList_->currentRow() : -1;
@@ -189,9 +190,11 @@ void MainWindow::refreshControlStates() {
 namespace {
 // 批4-A/E11 拖放扩展名过滤：与 importFile 支持面一致。
 bool dropSupported(const QString& path) {
-  static const char* kExt[] = {".txt", ".lrc", ".srt", ".md", ".pro",
-                               ".json", ".png", ".jpg", ".jpeg",
-                               ".bmp", ".webp", ".pdf"};
+  // A路审计：补 .docx/.vtt/.ass/.gif/.tif，与 importFile 支持面一致
+  static const char* kExt[] = {".txt", ".lrc", ".srt", ".vtt", ".ass",
+                               ".md", ".docx", ".pro", ".json", ".png",
+                               ".jpg", ".jpeg", ".bmp", ".webp", ".gif",
+                               ".tif", ".tiff", ".pdf"};
   for (const char* e : kExt)
     if (path.endsWith(QLatin1String(e), Qt::CaseInsensitive)) return true;
   return false;
@@ -349,6 +352,10 @@ bool MainWindow::copyPagedText() {
   if ((pages_.empty() || property("tqInputDirty040").toBool()) &&
       !runPipeline())
     return false;
+  if (!lyriccore::hasExportableLyricPages(pages_)) {
+    setErrorKey(QStringLiteral("qt.emptyLyrics"));
+    return false;
+  }
   QGuiApplication::clipboard()->setText(previewText());
   showStatusKey(QStringLiteral("qt.copiedPaged"),
                 {QString::number(static_cast<int>(pages_.size()))});
@@ -575,13 +582,14 @@ QDialog* MainWindow::createNetworkTestDialog() {
     req.setRawHeader("Accept-Language", "zh-CN,zh;q=0.9,en;q=0.8");
     req.setRawHeader("Accept",
                      "text/html,application/xhtml+xml,application/json");
-    req.setTransferTimeout(netTestTimeoutMs_);
+    const int legTimeoutMs = leg.backup ? qMax(netTestTimeoutMs_, 30000) : netTestTimeoutMs_;
+    req.setTransferTimeout(legTimeoutMs);
     req.setAttribute(QNetworkRequest::RedirectPolicyAttribute,
                      QNetworkRequest::NoLessSafeRedirectPolicy);
     req.setMaximumRedirectsAllowed(5);
     QNetworkReply* reply = nam->get(req);
     state->reply = reply;
-    watchdog->start(netTestTimeoutMs_);
+    watchdog->start(legTimeoutMs);
     connect(reply, &QNetworkReply::finished, reply,
             [this, state, leg, reply, watchdog, appendLine, finishAll, runNext] {
               watchdog->stop();
@@ -607,7 +615,7 @@ QDialog* MainWindow::createNetworkTestDialog() {
               if (state->timedOut) {
                 appendLine(uiTr(QStringLiteral("qt.netTestTimeout"))
                                .arg(leg.label)
-                               .arg(netTestSecs(netTestTimeoutMs_))
+                               .arg(netTestSecs(leg.backup ? qMax(netTestTimeoutMs_, 30000) : netTestTimeoutMs_))
                                .arg(secs));
               } else if (netError != QNetworkReply::NoError &&
                          status < 400) {
@@ -1049,6 +1057,11 @@ bool MainWindow::printLyricsToPdf(const QString& path) {
   if ((pages_.empty() || property("tqInputDirty040").toBool()) &&
       !runPipeline())
     return false;
+  // P1 空歌词拦截：不打印只有歌名的空 PDF 覆盖原文件。
+  if (!lyriccore::hasExportableLyricPages(pages_)) {
+    setErrorKey(QStringLiteral("qt.emptyLyrics"));
+    return false;
+  }
   QPrinter printer(QPrinter::HighResolution);
   printer.setOutputFormat(QPrinter::PdfFormat);
   printer.setOutputFileName(path);
@@ -1081,6 +1094,10 @@ bool MainWindow::printLyrics() {
   if ((pages_.empty() || property("tqInputDirty040").toBool()) &&
       !runPipeline())
     return false;
+  if (!lyriccore::hasExportableLyricPages(pages_)) {
+    setErrorKey(QStringLiteral("qt.emptyLyrics"));
+    return false;
+  }
   QPrinter printer(QPrinter::HighResolution);
   QPrintDialog dialog(&printer, this);
   dialog.setWindowTitle(uiTr(QStringLiteral("qt.printLyricsTitle")));

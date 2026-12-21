@@ -10,6 +10,13 @@
 #include <QListWidget>
 #include <QPushButton>
 #include <QSpinBox>
+#include <QComboBox>
+#include <QDoubleSpinBox>
+#include <QFormLayout>
+#include <QGroupBox>
+#include <QLineEdit>
+#include <QScrollArea>
+#include <QPlainTextEdit>
 #include <QVBoxLayout>
 #include "lyriccore/pinyin.hpp"
 #include "lyriccore/theme.hpp"
@@ -40,6 +47,145 @@ rightCol->addWidget(previewDetail_);
 previewFit_ = new QLabel(page); previewFit_->setObjectName("previewFit");
 previewFit_->setWordWrap(true);
 rightCol->addWidget(previewFit_);
+// 预览逐页逐句逐字编辑（beta.2）：点画布选字，Shift+点选整句；
+// 面板改文本/位置/字体/颜色/字号/描边/阴影/渐变/大小写/字距行距。
+{
+  auto* group = new QGroupBox(QStringLiteral("预览编辑（点选歌词）"), page);
+  group->setObjectName("previewEditGroup");
+  auto* outer = new QVBoxLayout(group);
+  auto* sel = new QLabel(QStringLiteral("未选中：点预览中的字；Shift+点选整句"), group);
+  sel->setObjectName("previewEditSelection");
+  sel->setWordWrap(true);
+  outer->addWidget(sel);
+  auto* scroll = new QScrollArea(group);
+  scroll->setWidgetResizable(true);
+  scroll->setMaximumHeight(210);
+  auto* body = new QWidget(scroll);
+  auto* form = new QFormLayout(body);
+  form->setVerticalSpacing(4);
+  auto mkEdit = [&](const char* name, const QString& label,
+                    const QString& value = QString()) {
+    auto* e = new QLineEdit(value, body);
+    e->setObjectName(QLatin1String(name));
+    auto* l = new QLabel(label, body);
+    l->setObjectName(QLatin1String(name) + QStringLiteral("Label"));
+    form->addRow(l, e);
+    return e;
+  };
+  auto mkSpin = [&](const char* name, const QString& label, double lo,
+                    double hi, double val, double step = 1.0) {
+    auto* e = new QDoubleSpinBox(body);
+    e->setObjectName(QLatin1String(name));
+    e->setRange(lo, hi); e->setValue(val); e->setSingleStep(step);
+    e->setDecimals(step < 1 ? 2 : 0);
+    auto* l = new QLabel(label, body);
+    l->setObjectName(QLatin1String(name) + QStringLiteral("Label"));
+    form->addRow(l, e);
+    return e;
+  };
+  auto mkCheck = [&](const char* name, const QString& label, bool val) {
+    auto* e = new QCheckBox(label, body);
+    e->setObjectName(QLatin1String(name));
+    e->setChecked(val);
+    form->addRow(e);
+    return e;
+  };
+  auto* whole = mkCheck("previewEditWholeLine", QStringLiteral("整句编辑"), false);
+  mkEdit("previewEditText", QStringLiteral("文本"));
+  mkEdit("previewEditFont", QStringLiteral("字体"));
+  mkEdit("previewEditColor", QStringLiteral("颜色 #rrggbb"), QStringLiteral("#ffffff"));
+  mkSpin("previewEditScale", QStringLiteral("字号倍率"), 0.3, 3.0, 1.0, 0.05);
+  mkSpin("previewEditOffsetX", QStringLiteral("横向位置偏移"), -600, 600, 0);
+  mkSpin("previewEditOffsetY", QStringLiteral("纵向位置偏移"), -360, 360, 0);
+  mkCheck("previewEditBold", QStringLiteral("粗体"), true);
+  mkCheck("previewEditItalic", QStringLiteral("斜体"), false);
+  mkEdit("previewEditStrokeColor", QStringLiteral("描边色"), QStringLiteral("#000000"));
+  mkSpin("previewEditStrokeWidth", QStringLiteral("描边宽"), 0, 40, 0, 0.5);
+  mkCheck("previewEditShadowOn", QStringLiteral("阴影"), false);
+  mkEdit("previewEditShadowColor", QStringLiteral("阴影色"), QStringLiteral("#000000"));
+  mkSpin("previewEditShadowAngle", QStringLiteral("阴影角度"), 0, 360, 315, 5);
+  mkSpin("previewEditShadowOffset", QStringLiteral("阴影偏移"), 0, 60, 5);
+  mkSpin("previewEditShadowRadius", QStringLiteral("阴影模糊"), 0, 60, 5);
+  mkSpin("previewEditShadowOpacity", QStringLiteral("阴影不透明度"), 0, 1, 0.75, 0.05);
+  mkCheck("previewEditGradientOn", QStringLiteral("渐变填充"), false);
+  mkEdit("previewEditGradientFrom", QStringLiteral("渐变起色"), QStringLiteral("#ffffff"));
+  mkEdit("previewEditGradientTo", QStringLiteral("渐变止色"), QStringLiteral("#ffd54f"));
+  mkSpin("previewEditGradientAngle", QStringLiteral("渐变角度"), 0, 360, 315, 5);
+  auto* transform = new QComboBox(body);
+  transform->setObjectName("previewEditTransform");
+  transform->addItems({QStringLiteral("大小写不变"), QStringLiteral("全大写"),
+                       QStringLiteral("全小写"), QStringLiteral("首字母大写")});
+  auto* transformLabel = new QLabel(QStringLiteral("大小写"), body);
+  transformLabel->setObjectName("previewEditTransformLabel");
+  form->addRow(transformLabel, transform);
+  mkSpin("previewEditCharSpacing", QStringLiteral("字距"), -20, 60, 0, 0.5);
+  mkSpin("previewEditLineHeight", QStringLiteral("行距倍数"), 0.5, 3.0, 1.0, 0.05);
+  scroll->setWidget(body);
+  outer->addWidget(scroll);
+  auto* row = new QHBoxLayout();
+  auto* apply = new QPushButton(QStringLiteral("应用到选中"), group);
+  apply->setObjectName("previewEditApply");
+  auto* clear = new QPushButton(QStringLiteral("清除选中格式"), group);
+  clear->setObjectName("previewEditClear");
+  row->addWidget(apply); row->addWidget(clear); row->addStretch();
+  outer->addLayout(row);
+  rightCol->addWidget(group);
+  connect(whole, &QCheckBox::toggled, this, [this](bool on) {
+    previewSelWholeLine_ = on;
+    refreshPreviewEditPanel();
+    refreshPreviewCanvas();
+  });
+  connect(apply, &QPushButton::clicked, this, [this, whole] {
+    auto edit = [this](const char* n) {
+      auto* e = findChild<QLineEdit*>(QLatin1String(n));
+      return e ? e->text().trimmed() : QString();
+    };
+    auto spin = [this](const char* n) {
+      auto* e = findChild<QDoubleSpinBox*>(QLatin1String(n));
+      return e ? e->value() : 0.0;
+    };
+    auto check = [this](const char* n) {
+      auto* e = findChild<QCheckBox*>(QLatin1String(n));
+      return e && e->isChecked();
+    };
+    lyriccore::CharFormat fmt;
+    if (!edit("previewEditFont").isEmpty())
+      fmt.fontFamily = edit("previewEditFont").toStdString();
+    if (!edit("previewEditColor").isEmpty())
+      fmt.colorHex = edit("previewEditColor").toStdString();
+    fmt.sizeScale = spin("previewEditScale");
+    fmt.offsetX = spin("previewEditOffsetX");
+    fmt.offsetY = spin("previewEditOffsetY");
+    fmt.bold = check("previewEditBold");
+    fmt.italic = check("previewEditItalic");
+    fmt.strokeColorHex = edit("previewEditStrokeColor").toStdString();
+    fmt.strokeWidth = spin("previewEditStrokeWidth");
+    fmt.shadowOn = check("previewEditShadowOn");
+    fmt.shadowColorHex = edit("previewEditShadowColor").toStdString();
+    fmt.shadowAngle = spin("previewEditShadowAngle");
+    fmt.shadowOffset = spin("previewEditShadowOffset");
+    fmt.shadowRadius = spin("previewEditShadowRadius");
+    fmt.shadowOpacity = spin("previewEditShadowOpacity");
+    fmt.gradientOn = check("previewEditGradientOn");
+    fmt.gradientFromHex = edit("previewEditGradientFrom").toStdString();
+    fmt.gradientToHex = edit("previewEditGradientTo").toStdString();
+    fmt.gradientAngle = spin("previewEditGradientAngle");
+    if (auto* c = findChild<QComboBox*>(
+            QStringLiteral("previewEditTransform")))
+      fmt.textTransform = c->currentIndex();
+    fmt.charSpacing = spin("previewEditCharSpacing");
+    fmt.lineHeight = spin("previewEditLineHeight");
+    applyPreviewTextEdit(edit("previewEditText"), fmt, whole->isChecked());
+  });
+  connect(clear, &QPushButton::clicked, this, [this, whole] {
+    clearPreviewTextFormat(whole->isChecked());
+  });
+  connect(previewCanvas_, &PreviewCanvas::textClicked, this,
+          [this](int line, int ch, bool wholeLine) {
+            selectPreviewText(line, ch, wholeLine);
+          });
+}
+
 mainRow->addLayout(rightCol, 3);
 pl->addLayout(mainRow, 1);
 auto* pvRow = new QHBoxLayout();
@@ -348,6 +494,7 @@ void MainWindow::fillSongBasisPreviewOpt(
       songTextW = std::max(songTextW, w * mm.zhSize);
     }
   }
+  fillManualPreviewOpt(opt);
   opt.songTextW = songTextW;
   opt.songBlockH = songBlockH;
   opt.titleFollowsSongRule = titleFollows_;
@@ -366,3 +513,249 @@ for (int i = 0; i < preview_->count(); ++i) all << preview_->item(i)->text();
 return all.join(QStringLiteral("\n---\n"));
 }
 
+
+// ---- 预览逐页逐句逐字编辑（beta.2）----
+namespace {
+QString codepointSlice(const QString& text, int start, int end) {
+  const auto cps = text.toUcs4();
+  start = qBound(0, start, (int)cps.size());
+  end = qBound(start, end, (int)cps.size());
+  QString out;
+  for (int i = start; i < end; ++i) out += QString::fromUcs4(&cps[i], 1);
+  return out;
+}
+}  // namespace
+QString MainWindow::previewSelectionText() const {
+  if (currentPreviewPage_ < 0 ||
+      currentPreviewPage_ >= (int)pages_.size() || previewSelLine_ < 0 ||
+      previewSelLine_ >= (int)pages_[currentPreviewPage_].lines.size())
+    return QString();
+  const QString line = QString::fromUtf8(
+      pages_[currentPreviewPage_].lines[previewSelLine_]);
+  return previewSelWholeLine_
+             ? line
+             : codepointSlice(line, previewSelChar_, previewSelChar_ + 1);
+}
+bool MainWindow::selectPreviewText(int lineIdx, int charIdx, bool wholeLine) {
+  if (currentPreviewPage_ < 0 ||
+      currentPreviewPage_ >= (int)pages_.size())
+    return false;
+  const auto& page = pages_[currentPreviewPage_];
+  if (lineIdx < 0 || lineIdx >= (int)page.lines.size()) return false;
+  const int count = (int)QString::fromUtf8(page.lines[lineIdx])
+                        .toUcs4().size();
+  if (count == 0) return false;
+  previewSelLine_ = lineIdx;
+  previewSelChar_ = qBound(0, charIdx, count - 1);
+  previewSelWholeLine_ = wholeLine;
+  refreshPreviewEditPanel();
+  refreshPreviewCanvas();
+  return true;
+}
+void MainWindow::refreshPreviewEditPanel() {
+  auto* sel = findChild<QLabel*>(QStringLiteral("previewEditSelection"));
+  if (!sel) return;
+  const QString text = previewSelectionText();
+  sel->setText(text.isEmpty()
+      ? QStringLiteral("未选中：点预览中的字；Shift+点选整句")
+      : QStringLiteral("已选中第 %1 页第 %2 行%3：%4")
+            .arg(currentPreviewPage_ + 1).arg(previewSelLine_ + 1)
+            .arg(previewSelWholeLine_
+                     ? QStringLiteral("整句")
+                     : QStringLiteral("第 %1 字").arg(previewSelChar_ + 1),
+                 text));
+  if (auto* whole = findChild<QCheckBox*>(
+          QStringLiteral("previewEditWholeLine"))) {
+    QSignalBlocker block(whole);
+    whole->setChecked(previewSelWholeLine_);
+  }
+  auto setEdit = [this](const char* n, const QString& v) {
+    if (auto* e = findChild<QLineEdit*>(QLatin1String(n))) e->setText(v);
+  };
+  auto setSpin = [this](const char* n, double v) {
+    if (auto* e = findChild<QDoubleSpinBox*>(QLatin1String(n)))
+      e->setValue(v);
+  };
+  auto setCheck = [this](const char* n, bool v) {
+    if (auto* e = findChild<QCheckBox*>(QLatin1String(n))) e->setChecked(v);
+  };
+  setEdit("previewEditText", text);
+  setEdit("previewEditFont", fontFamily_);
+  setEdit("previewEditColor", textColorHex_);
+  setSpin("previewEditScale", 1.0);
+  setSpin("previewEditOffsetX", 0); setSpin("previewEditOffsetY", 0);
+  setCheck("previewEditBold", bold_);
+  setCheck("previewEditItalic", italic_);
+  setEdit("previewEditStrokeColor", QString::fromUtf8(adv_.strokeColor));
+  setSpin("previewEditStrokeWidth", adv_.strokeOn ? adv_.strokeWidth : 0);
+  setCheck("previewEditShadowOn", adv_.shadowOn);
+  setEdit("previewEditShadowColor", QString::fromUtf8(adv_.shadowColor));
+  setSpin("previewEditShadowAngle", adv_.shadowAngle);
+  setSpin("previewEditShadowOffset", adv_.shadowOffset);
+  setSpin("previewEditShadowRadius", adv_.shadowRadius);
+  setSpin("previewEditShadowOpacity", adv_.shadowOpacity);
+  setCheck("previewEditGradientOn", adv_.textGradOn);
+  setEdit("previewEditGradientFrom", QString::fromUtf8(adv_.textGradFrom));
+  setEdit("previewEditGradientTo", QString::fromUtf8(adv_.textGradTo));
+  setSpin("previewEditGradientAngle", adv_.textGradAngle);
+  if (auto* c = findChild<QComboBox*>(
+          QStringLiteral("previewEditTransform")))
+    c->setCurrentIndex(qBound(0, (int)adv_.textTransform, 3));
+  setSpin("previewEditCharSpacing", adv_.charSpacing);
+  setSpin("previewEditLineHeight", lineHeight_);
+  if (currentPreviewPage_ < 0 ||
+      currentPreviewPage_ >= (int)pages_.size() || previewSelLine_ < 0)
+    return;
+  const auto& page = pages_[currentPreviewPage_];
+  if (previewSelLine_ >= (int)page.charFormats.size()) return;
+  const auto& fmts = page.charFormats[previewSelLine_];
+  if (previewSelChar_ < 0 || previewSelChar_ >= (int)fmts.size() ||
+      !fmts[previewSelChar_])
+    return;
+  const auto& f = *fmts[previewSelChar_];
+  if (f.fontFamily) setEdit("previewEditFont", QString::fromUtf8(*f.fontFamily));
+  if (f.colorHex) setEdit("previewEditColor", QString::fromUtf8(*f.colorHex));
+  if (f.sizeScale) setSpin("previewEditScale", *f.sizeScale);
+  if (f.offsetX) setSpin("previewEditOffsetX", *f.offsetX);
+  if (f.offsetY) setSpin("previewEditOffsetY", *f.offsetY);
+  if (f.bold) setCheck("previewEditBold", *f.bold);
+  if (f.italic) setCheck("previewEditItalic", *f.italic);
+  if (f.strokeColorHex)
+    setEdit("previewEditStrokeColor", QString::fromUtf8(*f.strokeColorHex));
+  if (f.strokeWidth) setSpin("previewEditStrokeWidth", *f.strokeWidth);
+  if (f.shadowOn) setCheck("previewEditShadowOn", *f.shadowOn);
+  if (f.shadowColorHex)
+    setEdit("previewEditShadowColor", QString::fromUtf8(*f.shadowColorHex));
+  if (f.shadowAngle) setSpin("previewEditShadowAngle", *f.shadowAngle);
+  if (f.shadowOffset) setSpin("previewEditShadowOffset", *f.shadowOffset);
+  if (f.shadowRadius) setSpin("previewEditShadowRadius", *f.shadowRadius);
+  if (f.shadowOpacity) setSpin("previewEditShadowOpacity", *f.shadowOpacity);
+  if (f.gradientOn) setCheck("previewEditGradientOn", *f.gradientOn);
+  if (f.gradientFromHex)
+    setEdit("previewEditGradientFrom", QString::fromUtf8(*f.gradientFromHex));
+  if (f.gradientToHex)
+    setEdit("previewEditGradientTo", QString::fromUtf8(*f.gradientToHex));
+  if (f.gradientAngle) setSpin("previewEditGradientAngle", *f.gradientAngle);
+  if (f.textTransform)
+    if (auto* c = findChild<QComboBox*>(
+            QStringLiteral("previewEditTransform")))
+      c->setCurrentIndex(qBound(0, *f.textTransform, 3));
+  if (f.charSpacing) setSpin("previewEditCharSpacing", *f.charSpacing);
+  if (f.lineHeight) setSpin("previewEditLineHeight", *f.lineHeight);
+}
+bool MainWindow::syncSongTextToInput() {
+  if (titleEdit_) titleEdit_->setText(QString::fromUtf8(song_.title));
+  if (artistEdit_) artistEdit_->setText(QString::fromUtf8(song_.artist));
+  if (!input_) return false;
+  QStringList blocks;
+  for (const auto& sec : song_.sections) {
+    QStringList lines;
+    if (!sec.name.empty()) lines << QString::fromUtf8(sec.name);
+    for (const auto& line : sec.lines)
+      lines << QString::fromUtf8(line.text);
+    blocks << lines.join(QLatin1Char('\n'));
+  }
+  input_->setPlainText(blocks.join(QStringLiteral("\n\n")));
+  return true;
+}
+bool MainWindow::applyPreviewTextEdit(const QString& text,
+                                      const lyriccore::CharFormat& fmt,
+                                      bool wholeLine) {
+  if (currentPreviewPage_ < 0 ||
+      currentPreviewPage_ >= (int)pages_.size() || previewSelLine_ < 0)
+    return false;
+  const auto page = pages_[currentPreviewPage_];
+  if (previewSelLine_ >= (int)page.lines.size()) return false;
+  const int srcSec = previewSelLine_ < (int)page.sourceSections.size()
+                         ? page.sourceSections[previewSelLine_] : -99;
+  const int srcLine = previewSelLine_ < (int)page.sourceLines.size()
+                          ? page.sourceLines[previewSelLine_] : -99;
+  const QString oldLine = QString::fromUtf8(page.lines[previewSelLine_]);
+  const int oldCount = (int)oldLine.toUcs4().size();
+  const int start = wholeLine ? 0 : qBound(0, previewSelChar_, oldCount - 1);
+  const int end = wholeLine ? oldCount : start + 1;
+  const QString newLine = codepointSlice(oldLine, 0, start) + text +
+                          codepointSlice(oldLine, end, oldCount);
+  if (newLine.trimmed().isEmpty()) {
+    setError(QStringLiteral("预览编辑文本不能为空。"));
+    return false;
+  }
+  const int newCount = (int)newLine.toUcs4().size();
+  const int insertCount = (int)text.toUcs4().size();
+  auto spliceFormats = [&](std::vector<std::optional<lyriccore::CharFormat>>& fmts) {
+    std::vector<std::optional<lyriccore::CharFormat>> out(
+        (size_t)newCount, std::nullopt);
+    for (int i = 0; i < start && i < (int)fmts.size(); ++i) out[i] = fmts[i];
+    for (int i = end; i < oldCount && i < (int)fmts.size(); ++i)
+      out[start + insertCount + (i - end)] = fmts[i];
+    fmts = out;
+  };
+  if (page.isTitlePage) {
+    const bool artist = srcLine == 1;
+    auto& target = artist ? song_.artist : song_.title;
+    auto& fmts = artist ? song_.artistCharFormats : song_.titleCharFormats;
+    spliceFormats(fmts);
+    target = newLine.toStdString();
+    if (!lyriccore::applyTitleCharFormat(song_, artist, start,
+                                         start + insertCount, fmt))
+      return false;
+  } else {
+    if (srcSec < 0 || srcSec >= (int)song_.sections.size() || srcLine < 0 ||
+        srcLine >= (int)song_.sections[srcSec].lines.size()) {
+      setError(QStringLiteral("该行是段落名或来源已变化，不能在预览里改。"));
+      return false;
+    }
+    auto& line = song_.sections[srcSec].lines[srcLine];
+    spliceFormats(line.charFormats);
+    line.text = newLine.toStdString();
+    if (!lyriccore::applyCharFormat(song_, srcSec, srcLine, start,
+                                    start + insertCount, fmt))
+      return false;
+  }
+  previewSelWholeLine_ = wholeLine;
+  syncSongTextToInput();
+  const int keepPage = currentPreviewPage_;
+  repaginate();
+  if (keepPage >= 0 && keepPage < (int)pages_.size())
+    selectPreviewPage(keepPage);
+  refreshPreviewEditPanel();
+  refreshPreviewCanvas();
+  scheduleAutoSave();
+  showStatus(QStringLiteral("预览编辑已应用，预览与导出一致。"));
+  return true;
+}
+bool MainWindow::clearPreviewTextFormat(bool wholeLine) {
+  if (currentPreviewPage_ < 0 ||
+      currentPreviewPage_ >= (int)pages_.size() || previewSelLine_ < 0)
+    return false;
+  const auto page = pages_[currentPreviewPage_];
+  if (previewSelLine_ >= (int)page.lines.size()) return false;
+  const int srcSec = previewSelLine_ < (int)page.sourceSections.size()
+                         ? page.sourceSections[previewSelLine_] : -99;
+  const int srcLine = previewSelLine_ < (int)page.sourceLines.size()
+                          ? page.sourceLines[previewSelLine_] : -99;
+  const int count = (int)QString::fromUtf8(page.lines[previewSelLine_])
+                        .toUcs4().size();
+  const int start = wholeLine ? 0 : qBound(0, previewSelChar_, count - 1);
+  const int end = wholeLine ? count : start + 1;
+  auto clearRange = [&](std::vector<std::optional<lyriccore::CharFormat>>& fmts) {
+    if ((int)fmts.size() != count) fmts.assign((size_t)count, std::nullopt);
+    for (int i = start; i < end; ++i) fmts[i].reset();
+  };
+  if (page.isTitlePage) {
+    clearRange(srcLine == 1 ? song_.artistCharFormats
+                            : song_.titleCharFormats);
+  } else {
+    if (srcSec < 0 || srcSec >= (int)song_.sections.size() || srcLine < 0 ||
+        srcLine >= (int)song_.sections[srcSec].lines.size())
+      return false;
+    clearRange(song_.sections[srcSec].lines[srcLine].charFormats);
+  }
+  const int keepPage = currentPreviewPage_;
+  repaginate();
+  if (keepPage >= 0 && keepPage < (int)pages_.size())
+    selectPreviewPage(keepPage);
+  refreshPreviewEditPanel();
+  showStatus(QStringLiteral("已清除选中格式。"));
+  return true;
+}

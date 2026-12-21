@@ -24,7 +24,7 @@ namespace lyriccore {
 // 字号倍率（整块同缩）。几何/框高/1.58 行高余量不变；逐字字号倍率
 // 进宽度估算与拼音字格（放大整页 shrink 入框）。
 // pages 原样成页（歌名页由 paginate 的 isTitlePage 标记；不擅自增删页）。
-// pages 为空时生成一页（有歌名则歌名页，否则空白页），保证文件至少一页。
+// 无有效歌词页（hasExportableLyricPages=false）返回空，调用方报错不写文件。
 // 段落名写进每页备注（notesSlide）并在页角小字标注。
 std::vector<uint8_t> exportPptx(const Song& song, const std::vector<Page>& pages,
                                 const PptxOptions& opt = {});

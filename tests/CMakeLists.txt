@@ -336,3 +336,16 @@ if(TARGET mainwindow)
       LABELS "connection;app;controls")
   endif()
 endif()
+
+# P1 回归：空歌词导出拦截 + OCR 子进程超时/取消（假进程）
+if(TARGET mainwindow)
+  find_package(Qt6 COMPONENTS Test QUIET)
+  if(Qt6Test_FOUND)
+    add_executable(p1_empty_ocr_tests test_p1_empty_ocr.cpp)
+    target_link_libraries(p1_empty_ocr_tests PRIVATE mainwindow Qt6::Test)
+    add_test(NAME p1_empty_ocr_tests COMMAND p1_empty_ocr_tests)
+    set_tests_properties(p1_empty_ocr_tests PROPERTIES
+      ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+      LABELS "connection;app;import;ocr;export-pro;export-pptx;export-txt")
+  endif()
+endif()

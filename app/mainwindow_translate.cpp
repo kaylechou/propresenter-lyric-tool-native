@@ -162,6 +162,19 @@ QWidget* MainWindow::buildTranslatePage(QWidget* stack) {
   englishCheck_ = new QCheckBox(QStringLiteral("英文译文行"), page);
   englishCheck_->setObjectName("englishCheck");
   englishCheck_->setChecked(true);
+  // B路真机审计（2026-12-21）：拼音/带调/译文开关此前只改勾选态，
+  // 预览不刷新（须重跑管线才变），菜单开关同病。切换即刷新预览
+  // 并保留当前页（refreshPreview 会跳回第一页，须恢复）。
+  for (QCheckBox* box : {pinyinCheck_, toneCheck_, englishCheck_}) {
+    if (!box) continue;
+    connect(box, &QCheckBox::toggled, this, [this](bool) {
+      if (pages_.empty()) return;
+      const int keep = currentPreviewPage_;
+      refreshPreview();
+      if (keep > 0 && keep < static_cast<int>(pages_.size()))
+        selectPreviewPage(keep);
+    });
+  }
   auto* note = new QLabel(QStringLiteral(
       "拼音逐字一一对应（必须），带音调可选（导入页开关，默认带调）；"
       "翻译直连优先、备用线路兜底，未配置密钥时走无密钥机翻。"),
@@ -346,6 +359,18 @@ bool MainWindow::translateCurrent() {
   if (translateInFlight_) {
     showStatusKey(QStringLiteral("qt.translateBusy"));
     return false;
+  }
+  // B路真机审计：填词后未点「清理并分页」直接翻译、或改词后翻译，
+  // 此前翻的是空/旧 song_（报尚无歌词或静默翻旧词）。与导出保鲜
+  // 同口径：输入非空且未分页/已改动时先跑管线，失败不翻旧内容。
+  if (input_ && !input_->toPlainText().trimmed().isEmpty() &&
+      (song_.sections.empty() ||
+       property("tqInputDirty040").toBool())) {
+    if (!runPipeline()) {
+      translateStatusSrc_ = lastStatusSrc_;
+      translateStatus_ = statusText();
+      return false;
+    }
   }
   QStringList lines;
   for (const auto& sec : song_.sections)

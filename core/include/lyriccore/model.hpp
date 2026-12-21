@@ -10,8 +10,33 @@ struct CharFormat {
   std::optional<std::string> colorHex;
   std::optional<bool> bold;
   std::optional<bool> italic;
+  // 预览逐句/逐字位置（720 高基准画布单位，右/下为正）。
+  std::optional<double> offsetX;
+  std::optional<double> offsetY;
+  // ProPresenter 字体相关逐句/逐字设置：描边、阴影、渐变、大小写、
+  // 字距、行距。未设继承主题/全局/段落；整句同值时导出折叠到元素级。
+  std::optional<std::string> strokeColorHex;
+  std::optional<double> strokeWidth;  // zh=100、720 高基准
+  std::optional<bool> shadowOn;
+  std::optional<std::string> shadowColorHex;
+  std::optional<double> shadowAngle;
+  std::optional<double> shadowOffset;
+  std::optional<double> shadowRadius;
+  std::optional<double> shadowOpacity;
+  std::optional<bool> gradientOn;
+  std::optional<std::string> gradientFromHex;
+  std::optional<std::string> gradientToHex;
+  std::optional<double> gradientAngle;
+  std::optional<int> textTransform;  // 0无 1全大写 2全小写 3首字母大写
+  std::optional<double> charSpacing;  // 720 基准
+  std::optional<double> lineHeight;
   bool empty() const {
-    return !fontFamily && !sizeScale && !colorHex && !bold && !italic;
+    return !fontFamily && !sizeScale && !colorHex && !bold && !italic &&
+           !offsetX && !offsetY && !strokeColorHex && !strokeWidth &&
+           !shadowOn && !shadowColorHex && !shadowAngle && !shadowOffset &&
+           !shadowRadius && !shadowOpacity && !gradientOn &&
+           !gradientFromHex && !gradientToHex && !gradientAngle &&
+           !textTransform && !charSpacing && !lineHeight;
   }
 };
 struct Line {
@@ -57,10 +82,20 @@ struct Page {
   // 对应行（补丁 B；此前歌名页恒空）。导出层 .pro RTF 多段/.pptx 多
   // run 读此字段；手工构造 Page 时可缺项（缺项按无格式处理）。
   std::vector<std::vector<std::optional<CharFormat>>> charFormats{};
+  // 与 lines 平行来源索引：歌词页 section/line；歌名页 -1/行号，
+  // labelAsTag=false 的段落名行 -2/-1。预览点选回写 song_ 用。
+  std::vector<int> sourceSections{};
+  std::vector<int> sourceLines{};
   bool isTitlePage = false;
   ParaFormat format{};                                // 所属段落格式透传（歌名页默认）
   bool blank() const { return lines.empty(); }
 };
+// 导出拦截统一口径（P1 空歌词导出）：至少一页非歌名页含非空白歌词行
+// 才可导出。歌名/歌手、段落名行（labelAsTag=false 时 sourceSections=-2
+// 的正文首行）、纯空白行、只有译文都不算有效歌词。core 各导出函数
+// （.pro/.pptx/.txt/.probundle 内层）据此返回空，app 入口据此报错且
+// 不写文件/不覆盖原文件，杜绝「改成空歌词后导出空文件报成功」。
+bool hasExportableLyricPages(const std::vector<Page>& pages);
 // ---- 段落标记单表（1.1.0）----
 // 全工程唯一段落别名表在 model.cpp（kSectionClasses，按类分组）：
 // 主表 isSectionLabel、clean 的 markerClass/isLabelLine（LABEL_RE）、

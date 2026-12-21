@@ -1371,7 +1371,7 @@ bool MainWindow::downloadUpdateTo(const QString& dirPath) {
 }
 
 // ---- 反馈回执/列表 ----
-void MainWindow::recordFeedbackReceipt(const QString& title) {
+void MainWindow::recordFeedbackReceipt(const QString& title, bool submitted) {
   const QString dir = settingsDirOf(settingsDir_);
   QDir().mkpath(dir);
   QSettings st(dir + QStringLiteral("/settings.ini"), QSettings::IniFormat);
@@ -1380,7 +1380,9 @@ void MainWindow::recordFeedbackReceipt(const QString& title) {
   receipts.prepend(QDateTime::currentDateTime().toString(
                        QStringLiteral("yyyy-MM-dd HH:mm")) +
                    QStringLiteral(" · ") + title.trimmed() +
-                   QStringLiteral(" · 待提交（浏览器确认后生效）"));
+                   (submitted
+                        ? QStringLiteral(" · 已提交")
+                        : QStringLiteral(" · 待提交（浏览器确认后生效）")));
   while (receipts.size() > 20) receipts.removeLast();
   st.setValue(QStringLiteral("tqQtFeedbackReceipts"), receipts);
   st.sync();

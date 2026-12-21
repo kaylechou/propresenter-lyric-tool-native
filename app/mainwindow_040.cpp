@@ -454,6 +454,11 @@ MainWindow::AdvExportSnapshot MainWindow::advExportSnapshot() const {
   snap.previewBgPath = previewBgPath_;
   snap.previewBgVideoPath = previewBgVideoPath_;
   snap.importedThemes = importedThemes_;
+  snap.manual = manual_;
+  snap.fontFamily = fontFamily_;
+  snap.textColorHex = textColorHex_;
+  snap.bold = bold_; snap.italic = italic_;
+  snap.align = align_; snap.lineHeight = lineHeight_;
   return snap;
 }
 
@@ -479,7 +484,7 @@ void MainWindow::applyAdvToProOptionsFor(
     lyriccore::ProOptions& opt,
     const std::map<int, QString>& pageThemes,
     const std::vector<lyriccore::Page>& labelPages,
-    const AdvExportSnapshot& snap) {
+    const AdvExportSnapshot& snap, bool applyManual) {
   // 批3-D：与单首同一套高级设置组装；逐页主题与标签分组页由调用方
   // 传被导出歌曲自身的，文件夹批量不串当前歌的主题/分页。批3集成
   // 改读入口快照（snap），后台组装不碰成员。
@@ -579,6 +584,36 @@ void MainWindow::applyAdvToProOptionsFor(
     }
     opt.pageStyles[idx] = po;
   }
+  if (applyManual && snap.manual.any()) {
+    const auto align = static_cast<lyriccore::TextAlign>(snap.align);
+    if (snap.manual.font) {
+      opt.fontName = snap.fontFamily.toUtf8().toStdString();
+      opt.fontFamily = opt.fontName;
+    }
+    if (snap.manual.color) {
+      opt.color = lyriccore::hexToRgb(snap.textColorHex.toStdString());
+      opt.gradient.reset();
+    }
+    if (snap.manual.bold) opt.bold = snap.bold;
+    if (snap.manual.italic) opt.italic = snap.italic;
+    if (snap.manual.align) opt.align = align;
+    if (snap.manual.lineHeight) opt.lineHeight = snap.lineHeight;
+    for (auto& [idx, po] : opt.pageStyles) {
+      (void)idx;
+      if (snap.manual.font) {
+        po.fontName = snap.fontFamily.toUtf8().toStdString();
+        po.fontFamily = po.fontName;
+      }
+      if (snap.manual.color) {
+        po.color = opt.color;
+        po.gradient.reset();
+      }
+      if (snap.manual.bold) po.bold = snap.bold;
+      if (snap.manual.italic) po.italic = snap.italic;
+      if (snap.manual.align) po.align = align;
+      if (snap.manual.lineHeight) po.lineHeight = snap.lineHeight;
+    }
+  }
   // 背景视频每页挂载（引用本体路径；>100MB 仍只写引用，probundle 不进包）
   if (!snap.previewBgVideoPath.isEmpty()) {
     lyriccore::MediaRef media;
@@ -668,7 +703,7 @@ void MainWindow::applyAdvToPptxOptionsFor(
 void MainWindow::applyAdvToPptxOptionsFor(
     lyriccore::PptxOptions& opt,
     const std::map<int, QString>& pageThemes,
-    const AdvExportSnapshot& snap) {
+    const AdvExportSnapshot& snap, bool applyManual) {
   const auto& a = snap.adv;
   opt.charSpacing = a.charSpacing;
   opt.paraSpacing = a.paraSpacing;
@@ -720,6 +755,27 @@ void MainWindow::applyAdvToPptxOptionsFor(
       if (t->hasShadow) po.shadow = t->textShadow();
     }
     opt.pageStyles[idx] = po;
+  }
+  if (applyManual && snap.manual.any()) {
+    const auto align = static_cast<lyriccore::TextAlign>(snap.align);
+    if (snap.manual.font) opt.fontName = snap.fontFamily.toStdString();
+    if (snap.manual.color) {
+      opt.color = lyriccore::hexToRgb(snap.textColorHex.toStdString());
+      opt.gradient.reset();
+    }
+    if (snap.manual.bold) opt.bold = snap.bold;
+    if (snap.manual.italic) opt.italic = snap.italic;
+    if (snap.manual.align) opt.align = align;
+    if (snap.manual.lineHeight) opt.lineHeight = snap.lineHeight;
+    for (auto& [idx, po] : opt.pageStyles) {
+      (void)idx;
+      if (snap.manual.font) po.fontFamily = snap.fontFamily.toStdString();
+      if (snap.manual.color) { po.color = opt.color; po.gradient.reset(); }
+      if (snap.manual.bold) po.bold = snap.bold;
+      if (snap.manual.italic) po.italic = snap.italic;
+      if (snap.manual.align) po.align = align;
+      if (snap.manual.lineHeight) po.lineHeight = snap.lineHeight;
+    }
   }
   // 背景图进 pptx（预览背景图字节）
   if (!snap.previewBgPath.isEmpty()) {
@@ -978,6 +1034,7 @@ QDialog* MainWindow::createAdvancedSettingsDialog() {
     s.shadowOpacity = shadowOpacity->value();
     s.shadowColor = shadowColor->text().trimmed().toUtf8().toStdString();
     s.textGradOn = gradOn->isChecked();
+    if (s.textGradOn) manual_.color = false;  // 显式渐变接管纯色手选
     s.textGradFrom = gradFrom->text().trimmed().toUtf8().toStdString();
     s.textGradTo = gradTo->text().trimmed().toUtf8().toStdString();
     s.textGradAngle = gradAngle->value();
@@ -1177,7 +1234,23 @@ bool MainWindow::importProThemeFile(const QString& path) {
 }
 
 bool MainWindow::exportProBundleTo(const QString& path) {
-  if (pages_.empty() && !runPipeline()) return false;
+  // C路审计：与 .pro 同口径重入守卫（此前无守卫，后台泵事件期间
+  // 可连点其它导出/关窗，closeEvent 只认 tqShellOpRunning）。
+  if (property("tqShellOpRunning").toBool()) {
+    showStatus(QStringLiteral("已有操作正在进行，请等它完成后再试。"));
+    return false;
+  }
+  struct BundleOpGuard {
+    MainWindow* w;
+    ~BundleOpGuard() { w->setProperty("tqShellOpRunning", false); }
+  } opGuard{this};
+  setProperty("tqShellOpRunning", true);
+  if (pages_.empty()) {
+    setProperty("tqShellOpNestedAllow", true);  // 初始管线合法嵌套
+    const bool ok = runPipeline();
+    setProperty("tqShellOpNestedAllow", false);
+    if (!ok) return false;
+  }
   lyriccore::ProOptions opt; applyLabelOptions(opt);
   opt.setCanvas(canvas_);
   opt.fontName = fontFamily_.toUtf8().toStdString();
@@ -1185,16 +1258,22 @@ bool MainWindow::exportProBundleTo(const QString& path) {
   opt.baseZhSizeAt720 = zhBaseSize_;
   opt.decoration = decoration_;
   opt.titleFollowsSongRule = titleFollows_;
+  // 与 exportProTo 同口径基础样式（此前 probundle 漏设颜色/粗斜/
+  // 对齐/行距，无主题或主题失效时与 .pro 导出不一致）。
+  opt.color = lyriccore::hexToRgb(textColorHex_.toUtf8().toStdString());
+  opt.bold = bold_; opt.italic = italic_;
+  opt.align = static_cast<lyriccore::TextAlign>(align_);
+  opt.lineHeight = lineHeight_;
   if (auto* t = resolveTheme(themeId_)) lyriccore::applyTheme(*t, opt);
-  if (fontPageTouched_) {
-    opt.fontName = fontFamily_.toUtf8().toStdString();
-    opt.fontFamily = opt.fontName;
-    opt.color = lyriccore::hexToRgb(textColorHex_.toUtf8().toStdString());
-    opt.bold = bold_; opt.italic = italic_;
-    opt.align = static_cast<lyriccore::TextAlign>(align_);
-    opt.lineHeight = lineHeight_;
-  }
+  setProperty("tqShellOpNestedAllow", true);  // applyAdv 保鲜可嵌套重跑
   applyAdvToProOptions(opt);
+  setProperty("tqShellOpNestedAllow", false);
+  // P1 空歌词拦截：同 .pro，保鲜失败/无有效歌词页不打包空壳
+  // .probundle、不覆盖原文件。
+  if (!lyriccore::hasExportableLyricPages(pages_)) {
+    setErrorKey(QStringLiteral("qt.emptyLyrics"));
+    return false;
+  }
   opt.withPinyin = pinyinCheck_->isChecked();
   opt.pinyinWithTone = toneCheck_->isChecked();
   opt.withEnglish = !englishCheck_ || englishCheck_->isChecked();
@@ -1589,7 +1668,15 @@ class PresentWindow : public QWidget {
 }  // namespace
 
 bool MainWindow::presentToScreen(int screenIdx) {
-  if (pages_.empty() && !runPipeline()) return false;
+  // C路审计：改歌词未重跑管线时先重跑，不演示旧分页
+  // （与复制/打印/导出保鲜同口径，此前只查 pages 为空）。
+  if ((pages_.empty() || property("tqInputDirty040").toBool()) &&
+      !runPipeline())
+    return false;
+  if (!lyriccore::hasExportableLyricPages(pages_)) {
+    setErrorKey(QStringLiteral("qt.emptyLyrics"));
+    return false;
+  }
   if (!presentWindow_) {
     auto* w = new PresentWindow(nullptr);
     w->owner = this;
@@ -1637,6 +1724,8 @@ void MainWindow::refreshPresentWindow() {
   opt.shapeStrokeW = adv_.shapeStrokeW;
   opt.shapeStrokeColor = QString::fromUtf8(adv_.shapeStrokeColor);
   opt.shapePos = QString::fromUtf8(adv_.shapePos);
+  fillManualPreviewOpt(opt);
+  fillSongBasisPreviewOpt(opt);  // 全歌装饰基准与预览/导出同源，翻页不跳
   fillNextLinePreviewOpt(presentPage_, opt);
   if (!previewBgPath_.isEmpty()) w->canvas->setBackgroundImage(previewBgPath_);
   w->canvas->setPage(&pages_[(size_t)presentPage_],

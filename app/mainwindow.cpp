@@ -1101,8 +1101,18 @@ void MainWindow::setUiThemeId(const QString& id) {
   // 实测 ~260ms/次）。applied 标记区分构造首调（uiTheme_ 默认值
   // 与入参相同但样式尚未应用，不能早退）。
   if (resolved == uiTheme_ &&
-      property("tqAppliedUiTheme").toString() == resolved)
+      property("tqAppliedUiTheme").toString() == resolved) {
+    // B路真机审计：同主题早退也要同步顶栏/菜单勾选（两组独立
+    // QActionGroup，一组选当前主题时另一组可能仍指向旧主题）。
+    for (auto* a : findChildren<QAction*>()) {
+      const QString name = a->objectName();
+      if (name.startsWith(QStringLiteral("menuUiTheme_")) ||
+          name.startsWith(QStringLiteral("topUiTheme_")))
+        a->setChecked(name == QStringLiteral("menuUiTheme_") + uiTheme_ ||
+                    name == QStringLiteral("topUiTheme_") + uiTheme_);
+    }
     return;
+  }
   uiTheme_ = resolved;
   // 对齐后的 5 主题 + 深色液态玻璃档色值/渐变/界面外壳配套（ui_style）
   // 停更新期间批量 repolish，避免中间态逐控件重绘。
@@ -1118,7 +1128,8 @@ void MainWindow::setUiThemeId(const QString& id) {
     const QString name = a->objectName();
     if (name.startsWith(QStringLiteral("menuUiTheme_")) ||
         name.startsWith(QStringLiteral("topUiTheme_")))
-      a->setChecked(name.endsWith(uiTheme_));
+      a->setChecked(name == QStringLiteral("menuUiTheme_") + uiTheme_ ||
+                    name == QStringLiteral("topUiTheme_") + uiTheme_);
   }
   setUpdatesEnabled(wasEnabled);
   scheduleAutoSave();

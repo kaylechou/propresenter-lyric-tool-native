@@ -282,10 +282,19 @@ void MainWindow::retranslateUi() {
            QStringLiteral("qt.paginateContinuous")});
   reCombo(QStringLiteral("nextLinePosCombo"),
           {QStringLiteral("qt.nextLinePosBottom"),
-           QStringLiteral("qt.nextLinePosTop")});
+           QStringLiteral("qt.nextLinePosTop"),
+           QStringLiteral("qt.nextLinePosBottomLeft"),
+           QStringLiteral("qt.nextLinePosBottomRight"),
+           QStringLiteral("qt.nextLinePosTopLeft"),
+           QStringLiteral("qt.nextLinePosTopRight")});
   if (auto* cb = findChild<QComboBox*>(QStringLiteral("labelLangCombo")))
     if (cb->count() > 0)
       cb->setItemText(0, esc(uiTr(QStringLiteral("qt.labelLangFollow"))));
+  reCombo(QStringLiteral("previewEditTransform"),
+          {QStringLiteral("qt.previewEditTransformNone"),
+           QStringLiteral("qt.previewEditTransformUpper"),
+           QStringLiteral("qt.previewEditTransformLower"),
+           QStringLiteral("qt.previewEditTransformTitle")});
   reCombo(QStringLiteral("decorationCombo"),
           {QStringLiteral("qt.decoNone"), QStringLiteral("qt.decoH"),
            QStringLiteral("qt.decoV"), QStringLiteral("qt.decoCorners"),
@@ -429,7 +438,8 @@ void MainWindow::retranslateUi() {
         {"paraManageGroup", "qt.paraManageGroup"},
         {"paraCharFormatGroup", "qt.paraCharFormatGroup"},
         {"paraLabelGroup", "qt.sectionLabelTagLabel"},
-        {"paraNextLineGroup", "qt.nextLineGroup"}};
+        {"paraNextLineGroup", "qt.nextLineGroup"},
+        {"previewEditGroup", "qt.previewEditGroup"}};
     for (auto* g : findChildren<QGroupBox*>())
       if (kGroupKeys.contains(g->objectName()))
         g->setTitle(esc(uiTr(kGroupKeys[g->objectName()])));
@@ -522,6 +532,14 @@ void MainWindow::setUiLangCode(const QString& code) {
   uiLang_ = QString::fromUtf8(
       lyriccore::uiLangCode(lyriccore::parseUiLang(code.toUtf8().toStdString())));
   retranslateUi();  // 9 模块+菜单+控件+状态文案实时刷新
+  // B路真机审计：顶栏/菜单语言勾选即时同步（此前靠外壳 600ms
+  // 定时器，设置载入/程序切换后勾选短暂指向旧语言）。
+  for (auto* a : findChildren<QAction*>()) {
+    const QString name = a->objectName();
+    if (name.startsWith(QStringLiteral("menuLang_")) ||
+        name.startsWith(QStringLiteral("topLang_")))
+      a->setChecked(name.endsWith(uiLang_));
+  }
   scheduleAutoSave();
 }
 

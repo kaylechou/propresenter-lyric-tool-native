@@ -9,6 +9,7 @@
 #include "lyriccore/pptx_export.hpp"
 #include "lyriccore/pro_export.hpp"
 #include "lyriccore/rtf.hpp"
+#include "lyriccore/export_options.hpp"
 #include <cstdio>
 #include <string>
 #include <vector>
@@ -353,6 +354,48 @@ int main(int argc, char** argv) {
     CHECK(writeFile(pptxPath + ".big3x.pptx", bpptx));
     CHECK(!has(bxs, "sz=\"18900\""));
     CHECK(has(bxs, ">圣</a:t>") && has(bxs, ">灵请祢</a:t>"));
+  }
+
+
+  // ---- beta.2：下一句六位置 + 预览逐字位置/字体效果导出 ----
+  {
+    CHECK(nextLinePlacement("bottom",1280,720).align == TextAlign::Center);
+    CHECK(nextLinePlacement("top",1280,720).top);
+    CHECK(nextLinePlacement("bottom-left",1280,720).align == TextAlign::Left);
+    CHECK(nextLinePlacement("bottom-right",1280,720).align == TextAlign::Right);
+    CHECK(nextLinePlacement("top-left",1280,720).top);
+    CHECK(nextLinePlacement("top-right",1280,720).align == TextAlign::Right);
+    CHECK(normalizeNextLinePos("bad") == "bottom");
+    Song es; es.title = "Title";
+    Section sec; sec.name = "主歌";
+    sec.lines = {Line{"Hello world"}, Line{"Next line"}};
+    es.sections = {sec};
+    CharFormat f;
+    f.colorHex = "#AA007F"; f.fontFamily = "KaiTi"; f.sizeScale = 1.2;
+    f.offsetX = 12; f.offsetY = 8;
+    f.strokeColorHex = "#00FF00"; f.strokeWidth = 6;
+    f.shadowOn = true; f.shadowColorHex = "#0000FF";
+    f.shadowOffset = 7; f.shadowRadius = 9; f.shadowOpacity = 0.5;
+    f.gradientOn = true; f.gradientFromHex = "#FF0000";
+    f.gradientToHex = "#FFFF00"; f.gradientAngle = 90;
+    f.textTransform = 1; f.charSpacing = 3; f.lineHeight = 1.4;
+    CHECK(applyCharFormat(es, 0, 0, 0, 5, f));
+    PaginateOptions epo; epo.maxLinesPerPage = 1;
+    auto ep = paginate(es, epo);
+    CHECK(ep[1].sourceSections[0] == 0 && ep[1].sourceLines[0] == 0);
+    ProOptions po; po.showNextLine = true; po.nextLinePos = "bottom-left";
+    std::string ps = strOf(exportPro(es, ep, po, uuids));
+    CHECK(has(ps, "\\dn16"));       // offsetY 8 -> RTF half-points
+    CHECK(has(ps, "\\caps"));
+    CHECK(has(ps, "\\red0\\green255\\blue0"));  // 逐字描边色进色表
+    PptxOptions xo; xo.showNextLine = true; xo.nextLinePos = "bottom-left";
+    std::string xs = strOf(exportPptx(es, ep, xo));
+    CHECK(has(xs, "name=\"NextLine\""));
+    CHECK(has(xs, "algn=\"l\""));
+    CHECK(has(xs, "baseline=\"-"));
+    CHECK(has(xs, "cap=\"all\""));
+    CHECK(has(xs, "FF0000") && has(xs, "FFFF00"));
+    CHECK(has(xs, "outerShdw"));
   }
 
   if (failures == 0) std::printf("ALL CHAR FORMAT EXPORT TESTS PASSED\\n");

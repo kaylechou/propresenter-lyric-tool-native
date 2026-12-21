@@ -125,7 +125,7 @@ int main(int argc, char** argv) {
   const QStringList keys = helptip::registeredKeys();
   const QSet<QString> reg(keys.begin(), keys.end());
   std::printf("help registered=%d\n", (int)keys.size());
-  CHECK(keys.size() == 292);  // 283 + 本批 9（hex×2/画布预设×5/用量关闭/演示取消）
+  CHECK(keys.size() == 318);  // 292 + beta.2 预览编辑 26
   CHECK(keys.size() == reg.size());
   for (const QString& k : keys)
     for (const char* lang : {"zh-CN", "zh-TW", "en", "ja", "ko"}) {

@@ -1050,6 +1050,18 @@ if (info.modifier == "final") {
 return base;
 }
 
+bool hasExportableLyricPages(const std::vector<Page>& pages) {
+  for (const auto& page : pages) {
+    if (page.isTitlePage) continue;
+    for (size_t i = 0; i < page.lines.size(); ++i) {
+      // labelAsTag=false 的段落名正文行不算歌词（paginate 标记 -2）。
+      if (i < page.sourceSections.size() && page.sourceSections[i] == -2)
+        continue;
+      if (!trim(page.lines[i]).empty()) return true;
+    }
+  }
+  return false;
+}
 bool isSectionLabel(const std::string& line, std::string* normalized) {
 SectionLabelInfo info = classifySectionLabel(line);
 if (!info.found) return false;

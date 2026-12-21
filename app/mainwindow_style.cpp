@@ -16,6 +16,7 @@
 #include <QListWidget>
 #include <QListView>
 #include <QPushButton>
+#include <QPlainTextEdit>
 #include <QTimer>
 #include <QVBoxLayout>
 #include <QLabel>
@@ -437,9 +438,18 @@ void MainWindow::refreshThemePreview() {
 int MainWindow::themeCount() const { return themeList_ ? themeList_->count() : 0; }
 void MainWindow::setThemeId(const QString& id) {
   themeId_ = id;
-  fontPageTouched_ = false;  // 新选主题：主题样式为准，之后字体页改动再优先
-  if (auto* t = resolveTheme(id))
-    fontFamily_ = QString::fromUtf8(t->fontFamily);
+  // beta.2：逐字段优先级。已手选字段保留并覆盖主题；未手选字段
+  // 同步为主题实际值，字体页控件与预览/导出一致，不再白/粉双轨。
+  if (auto* t = resolveTheme(id)) {
+    if (!manual_.font) fontFamily_ = QString::fromUtf8(t->fontFamily);
+    if (!manual_.color) textColorHex_ = QString::fromUtf8(t->colorHex);
+    if (!manual_.bold) bold_ = t->bold;
+    if (!manual_.italic) italic_ = t->italic;
+    if (!manual_.align)
+      align_ = t->align == lyriccore::TextAlign::Left ? 0
+               : t->align == lyriccore::TextAlign::Right ? 1 : 2;
+    if (!manual_.lineHeight) lineHeight_ = t->lineHeight;
+  }
   // 同步选中卡 + 已应用加粗 + 两态文案 + 字体页回同步（B09/B10）。
   // 阻断信号防 currentItemChanged 反复刷预览；手动刷一次即可。
   if (themeList_) {
@@ -456,7 +466,11 @@ void MainWindow::setThemeId(const QString& id) {
   refreshFontPreview();
   refreshPreview();
   scheduleAutoSave();
-  showStatusKey(QStringLiteral("qt.appliedTheme"), {id});
+  if (manual_.any())
+    showStatus(QStringLiteral("已应用主题：%1；保留手选%2（手选优先于主题）。")
+                   .arg(id, manualStyleSummary()));
+  else
+    showStatusKey(QStringLiteral("qt.appliedTheme"), {id});
 }
 void MainWindow::setDecorationKind(int kind) {
   decoration_ = static_cast<lyriccore::DecorationKind>(qBound(0, kind, 4));
@@ -468,9 +482,51 @@ bool MainWindow::exportProThemeTo(const QString& dirPath) {
   // 文本取该页首行，字体/字号取当前设置。
   // 批3-A 真后台逐页生成+写盘，真实页数进度，页间可取消；
   // 取消时已写出的页保留并如实报数，不假装全导出。
+  // 真机操作审计 C 路修复：改词未重跑先保鲜，不导出旧词。
+  {
+    // 与 txt/pro 保鲜同口径：脏标记或输入与当前 song 不一致都重跑。
+    bool stale = property("tqInputDirty040").toBool();
+    if (!stale && input_) {
+      const auto parsed = lyriccore::parsePlainText(lyriccore::cleanLyrics(
+          input_->toPlainText().toUtf8().toStdString(), cleanOptions()));
+      if (parsed.sections.size() != song_.sections.size()) stale = true;
+      for (size_t i = 0; !stale && i < parsed.sections.size(); ++i) {
+        if (parsed.sections[i].name != song_.sections[i].name ||
+            parsed.sections[i].lines.size() != song_.sections[i].lines.size())
+          stale = true;
+        for (size_t j = 0; !stale && j < parsed.sections[i].lines.size(); ++j)
+          if (parsed.sections[i].lines[j].text !=
+              song_.sections[i].lines[j].text)
+            stale = true;
+      }
+    }
+    if (stale) {
+      if (!runPipeline()) return false;
+      setProperty("tqInputDirty040", false);
+    }
+  }
+  // 无主题时与 pro/pptx 同口径用默认（首个内置）主题，不直接失败。
   auto* t = resolveTheme(themeId_);
+  lyriccore::ThemeStyle defaultTheme;
+  if (!t && !lyriccore::builtinThemes().empty()) {
+    defaultTheme = lyriccore::builtinThemes().front();
+    t = &defaultTheme;
+  }
   if (!t) { setErrorKey(QStringLiteral("qt.selectTheme")); return false; }
-  if (pages_.empty()) { setErrorKey(QStringLiteral("qt.noPages")); return false; }
+  // P1 空歌词拦截：只有歌名页/空白页不逐页导出 .proTheme 空壳。
+  if (!lyriccore::hasExportableLyricPages(pages_)) {
+    setErrorKey(QStringLiteral("qt.emptyLyrics"));
+    return false;
+  }
+  if (property("tqShellOpRunning").toBool()) {
+    showStatus(QStringLiteral("已有操作正在进行，请等它完成后再试。"));
+    return false;
+  }
+  setProperty("tqShellOpRunning", true);
+  struct OpGuard {
+    MainWindow* w;
+    ~OpGuard() { w->setProperty("tqShellOpRunning", false); }
+  } opGuard{this};
   QDir dir(dirPath);
   if (!dir.exists()) { setErrorKey(QStringLiteral("qt.targetDirMissing")); return false; }
   const OpToken token = beginOpProgress(
@@ -478,6 +534,19 @@ bool MainWindow::exportProThemeTo(const QString& dirPath) {
           .arg(QStringLiteral(".proTheme")),
       0, (int)pages_.size());
   const lyriccore::ThemeStyle themeCopy = *t;
+  // 逐页主题 + 手选样式（颜色/粗斜/对齐/行距）进生效层，与 pro 一致。
+  std::vector<lyriccore::ThemeStyle> pageThemeCopies;
+  for (size_t i = 0; i < pages_.size(); ++i) {
+    auto it = pageThemes_.find((int)i);
+    auto* pt = it == pageThemes_.end() ? nullptr : resolveTheme(it->second);
+    pageThemeCopies.push_back(pt ? *pt : themeCopy);
+  }
+  const auto effColor = lyriccore::hexToRgb(textColorHex_.toUtf8().toStdString());
+  const bool effBold = bold_, effItalic = italic_;
+  const auto effAlign = align_ == 0 ? lyriccore::TextAlign::Left
+                        : align_ == 1 ? lyriccore::TextAlign::Right
+                                      : lyriccore::TextAlign::Center;
+  const double effLineHeight = lineHeight_;
   const auto pagesCopy = pages_;
   const std::string songTitle = song_.title;
   const std::string fontFamily = fontFamily_.toUtf8().toStdString();
@@ -489,7 +558,8 @@ bool MainWindow::exportProThemeTo(const QString& dirPath) {
   auto result = std::make_shared<ThemeResult>();
   auto reporter = std::make_shared<OpReporter>();
   runOpInBackground(
-      [result, reporter, themeCopy, pagesCopy, songTitle, fontFamily, size,
+      [result, reporter, themeCopy, pageThemeCopies, effColor, effBold,
+       effItalic, effAlign, effLineHeight, pagesCopy, songTitle, fontFamily, size,
        canvasW, canvasH, dirPath, stage](const OpToken& tok) {
         const QDir outDir(dirPath);
         for (size_t i = 0; i < pagesCopy.size(); ++i) {
@@ -499,18 +569,27 @@ bool MainWindow::exportProThemeTo(const QString& dirPath) {
               pagesCopy[i].lines.empty() ? songTitle : pagesCopy[i].lines[0];
           eff.fontFamily = fontFamily;
           eff.size = size;
+          eff.color = effColor;
+          eff.bold = effBold;
+          eff.italic = effItalic;
+          eff.align = effAlign;
+          eff.lineHeight = effLineHeight;
           eff.nameSuffix =
               " p" + std::to_string(i + 1) +
               (pagesCopy[i].isTitlePage ? " 歌名页"
                                         : " " + pagesCopy[i].sectionName);
           auto bytes =
-              lyriccore::exportProTheme(themeCopy, canvasW, canvasH, eff);
+              lyriccore::exportProTheme(pageThemeCopies[i], canvasW, canvasH, eff);
+          QString safeName = QString::fromUtf8(pageThemeCopies[i].name);
+          for (QChar bad : QStringLiteral("/\\:*?\"<>|"))
+            safeName.replace(bad, QLatin1Char('-'));
           const QString name = QStringLiteral("%1-p%2.proTheme")
-                                   .arg(QString::fromUtf8(themeCopy.name))
+                                   .arg(safeName)
                                    .arg((int)i + 1);
           const QString partPath =
               mwdetail::exportPartPath(outDir.filePath(name));
-          if (mwdetail::writeFileBytes(partPath, bytes.data(),
+          if (bytes.empty() ||
+              mwdetail::writeFileBytes(partPath, bytes.data(),
                                        (qint64)bytes.size()) != 0 ||
               mwdetail::renameExportPart(outDir.filePath(name)) != 0) {
             QFile::remove(partPath);
@@ -598,12 +677,16 @@ bool MainWindow::saveStyleTemplate(const QString& name) {
 bool MainWindow::applyStyleTemplateByName(const QString& name) {
   for (const auto& t : templates_) {
     if (t.name != name.toUtf8().toStdString()) continue;
-    if (t.font) setFontFamily(QString::fromUtf8(*t.font));
+    if (t.font) { setFontFamily(QString::fromUtf8(*t.font));
+                  markManualStyle(QStringLiteral("font")); }
     if (t.size) setZhBaseSize(*t.size);
-    if (t.color) textColorHex_ = QString::fromUtf8(*t.color);
-    if (t.bold) bold_ = *t.bold;
-    if (t.italic) italic_ = *t.italic;
-    if (t.lh) lineHeight_ = *t.lh;
+    if (t.color) { textColorHex_ = QString::fromUtf8(*t.color);
+                   markManualStyle(QStringLiteral("color")); }
+    if (t.bold) { bold_ = *t.bold; markManualStyle(QStringLiteral("bold")); }
+    if (t.italic) { italic_ = *t.italic;
+                    markManualStyle(QStringLiteral("italic")); }
+    if (t.lh) { lineHeight_ = *t.lh;
+                markManualStyle(QStringLiteral("lineHeight")); }
     if (t.strokeW || t.strokeColor) {
       adv_.strokeOn = true;
       if (t.strokeW) adv_.strokeWidth = *t.strokeW;
@@ -621,7 +704,8 @@ bool MainWindow::applyStyleTemplateByName(const QString& name) {
           adv_.shadowColor = x->stringValue;
       }
     }
-    if (t.align) align_ = *t.align == "left" ? 0 : *t.align == "right" ? 1 : 2;
+    if (t.align) { align_ = *t.align == "left" ? 0 : *t.align == "right" ? 1 : 2;
+                   markManualStyle(QStringLiteral("align")); }
     for (int i = 0; i < sectionCount(); ++i)
       lyriccore::applySectionStyleTemplate(song_, i, t);
     repaginate();

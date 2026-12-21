@@ -75,6 +75,7 @@ void applyTheme(const ThemeStyle& theme, ProOptions& opt) {
 void applyTheme(const ThemeStyle& theme, PptxOptions& opt) {
   opt.fontName = theme.fontFamily;
   opt.color = theme.color();
+  opt.gradient = theme.gradient;  // 与 .pro 同口径（C路审计：此前 pptx 漏渐变）
   opt.strokeColor = theme.strokeColor();
   opt.strokeWidthPt =
       theme.size > 0 ? 63.0 * theme.strokeWidth / theme.size : 0.0;

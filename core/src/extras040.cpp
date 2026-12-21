@@ -609,6 +609,9 @@ std::vector<uint8_t> buildProBundle(
     const std::string& title, const std::vector<uint8_t>& proBytes,
     const std::string& mediaName, const std::vector<uint8_t>& mediaBytes,
     const std::string& posterName, const std::vector<uint8_t>& posterBytes) {
+  // 内层 .pro 为空（无有效歌词页时 exportPro 返回空）不打包空壳
+  // .probundle，调用方据空返回报错不写文件。
+  if (proBytes.empty()) return {};
   std::string safe = title.empty() ? "Untitled" : title;
   for (auto& c : safe) if (c == '/' || c == '\\') c = '_';
   std::vector<ZipEntry> entries;

@@ -477,6 +477,39 @@ return true;
 
 namespace {
 std::string stripBracketPinyinFromLine(const std::string& line) { // L3965
+// A路审计：行尾整句括号拼音（如「奇异恩典！(qi yi en dian)」）
+// 也删——此前只删汉字后逐字注音，行尾拼音在去标点后变成独立拼音
+// 行残留。只删行首/行尾组且本行含汉字，英文括注歌词不误伤
+// （isPinyinBracketContent 严格音节表）。
+{
+  U u0 = toU(line);
+  bool hasHan = false;
+  for (char32_t c : u0) if (isHan3400(c)) hasHan = true;
+  if (hasHan) {
+    auto tryStripGroup = [&](size_t open, size_t close) -> bool {
+      if (open >= close) return false;
+      U inner = trimU(subU(u0, open + 1, close));
+      return inner.size() >= 1 && inner.size() <= 60 &&
+             isPinyinBracketContent(toS(inner));
+    };
+    // 行尾组（多音节）：末个非空字符为右括号，向前找配对左括号
+    size_t e = u0.size();
+    while (e > 0 && isJsSpace(u0[e - 1])) --e;
+    if (e > 0 && (u0[e - 1] == ')' || u0[e - 1] == 0xFF09)) {
+      size_t open = e - 1;
+      while (open > 0 && u0[open] != '(' && u0[open] != 0xFF08) --open;
+      bool multiSyllable = false;
+      for (size_t i = open + 1; i + 1 < e; ++i)
+        if (isJsSpace(u0[i])) multiSyllable = true;
+      if (multiSyllable && (u0[open] == '(' || u0[open] == 0xFF08) &&
+          tryStripGroup(open, e - 1)) {
+        size_t keep = open;
+        while (keep > 0 && isJsSpace(u0[keep - 1])) --keep;
+        if (keep > 0) return stripBracketPinyinFromLine(toS(subU(u0, 0, keep)));
+      }
+    }
+  }
+}
 // 快路径：无括号时无论是否段落名结果都是原行（规范 UTF-8 前提），
 // 免逐行 isLabelLine 扫单表 + 整行 decode/encode。
 if (line.find('(') == std::string::npos &&
@@ -1826,6 +1859,39 @@ OrganizeResult organizeLyrics(const std::string& text, const CleanOptions& opt) 
       OrganizeResult r;
       r.changed = true;  // JS 返回无 changed/title 字段；title 恒空同 JS
       r.text = applyPunctSetting(sectionsToText(org.sections), opt);
+      // A路审计：字幕文本里用户手加的非字幕行（如粘贴 SRT 后在末尾
+      // 补一行歌词）不能被整理吞掉——非序号/时间轴/元数据/cue 原文
+      // 的行作为附加段保留在末尾，改歌词后导出保鲜不丢行。
+      {
+        std::map<std::string, int> cueTexts;
+        for (const auto& c : parsed.cues) ++cueTexts[trimJs(c.text)];
+        std::vector<std::string> extra;
+        for (const auto& rawLine : splitLinesNorm(text)) {
+          std::string line = trimJs(rawLine);
+          if (line.empty()) continue;
+          if (line.find("-->") != std::string::npos) continue;
+          if (line == "WEBVTT" || line.rfind("NOTE", 0) == 0) continue;
+          if (line.rfind("Dialogue:", 0) == 0 ||
+              line.rfind("Format:", 0) == 0 || line[0] == '[')
+            continue;  // ASS 行 / LRC 标签与元数据行
+          bool allDigits = true;
+          for (char ch : line)
+            if (ch < '0' || ch > '9') allDigits = false;
+          if (allDigits) continue;  // SRT 序号
+          auto it = cueTexts.find(line);
+          if (it != cueTexts.end() && it->second > 0) {
+            --it->second;
+            continue;
+          }
+          extra.push_back(line);
+        }
+        if (!extra.empty()) {
+          std::string extraText = applyPunctSetting(
+              joinStr(extra, "\n"), opt);
+          if (!trimJs(extraText).empty())
+            r.text += "\n\n" + extraText;
+        }
+      }
       r.msg = "已整理：去掉时间轴和序号，" + organizeSummary(org);
       return r;
     }

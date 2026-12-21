@@ -4,7 +4,10 @@
 #include <QStringList>
 #include <QString>
 #include <QWidget>
+#include <QRectF>
+#include <vector>
 #include "lyriccore/decoration.hpp"
+#include "lyriccore/export_options.hpp"
 #include "lyriccore/layout_const.hpp"
 #include "lyriccore/model.hpp"
 #include "lyriccore/theme.hpp"
@@ -50,7 +53,25 @@ class PreviewCanvas : public QWidget {
     double songBlockH = 0;
     bool titleFollowsSongRule = true;
     double charSpacing = 0;  // 720 基准画布单位，同导出 kerning
+    bool manualFont = false, manualColor = false, manualBold = false;
+    bool manualItalic = false, manualAlign = false;
+    double lineHeight = 1.0;
+    double marginL = 0, marginT = 0, marginR = 0, marginB = 0;
+    bool gradientOn = false;
+    QString gradientFrom, gradientTo;
+    double gradientAngle = 315;
+    int textTransform = 0;
+    bool strokeOn = false;
+    double strokeWidth = 0;
+    QString strokeColor;
+    bool shadowOn = false;
+    QString shadowColor;
+    double shadowAngle = 315, shadowOffset = 5, shadowRadius = 5;
+    double shadowOpacity = 0.75;
+    int selectedLine = -1, selectedChar = -1;
+    bool selectedWholeLine = false;
   };
+  struct Hit { int line = -1, ch = -1; QRectF rect; };
   void setPage(const lyriccore::Page* page, const lyriccore::ThemeStyle* theme,
                lyriccore::DecorationKind decoration,
                lyriccore::CanvasSize canvas, const Options& opt);
@@ -59,9 +80,13 @@ class PreviewCanvas : public QWidget {
   void setBackgroundFrame(const QPixmap& frame);  // 背景视频帧（空=清除）
   QString backgroundPath() const { return bgPath_; }
   bool hasPage() const { return hasPage_; }
+  std::vector<Hit> textHits() const { return hits_; }
   QSize sizeHint() const override { return QSize(880, 495); }
+ signals:
+  void textClicked(int lineIdx, int charIdx, bool wholeLine);
  protected:
   void paintEvent(QPaintEvent* event) override;
+  void mousePressEvent(QMouseEvent* event) override;
  private:
   void paintContent(QPainter& p);
   // 渲染缓存（批4-C 性能 + 批4集成多页）：同页/同样式/同尺寸重复
@@ -80,4 +105,5 @@ class PreviewCanvas : public QWidget {
   QPixmap bg_;
   QPixmap bgFrame_;
   QString bgPath_;
+  std::vector<Hit> hits_;
 };

@@ -36,6 +36,7 @@
 #include <QFrame>
 #include <QGroupBox>
 #include <QScrollArea>
+#include <QScrollBar>
 #include <QStackedWidget>
 #include "search_client.hpp"
 #include "lyriccore/import.hpp"
@@ -65,8 +66,10 @@ bool inputMatchesSongP0E(QPlainTextEdit* input, QLineEdit* titleEdit,
   if (artistEdit &&
       artistEdit->text().toUtf8().toStdString() != song.artist)
     return false;
-  const std::string cleaned = lyriccore::cleanLyrics(
-      input->toPlainText().toUtf8().toStdString(), clean);
+  const std::string rawText = input->toPlainText().toUtf8().toStdString();
+  const std::string cleaned = lyriccore::looksLikeSubtitles(rawText)
+      ? lyriccore::organizeLyrics(rawText, clean).text
+      : lyriccore::cleanLyrics(rawText, clean);
   const lyriccore::Song parsed = lyriccore::parsePlainText(cleaned);
   if (parsed.sections.size() != song.sections.size()) return false;
   for (size_t i = 0; i < parsed.sections.size(); ++i) {
@@ -208,6 +211,11 @@ void showImportSegment(MainWindow* w, int idx) {
   else if (auto* st =
                w->findChild<QStackedWidget*>(QStringLiteral("importSegStack")))
     st->setCurrentIndex(idx);
+  // 切段后滚回顶部：填入/导入/搜索完成时用户直接看到对应段内容，
+  // 不停留在上一段的滚动位置（A路审计 A43 双击无响应根因）。
+  if (auto* scroll =
+          w->findChild<QScrollArea*>(QStringLiteral("importScroll")))
+    if (auto* bar = scroll->verticalScrollBar()) bar->setValue(0);
 }
 
 // ---- 批3-C：搜索收尾共享逻辑（runSearch/resumeSearch 同一份，
@@ -481,7 +489,11 @@ connect(clipBtn, &QPushButton::clicked, this, [this]{
   if (!input_->toPlainText().trimmed().isEmpty() &&
       !confirmDestructive(uiTr(QStringLiteral("qt.confirmOverwriteInput"))))
     return;
-  input_->setPlainText(QGuiApplication::clipboard()->text()); });
+  input_->setPlainText(QGuiApplication::clipboard()->text());
+  // 整份替换：旧歌分页/预览/段落一并清，不残留上一首（A路审计）
+  song_ = lyriccore::Song{}; pages_.clear();
+  refreshPreview(); refreshSectionList(); refreshSplitPreview();
+  refreshControlStates(); });
 auto* importBtn = new QPushButton(QStringLiteral("打开歌词 / 字幕文件"), pastePanel);
 importBtn->setObjectName("importFile");
 connect(importBtn, &QPushButton::clicked, this, [this] {
@@ -496,7 +508,8 @@ connect(clearBtn, &QPushButton::clicked, this, [this]{
   if (!input_->toPlainText().trimmed().isEmpty() &&
       !confirmDestructive(uiTr(QStringLiteral("qt.confirmClearInput"))))
     return;
-  input_->clear(); pages_.clear(); refreshPreview();
+  input_->clear(); song_ = lyriccore::Song{}; pages_.clear();
+  refreshPreview(); refreshSectionList(); refreshSplitPreview();
   refreshControlStates(); });
 auto* pasteBar = new QHBoxLayout();
 pasteBar->setSpacing(8);
@@ -612,7 +625,12 @@ searchResults_->setSizePolicy(QSizePolicy::Expanding,
                               QSizePolicy::Ignored);
 connect(searchResults_, &QListWidget::itemDoubleClicked, this,
         [this](QListWidgetItem* item) {
-          if (item) applySearchCandidate(searchResults_->row(item));
+          if (!item) return;
+          if (input_ && !input_->toPlainText().trimmed().isEmpty() &&
+              !confirmDestructive(
+                  uiTr(QStringLiteral("qt.confirmOverwriteInput"))))
+            return;
+          applySearchCandidate(searchResults_->row(item));
         });
 searchLayout->addWidget(searchResults_, 1);
 searchRecommendTitle_ = new QLabel(searchPanel);
@@ -631,6 +649,10 @@ searchApplyRow->setSpacing(8);
 searchApplyBtn_ = new QPushButton(QStringLiteral("填入所选候选"), searchPanel);
 searchApplyBtn_->setObjectName("searchApplyCandidate");
 connect(searchApplyBtn_, &QPushButton::clicked, this, [this] {
+  if (!searchResults_ || searchResults_->currentRow() < 0) {
+    showStatusKey(QStringLiteral("qt.viewSourceNone"));
+    return;
+  }
   if (input_ && !input_->toPlainText().trimmed().isEmpty() &&
       !confirmDestructive(uiTr(QStringLiteral("qt.confirmOverwriteInput"))))
     return;
@@ -885,8 +907,12 @@ const QString stageText = uiTr(QStringLiteral("qt.progressPipeline"));
 runOpInBackground(
     [result, reporter, raw, clean, title, artist, po, stageText](
         const OpToken& tok) {
-      result->cleaned =
-          lyriccore::cleanLyrics(raw, clean, &result->garble);
+      // 粘贴字幕（SRT/LRC/VTT/ASS）点管线：按界面提示去时间轴并
+      // 整理段落（organizeLyrics 分组），不再每条字幕自成一段、
+      // 每行一页（A路审计 A04）。
+      result->cleaned = lyriccore::looksLikeSubtitles(raw)
+          ? lyriccore::organizeLyrics(raw, clean).text
+          : lyriccore::cleanLyrics(raw, clean, &result->garble);
       reporter->report(stageText, 1, 3);
       if ((tok && tok->isCancelled()) || result->cleaned.empty()) return;
       result->song = lyriccore::parsePlainText(result->cleaned);
@@ -921,7 +947,14 @@ song_ = result->song;
 // 歌名/歌手未改时保留已设逐字格式（改名则格式失效，不错位套用）
 if (song_.title == prevTitle) song_.titleCharFormats = prevTitleFmts;
 if (song_.artist == prevArtist) song_.artistCharFormats = prevArtistFmts;
-if (song_.sections.empty()) {
+bool hasLyricLine = false;
+for (const auto& sec : song_.sections)
+  if (!sec.lines.empty()) hasLyricLine = true;
+if (song_.sections.empty() || !hasLyricLine) {
+  // 只有段落名没有歌词行：明确失败，不生成只有歌名页的假分页
+  pages_.clear();
+  refreshPreview(); refreshSectionList(); refreshSplitPreview();
+  refreshControlStates();
   setErrorKey(QStringLiteral("qt.noLyricLines"));
   endOpFrame(token, OpOutcome::Fail, statusText());
   return false;
@@ -950,6 +983,12 @@ if (!ensureFreshPagesForTxtExport(
         cleanOptions(), [this] { return runPipelineNestedP0E(this); }))
   return false;
 if (pages_.empty() &&!runPipelineNestedP0E(this)) return false;
+// P1 空歌词拦截：保鲜后仍无有效歌词页（如改成空白/只有段落名）
+// 报错不写文件、不覆盖原文件，不报导出成功。
+if (!lyriccore::hasExportableLyricPages(pages_)) {
+  setErrorKey(QStringLiteral("qt.emptyLyrics"));
+  return false;
+}
 const OpToken token = beginOpProgress(
     uiTr(QStringLiteral("qt.progressExporting"))
         .arg(QStringLiteral(".txt")),
@@ -966,7 +1005,7 @@ runOpInBackground(
         const OpToken& tok) {
       const std::string txt = lyriccore::exportTxt(pagesCopy, labelLang);
       reporter->report(exportStage, 1, 2);
-      if (tok && tok->isCancelled()) return;
+      if ((tok && tok->isCancelled()) || txt.empty()) return;
       *wrBox = mwdetail::writeFileBytes(partPath, txt.data(),
                                         (qint64)txt.size());
       reporter->report(exportStage, 2, 2);
@@ -976,6 +1015,12 @@ if (token->isCancelled()) {
   QFile::remove(partPath);
   showStatus(uiTr(QStringLiteral("qt.progressCancelled")));
   endOpFrame(token, OpOutcome::Cancelled, statusText());
+  return false;
+}
+if (!lyriccore::hasExportableLyricPages(pagesCopy)) {
+  QFile::remove(partPath);
+  setErrorKey(QStringLiteral("qt.emptyLyrics"));
+  endOpFrame(token, OpOutcome::Fail, statusText());
   return false;
 }
 const int wr = *wrBox == 0 ? mwdetail::renameExportPart(path) : *wrBox;
@@ -1012,17 +1057,16 @@ opt.align = static_cast<lyriccore::TextAlign>(align_);
 opt.lineHeight = lineHeight_;
 if (auto* t = resolveTheme(themeId_))
   lyriccore::applyTheme(*t, opt);
-if (fontPageTouched_) {  // 字体页改动优先于主题（选主题不再覆盖）
-  opt.fontName = fontFamily_.toUtf8().toStdString();
-  opt.fontFamily = opt.fontName;
-  opt.color = lyriccore::hexToRgb(textColorHex_.toUtf8().toStdString());
-  opt.bold = bold_; opt.italic = italic_;
-  opt.align = static_cast<lyriccore::TextAlign>(align_);
-  opt.lineHeight = lineHeight_;
-}
 setProperty(kShellOpNestedAllowProp, true);  // applyAdv 保鲜可嵌套重跑
 applyAdvToProOptions(opt);
 setProperty(kShellOpNestedAllowProp, false);
+// P1 空歌词拦截：applyAdv 保鲜重跑失败会清空 pages_，此前仍继续
+// 生成只有歌名页的 .pro 并报成功。无有效歌词页报错不写文件。
+if (!lyriccore::hasExportableLyricPages(pages_)) {
+  setErrorKey(QStringLiteral("qt.emptyLyrics"));
+  endOpFrame(token, OpOutcome::Fail, statusText());
+  return false;
+}
 opt.withPinyin = pinyinCheck_->isChecked();
 opt.pinyinWithTone = toneCheck_->isChecked();
 // 批3-A：.pro 生成（含拼音逐字）在后台，取消不落盘（.part 改名）。
@@ -1091,10 +1135,15 @@ bool MainWindow::importFile(const QString& path) {
   // notice 说明（makeOcrEngine 的 FallbackOcrEngine）。
   // 引擎 shared_ptr 拷贝进后台 lambda（旧 [&] 引用捕获有关窗/
   // 重入悬空风险，审计 L2）；云端 transport 经 syncHttp 线程安全版。
+  lyriccore::OcrEngineConfig ocrConfig = loadOcrEngineConfig();
+  // P1：取消令牌直达 core 子进程运行器，取消即杀 tesseract/Paddle
+  // 子进程（此前只能等识别自己结束，卡死时取消无效）；超时默认
+  // 120s 在 core 统一执行，Windows 亦然。
+  ocrConfig.cancelCheck = [token] { return token->isCancelled(); };
   std::shared_ptr<lyriccore::OcrEngine> ocrEngine =
       lyriccore::makeOcrEngine(
           QCoreApplication::applicationDirPath().toUtf8().toStdString(),
-          loadOcrEngineConfig());
+          ocrConfig);
   lyriccore::OcrEngine& ocr = *ocrEngine;
   QString effectivePath = path;
   QTemporaryDir tmpDir;
@@ -1111,9 +1160,8 @@ bool MainWindow::importFile(const QString& path) {
   lyriccore::ImportOptions importOpt;
   importOpt.clean = cleanOptions();  // 文件导入读校对六开关
   // 真后台跑导入/OCR（QThread），主线程事件循环等待：界面/用时/
-  // 取消全程响应。取消在引擎返回后丢弃结果不填入（tesseract 子
-  // 进程无 core 取消接口，单图取消为「等当前识别结束」口径，
-  // 阶段文案已切正在取消；PDF 逐页在页间即时停）。
+  // 取消全程响应。取消经 cancelCheck 杀 OCR 子进程后丢弃结果不
+  // 填入；PDF 逐页在页间即时停、页内识别同样可杀。
   auto rBox = std::make_shared<lyriccore::FileImportResult>();
   {
     const std::string effPath = effectivePath.toUtf8().toStdString();
@@ -1164,17 +1212,44 @@ bool MainWindow::importFile(const QString& path) {
           QProcess proc;
           proc.start(QString::fromUtf8(renderer.exePath), args);
           bool renderDone = false;
-          for (int waited = 0; waited < 120000; waited += 100) {
-            if (proc.waitForFinished(100)) { renderDone = true; break; }
-            if (token->isCancelled()) {
-              proc.kill();  // 取消即杀渲染进程，不等 120s
-              proc.waitForFinished(3000);
+          bool renderTimedOut = false;
+          // 启动失败（exe 损坏/缺 DLL）立即失败，不空等 120s：
+          // waitForStarted 超时或 error=FailedToStart 都算没起来。
+          bool renderStarted = false;
+          for (int waited = 0; waited < 5000; waited += 100) {
+            if (proc.waitForStarted(100)) { renderStarted = true; break; }
+            if (proc.error() == QProcess::FailedToStart ||
+                proc.state() == QProcess::NotRunning ||
+                token->isCancelled())
               break;
-            }
             refreshOpProgressLabel();
             QApplication::processEvents();
           }
+          if (proc.error() == QProcess::FailedToStart)
+            renderStarted = false;
+          // 极快渲染完的进程 waitForStarted 可能已错过 Running 态：
+          // 正常退出码 0 视为已启动并完成，不误报启动失败。
+          if (!renderStarted &&
+              proc.state() == QProcess::NotRunning &&
+              proc.exitStatus() == QProcess::NormalExit &&
+              proc.exitCode() == 0 &&
+              proc.error() != QProcess::FailedToStart)
+            renderStarted = renderDone = true;
+          if (renderStarted) {
+            for (int waited = 0; waited < 120000; waited += 100) {
+              if (proc.waitForFinished(100)) { renderDone = true; break; }
+              if (proc.state() == QProcess::NotRunning) break;
+              if (token->isCancelled()) {
+                proc.kill();  // 取消即杀渲染进程，不等 120s
+                proc.waitForFinished(3000);
+                break;
+              }
+              refreshOpProgressLabel();
+              QApplication::processEvents();
+            }
+          }
           if (!renderDone && proc.state() != QProcess::NotRunning) {
+            renderTimedOut = !token->isCancelled();
             proc.kill();  // 渲染超时同样杀进程，不留僵尸子进程
             proc.waitForFinished(3000);
           }
@@ -1184,7 +1259,10 @@ bool MainWindow::importFile(const QString& path) {
             return false;
           }
           if (!renderDone || proc.exitCode() != 0) {
-            r.error = "扫描型 PDF 渲染失败（pdftoppm 退出码 " +
+            r.error = renderTimedOut
+                ? "扫描型 PDF 渲染超时（120 秒），已停止；请把页面"
+                  "导出为图片后导入。"
+                : "扫描型 PDF 渲染失败（pdftoppm 退出码 " +
                       std::to_string(proc.exitCode()) +
                       "），请把页面导出为图片后导入。";
           } else {
@@ -1259,10 +1337,15 @@ bool MainWindow::importFile(const QString& path) {
   if (!r.ok) { setError(QString::fromUtf8(r.error)); endOpFrame(token, OpOutcome::Fail, statusText()); return false; }
   input_->setPlainText(QString::fromUtf8(r.text));
   showImportSegment(this, 0);
-  if (!r.title.empty()) titleEdit_->setText(QString::fromUtf8(r.title));
-  else if (titleEdit_->text().trimmed().isEmpty())
-    titleEdit_->setText(QFileInfo(path).completeBaseName());
-  pages_.clear();
+  // 新文件整份替换：歌名取文件认出的、否则文件名；歌手清掉上一首
+  // 的残留（文件未认出歌手时不冒充，A路审计 A17/A18）。
+  titleEdit_->setText(!r.title.empty()
+                          ? QString::fromUtf8(r.title)
+                          : QFileInfo(path).completeBaseName());
+  artistEdit_->clear();
+  song_ = lyriccore::Song{}; pages_.clear();
+  refreshPreview(); refreshSectionList(); refreshSplitPreview();
+  refreshControlStates();
   recordRecentFile(path);
   if (r.notice.empty()) {
     showStatusKey(QStringLiteral("qt.imported"), {QFileInfo(path).fileName()});
@@ -1294,16 +1377,15 @@ opt.decoration = decoration_;
 opt.titleFollowsSongRule = titleFollows_;
 if (auto* t = resolveTheme(themeId_))
   lyriccore::applyTheme(*t, opt);
-if (fontPageTouched_) {
-  opt.fontName = fontFamily_.toUtf8().toStdString();
-  opt.color = lyriccore::hexToRgb(textColorHex_.toUtf8().toStdString());
-  opt.bold = bold_; opt.italic = italic_;
-  opt.align = static_cast<lyriccore::TextAlign>(align_);
-  opt.lineHeight = lineHeight_;
-}
 setProperty(kShellOpNestedAllowProp, true);  // applyAdv 保鲜可嵌套重跑
 applyAdvToPptxOptions(opt);
 setProperty(kShellOpNestedAllowProp, false);
+// P1 空歌词拦截：同 .pro，保鲜失败清空分页后不生成空壳 .pptx。
+if (!lyriccore::hasExportableLyricPages(pages_)) {
+  setErrorKey(QStringLiteral("qt.emptyLyrics"));
+  endOpFrame(token, OpOutcome::Fail, statusText());
+  return false;
+}
 opt.withPinyin = pinyinCheck_->isChecked();
 opt.pinyinWithTone = toneCheck_->isChecked();
 opt.withEnglish = !englishCheck_ || englishCheck_->isChecked();
@@ -1667,6 +1749,9 @@ bool MainWindow::applySearchCandidate(int idx) {
   if (cand0.text.empty() && !fetchSearchCandidateBody(idx)) return false;
   const auto& c = lastSearchOutcome_.candidates[(size_t)idx];
   input_->setPlainText(QString::fromUtf8(c.text));
+  song_ = lyriccore::Song{}; pages_.clear();
+  refreshPreview(); refreshSectionList(); refreshSplitPreview();
+  refreshControlStates();
   showImportSegment(this, 0);
   showStatusKey(QStringLiteral("qt.searchApplied"));
   return true;
@@ -1678,6 +1763,9 @@ bool MainWindow::applySearchRecommendation() {
     return false;
   }
   input_->setPlainText(text);
+  song_ = lyriccore::Song{}; pages_.clear();
+  refreshPreview(); refreshSectionList(); refreshSplitPreview();
+  refreshControlStates();
   showImportSegment(this, 0);
   showStatusKey(QStringLiteral("qt.searchApplied"));
   return true;
@@ -1855,6 +1943,21 @@ void MainWindow::refreshSearchUi() {
           uiTr(QStringLiteral("qt.searchRecommendNone")));
       searchRecommend_->clear();
     }
+  }
+  // 预选推荐候选（无推荐选首个有正文、再无选首项）：用户搜完直接
+  // 点「填入所选候选」有明确所选，不静默无事发生（A路审计 A38）。
+  if (searchResults_->count() > 0 &&
+      searchResults_->currentRow() < 0) {
+    int sel = recIdx;
+    if (sel < 0 || sel >= searchResults_->count()) {
+      sel = 0;
+      for (int i = 0; i < (int)lastSearchOutcome_.candidates.size(); ++i)
+        if (!lastSearchOutcome_.candidates[(size_t)i].text.empty()) {
+          sel = i;
+          break;
+        }
+    }
+    searchResults_->setCurrentRow(sel);
   }
   if (searchApplyBtn_)
     searchApplyBtn_->setEnabled(!lastSearchOutcome_.candidates.empty());

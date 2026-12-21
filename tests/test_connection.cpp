@@ -5,6 +5,7 @@
 #include <QFile>
 #include <QComboBox>
 #include <QListWidget>
+#include <QAbstractItemView>
 #include <QMenuBar>
 #include <QMenu>
 #include <QDialog>
@@ -678,7 +679,7 @@ CHECK(win.findChild<QListWidget*>("themeList") != nullptr);
 {
   // [services] 帮助菜单接线：版本单一来源、动作 objectName、反馈对话框
   // 只构造不断言打开浏览器（离线，不真提交）。
-  CHECK(win.appVersion() == QStringLiteral("1.2.0-beta.1"));
+  CHECK(win.appVersion() == QStringLiteral("1.2.0-beta.2"));
   CHECK(!win.updateCheckInFlight());
   const QList<QAction*> top = win.menuBar()->actions();
   CHECK(top.size() > 5 && top[5]->menu() != nullptr);
@@ -712,10 +713,22 @@ CHECK(win.findChild<QListWidget*>("themeList") != nullptr);
     CHECK(fontPreview != nullptr && !fontPreview->text().isEmpty());
     auto* fontCombo = win.findChild<QComboBox*>("fontCombo");
     CHECK(fontCombo != nullptr && fontCombo->count() > 1);
+    // 真机 2026-12-21：字体下拉须有可见可拖垂直滚动条
+    CHECK(fontCombo != nullptr && fontCombo->view() != nullptr);
+    if (fontCombo && fontCombo->view()) {
+      CHECK(fontCombo->view()->verticalScrollBarPolicy() ==
+            Qt::ScrollBarAlwaysOn);
+      CHECK(fontCombo->view()->horizontalScrollBarPolicy() ==
+            Qt::ScrollBarAlwaysOff);
+      CHECK(fontCombo->maxVisibleItems() == 18);
+    }
     CHECK(win.findChild<QWidget*>("fontSearch") != nullptr);
     CHECK(win.findChild<QWidget*>("labelLangCombo") != nullptr);
     CHECK(win.findChild<QWidget*>("labelBgSwatch") != nullptr);
     CHECK(win.findChild<QWidget*>("nextLineCheck") != nullptr);
+    // 真机 2026-12-21：勾选框须有粗对勾图资源（QSS indicator image）
+    CHECK(QFile::exists(QStringLiteral(":/ui/check-white.png")));
+    CHECK(QFile::exists(QStringLiteral(":/ui/dot-white.png")));
     CHECK(win.findChild<QWidget*>("nextLineEdit") != nullptr);
     auto* themeList2 = win.findChild<QListWidget*>(
         QStringLiteral("themeList"));
@@ -746,6 +759,113 @@ CHECK(win.findChild<QListWidget*>("themeList") != nullptr);
     CHECK(fb->findChild<QPushButton*>(QStringLiteral("feedbackOpenBtn")) != nullptr);
     delete fb;
   }
+}
+
+{
+  // beta.2 真机：手选 #aa007f 后应用 Translucent Box，颜色保留、
+  // 未手选字体同步 Arial；预览像素与 .pro/.pptx 同为粉色。
+  win.setTitleArtist(QStringLiteral("测试歌"), QString());
+  win.setInputText(QStringLiteral("主歌一\n奇异恩典何等甘甜\n我罪已得赦免\n"));
+  CHECK(win.runPipeline());
+  auto* colorEdit = win.findChild<QLineEdit*>(
+      QStringLiteral("textColorEdit"));
+  CHECK(colorEdit != nullptr);
+  if (colorEdit) colorEdit->setText(QStringLiteral("#aa007f"));
+  CHECK(win.manualStyleOverrides().color);
+  win.setThemeId(QStringLiteral("gen-translucent-box"));
+  CHECK(win.textColorHex() == QStringLiteral("#aa007f"));
+  CHECK(win.manualStyleOverrides().font ||
+        win.fontFamily() == QStringLiteral("Arial"));
+  CHECK(win.statusText().contains(QStringLiteral("保留手选")) &&
+        win.statusText().contains(QStringLiteral("颜色")));
+  win.selectPreviewPage(1);
+  auto* canvas = win.findChild<QWidget*>(QStringLiteral("previewCanvas"));
+  CHECK(canvas != nullptr);
+  if (canvas) {
+    canvas->resize(880, 495);
+    QTest::qWait(50);
+    const QImage img = canvas->grab().toImage();
+    bool pink = false;
+    for (int y = 0; y < img.height() && !pink; ++y)
+      for (int x = 0; x < img.width(); ++x) {
+        const QColor c = img.pixelColor(x, y);
+        if (c.red() > 130 && c.green() < 70 && c.blue() > 90 &&
+            c.blue() < 170) { pink = true; break; }
+      }
+    CHECK(pink);
+  }
+  QTemporaryDir mdir; CHECK(mdir.isValid());
+  CHECK(win.exportProTo(mdir.filePath("manual.pro")));
+  QFile mpf(mdir.filePath("manual.pro"));
+  CHECK(mpf.open(QIODevice::ReadOnly));
+  const QByteArray mpro = mpf.readAll();
+  CHECK(mpro.contains("\\red170\\green0\\blue127"));
+  CHECK(win.exportPptxTo(mdir.filePath("manual.pptx")));
+  QFile mxf(mdir.filePath("manual.pptx"));
+  CHECK(mxf.open(QIODevice::ReadOnly));
+  CHECK(mxf.readAll().contains("AA007F"));
+  // 下一句六位置 + 持久化
+  auto* nxPos = win.findChild<QComboBox*>(
+      QStringLiteral("nextLinePosCombo"));
+  CHECK(nxPos != nullptr && nxPos->count() == 6);
+  if (nxPos) {
+    const int idx = nxPos->findData(QStringLiteral("bottom-left"));
+    CHECK(idx >= 0);
+    nxPos->setCurrentIndex(idx);
+  }
+  win.setSettingsDir(mdir.path());
+  CHECK(win.saveSettingsNow());
+  MainWindow win2;
+  win2.setSettingsDir(mdir.path());
+  CHECK(win2.loadSettingsNow());
+  CHECK(win2.manualStyleOverrides().color);
+  CHECK(win2.textColorHex() == QStringLiteral("#aa007f"));
+  auto* nxPos2 = win2.findChild<QComboBox*>(
+      QStringLiteral("nextLinePosCombo"));
+  // 段落页控件建于构造、载入后由 adv extra 恢复需重建口径：
+  // 至少设置文件含 bottom-left 与手选标记。
+  QFile ini(mdir.filePath("settings.ini"));
+  CHECK(ini.open(QIODevice::ReadOnly));
+  const QString iniText = QString::fromUtf8(ini.readAll());
+  CHECK(iniText.contains(QStringLiteral("bottom-left")));
+  CHECK(iniText.contains(QStringLiteral("tqQtManualStyleOverrides")));
+  (void)nxPos2;
+  // 预览逐字编辑：改字+位置/描边/阴影/渐变/大小写/字距行距
+  win.selectPreviewPage(1);
+  bool foundQi = false;
+  for (int li = 0; li < 4 && !foundQi; ++li)
+    if (win.selectPreviewText(li, 0, false) &&
+        win.previewSelectionText() == QStringLiteral("奇"))
+      foundQi = true;
+  CHECK(foundQi);
+  lyriccore::CharFormat fmt;
+  fmt.colorHex = "#00ff00"; fmt.fontFamily = "KaiTi"; fmt.sizeScale = 1.2;
+  fmt.offsetX = 10; fmt.offsetY = 6;
+  fmt.strokeColorHex = "#0000ff"; fmt.strokeWidth = 5;
+  fmt.shadowOn = true; fmt.shadowColorHex = "#ff0000";
+  fmt.shadowOffset = 6; fmt.shadowRadius = 8; fmt.shadowOpacity = 0.6;
+  fmt.gradientOn = true; fmt.gradientFromHex = "#ff0000";
+  fmt.gradientToHex = "#ffff00"; fmt.gradientAngle = 90;
+  fmt.textTransform = 1; fmt.charSpacing = 2; fmt.lineHeight = 1.3;
+  CHECK(win.applyPreviewTextEdit(QStringLiteral("妙"), fmt, false));
+  CHECK(win.previewText().contains(QStringLiteral("妙异恩典")));
+  CHECK(win.exportPptxTo(mdir.filePath("preview-edit.pptx")));
+  QFile pxf(mdir.filePath("preview-edit.pptx"));
+  CHECK(pxf.open(QIODevice::ReadOnly));
+  const QByteArray px = pxf.readAll();
+  CHECK(px.contains("妙"));
+  CHECK(px.contains("FF0000") && px.contains("FFFF00"));
+  CHECK(px.contains("outerShdw"));
+  // 整句编辑
+  win.selectPreviewPage(1);
+  bool foundLine = false;
+  for (int li = 0; li < 4 && !foundLine; ++li)
+    if (win.selectPreviewText(li, 0, true) &&
+        win.previewSelectionText().contains(QStringLiteral("妙异恩典")))
+      foundLine = true;
+  CHECK(foundLine);
+  CHECK(win.applyPreviewTextEdit(QStringLiteral("整句已修改"), fmt, true));
+  CHECK(win.previewText().contains(QStringLiteral("整句已修改")));
 }
 if (failures == 0) std::printf("CONNECTION TESTS PASSED pages=%d preview_chars=%lld\n",
 win.pageCount(), (long long)preview.size());

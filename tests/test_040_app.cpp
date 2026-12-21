@@ -170,9 +170,9 @@ int main(int argc, char** argv) {
                 countColor(labelPro, 0xff, 0x00, 0x00),
                 countColor(labelPro, 0x00, 0xff, 0x00));
     CHECK(countColor(labelPro, 0x33, 0x55, 0x77) == 0);
-    // 红色应出现于 action 标签 + CueGroup 分组色两处
-    CHECK(countColor(labelPro, 0xff, 0x00, 0x00) >= 2);
-    CHECK(countColor(labelPro, 0x00, 0xff, 0x00) >= 2);
+    // 对齐样件后 slide action 无段落 label，逐段色只进 CueGroup 分组色
+    CHECK(countColor(labelPro, 0xff, 0x00, 0x00) >= 1);
+    CHECK(countColor(labelPro, 0x00, 0xff, 0x00) >= 1);
 
     // G36 改歌词不重跑管线直接导出：须导出新歌词而非旧分页
     win4.setInputText(QStringLiteral(

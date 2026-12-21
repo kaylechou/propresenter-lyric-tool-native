@@ -100,6 +100,42 @@ struct PageStyleOverride {
   std::optional<std::optional<TextShadow>> shadow;
   std::string themeId;  // 主题形状几何按此 id（gen-*）
 };
+// 下一句提示位置（真机 2026-12-21）：bottom/top 为居中，
+// bottom-left/bottom-right/top-left/top-right 为四角；未知值回退 bottom。
+// 预览/.pro/.pptx 共用此几何，边距均为 720 基准画布单位，避免三处
+// 各算一份导致位置/对齐不一致。框高由各导出格式按自身行高口径决定。
+struct NextLinePlacement {
+  double x = 0, y = 0, w = 0;
+  TextAlign align = TextAlign::Center;
+  bool top = false;
+};
+inline bool isValidNextLinePos(const std::string& pos) {
+  return pos == "bottom" || pos == "top" || pos == "bottom-left" ||
+         pos == "bottom-right" || pos == "top-left" ||
+         pos == "top-right";
+}
+inline std::string normalizeNextLinePos(const std::string& pos) {
+  return isValidNextLinePos(pos) ? pos : std::string("bottom");
+}
+inline NextLinePlacement nextLinePlacement(
+    const std::string& pos, double canvasW, double canvasH,
+    double marginL = 0, double marginT = 0, double marginR = 0,
+    double marginB = 0) {
+  const std::string p = normalizeNextLinePos(pos);
+  const double s = canvasH / kCanvasBaseH;
+  NextLinePlacement out;
+  out.x = 70.0 * s + marginL * s;
+  out.w = canvasW - 140.0 * s - (marginL + marginR) * s;
+  out.top = p.rfind("top", 0) == 0;
+  out.y = out.top ? 34.0 * s + marginT * s
+                  : canvasH - 84.0 * s - marginB * s;
+  out.align = p.size() >= 5 && p.compare(p.size() - 5, 5, "-left") == 0
+                  ? TextAlign::Left
+              : p.size() >= 6 && p.compare(p.size() - 6, 6, "-right") == 0
+                  ? TextAlign::Right
+                  : TextAlign::Center;
+  return out;
+}
 // 通用背景形状 + 逐行显示 + 下一句 + 版权（Electron shape*/revealMode/
 // nextLine/CCLI 口径）
 struct ShapeSettings {
@@ -197,7 +233,7 @@ struct ProOptions {
   std::map<std::string, std::string> nextLineCustom;  // 段落名->自定义下一句
   double nextLineSize = 36.0;       // 720 基准
   std::optional<Rgb> nextLineColor;
-  std::string nextLinePos = "bottom";  // bottom/top
+  std::string nextLinePos = "bottom";  // bottom/top/bottom-left/bottom-right/top-left/top-right
   std::map<std::string, Rgb> labelColors;
   std::map<std::string, std::string> labelHotKeys;
   // 输出段落标签（1.1.1）：语言（空=原文）+ 背景色/文字色覆盖。
@@ -274,7 +310,7 @@ struct PptxOptions {
   std::map<std::string, std::string> nextLineCustom;
   double nextLineSize = 36.0;
   std::optional<Rgb> nextLineColor;
-  std::string nextLinePos = "bottom";
+  std::string nextLinePos = "bottom";  // 同 ProOptions 六位置
   std::string labelLang;
   std::optional<Rgb> labelBgColor;
   std::optional<Rgb> labelTextColor;

@@ -455,8 +455,13 @@ SearchTransportResponse SearchNetClient::perform(
     resp.error = "已取消";
     return resp;
   }
-  const int timeoutMs =
+  int timeoutMs =
       request.timeoutMs >= 100 ? request.timeoutMs : config_.timeoutMs;
+  // 备用 search-check 服务端串行查四引擎，实测 3.3-9.3s（本机），
+  // 大陆+冷启动易超 15s：备用腿下限 30s，直连不变。
+  if (request.route == SearchRoute::Fallback &&
+      isEnzonicSearchBase(urlText) && timeoutMs < 30000)
+    timeoutMs = 30000;
   QNetworkRequest netRequest(url);
   applyBrowserHeaders(netRequest);
   netRequest.setTransferTimeout(timeoutMs);

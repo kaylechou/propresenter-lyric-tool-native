@@ -170,6 +170,12 @@ optEdges_ = mkOpt("optEdges", QStringLiteral("去行首尾数字符号"), false)
 optSpaces_ = mkOpt("optSpaces", QStringLiteral("只去汉字间空格"), true);
 optPunct_ = mkOpt("optPunct", QStringLiteral("去除标点符号"), true);
 optStripPinyin_ = mkOpt("optStripPinyin", QStringLiteral("去括号拼音"), true);
+// 开关改动置脏：改开关后不点清理直接导出，保鲜重跑按新开关分页，
+// 不导出旧开关的分页（A路审计 A53；脏标记与 040/import 同一口径）。
+for (QCheckBox* cb : {optNotation_, optChords_, optEdges_, optSpaces_,
+                      optPunct_, optStripPinyin_})
+  connect(cb, &QCheckBox::toggled, this,
+          [this](bool) { setProperty("tqInputDirty040", true); });
 optRow1->addStretch(); optRow2->addStretch();
 cleanLayout->addLayout(optRow1);
 cleanLayout->addLayout(optRow2);
@@ -248,7 +254,10 @@ const auto opt = cleanOptions();
 std::string out; QString note;
 if (which == QStringLiteral("clean")) {
 std::vector<lyriccore::GarbleHit> garble;
-out = lyriccore::cleanLyrics(raw, opt, &garble);
+// 粘贴字幕点智能清理：去时间轴并整理段落，同管线口径（A路审计）
+out = lyriccore::looksLikeSubtitles(raw)
+    ? lyriccore::organizeLyrics(raw, opt).text
+    : lyriccore::cleanLyrics(raw, opt, &garble);
 garbleLines_.clear();
 for (const auto& g : garble)
   garbleLines_ << QStringLiteral("原行：%1｜删掉：%2｜结果：%3")
@@ -256,7 +265,9 @@ for (const auto& g : garble)
            QString::fromUtf8(g.result));
 note = QString();  // 状态走 key 模板（见下方）
 input_->setPlainText(QString::fromUtf8(out));
-pages_.clear();
+song_ = lyriccore::Song{}; pages_.clear();
+refreshPreview(); refreshSectionList(); refreshSplitPreview();
+refreshControlStates();
 showStatusKey(QStringLiteral("qt.cleanDoneGarble"),
               {QString::number((int)garble.size())});
 return true;
@@ -272,7 +283,9 @@ out = r.text;
 note = QString::fromUtf8(r.msg.empty() ? "智能整理结构完成" : r.msg);
 }
 input_->setPlainText(QString::fromUtf8(out));
-pages_.clear();
+song_ = lyriccore::Song{}; pages_.clear();
+refreshPreview(); refreshSectionList(); refreshSplitPreview();
+refreshControlStates();
 showStatus(note);  // core 中文动态文案经 translateDynamic 翻译
 return true;
 }

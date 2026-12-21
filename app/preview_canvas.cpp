@@ -4,6 +4,7 @@
 #include "preview_canvas.hpp"
 #include <QFontMetricsF>
 #include <QLinearGradient>
+#include <QMouseEvent>
 #include <QPainter>
 #include <QPainterPath>
 #include <algorithm>
@@ -12,6 +13,7 @@
 #include "lyriccore/paginate.hpp"
 #include "lyriccore/pinyin.hpp"
 #include "lyriccore/extras040.hpp"
+#include "lyriccore/utf8.hpp"
 
 namespace {
 QColor qcolor(const std::string& hex, const QColor& fallback) {
@@ -27,6 +29,20 @@ PreviewCanvas::PreviewCanvas(QWidget* parent) : QWidget(parent) {
   setObjectName(QStringLiteral("previewCanvas"));
   setMinimumSize(480, 270);
   setAutoFillBackground(false);
+  setCursor(Qt::PointingHandCursor);
+  setToolTip(QStringLiteral("点选歌词逐字编辑；Shift+点选整句"));
+}
+void PreviewCanvas::mousePressEvent(QMouseEvent* event) {
+  if (event->button() == Qt::LeftButton) {
+    for (const auto& hit : hits_) {
+      if (hit.rect.contains(event->position())) {
+        emit textClicked(hit.line, hit.ch,
+                         event->modifiers().testFlag(Qt::ShiftModifier));
+        return;
+      }
+    }
+  }
+  QWidget::mousePressEvent(event);
 }
 
 void PreviewCanvas::setPage(const lyriccore::Page* page,
@@ -40,6 +56,7 @@ void PreviewCanvas::setPage(const lyriccore::Page* page,
   decoration_ = decoration;
   canvas_ = canvas;
   opt_ = opt;
+  hits_.clear();
   update();
 }
 void PreviewCanvas::clearPage(const QString& emptyText) {
@@ -99,6 +116,28 @@ void PreviewCanvas::paintEvent(QPaintEvent*) {
                   QString::number(opt_.songBlockH, 'f', 2) +
                   QString::number(opt_.titleFollowsSongRule) +
                   QString::number(opt_.charSpacing, 'f', 3) +
+                  QString::number(opt_.manualFont) +
+                  QString::number(opt_.manualColor) +
+                  QString::number(opt_.manualBold) +
+                  QString::number(opt_.manualItalic) +
+                  QString::number(opt_.manualAlign) +
+                  QString::number(opt_.lineHeight, 'f', 3) +
+                  QString::number(opt_.marginL, 'f', 2) +
+                  QString::number(opt_.marginT, 'f', 2) +
+                  QString::number(opt_.marginR, 'f', 2) +
+                  QString::number(opt_.marginB, 'f', 2) +
+                  QString::number(opt_.gradientOn) + opt_.gradientFrom +
+                  opt_.gradientTo +
+                  QString::number(opt_.gradientAngle, 'f', 2) +
+                  QString::number(opt_.textTransform) +
+                  QString::number(opt_.strokeOn) +
+                  QString::number(opt_.strokeWidth, 'f', 3) +
+                  opt_.strokeColor + QString::number(opt_.shadowOn) +
+                  opt_.shadowColor +
+                  QString::number(opt_.shadowOffset, 'f', 2) +
+                  QString::number(opt_.selectedLine) +
+                  QString::number(opt_.selectedChar) +
+                  QString::number(opt_.selectedWholeLine) +
                   QString::number(hasPage_) +
                   QString::number(page_.isTitlePage) +
                   QString::fromUtf8(page_.sectionName);
@@ -107,9 +146,22 @@ void PreviewCanvas::paintEvent(QPaintEvent*) {
       key += QLatin1Char('\t') + QString::fromUtf8(l);
     for (const auto& row : page_.charFormats)
       for (const auto& f : row)
-        if (f) key += QString::number(f->sizeScale.value_or(1.0), 'f', 3) +
-                      (f->colorHex ? QString::fromUtf8(*f->colorHex)
-                                   : QString());
+        if (f) {
+          key += QString::number(f->sizeScale.value_or(1.0), 'f', 3) +
+                 QString::number(f->offsetX.value_or(0), 'f', 2) +
+                 QString::number(f->offsetY.value_or(0), 'f', 2) +
+                 QString::number(f->strokeWidth.value_or(0), 'f', 2) +
+                 QString::number(f->textTransform.value_or(0)) +
+                 QString::number(f->charSpacing.value_or(0), 'f', 2);
+          for (const auto* v : {&f->colorHex, &f->fontFamily,
+                                &f->strokeColorHex, &f->shadowColorHex,
+                                &f->gradientFromHex, &f->gradientToHex})
+            if (*v) key += QString::fromUtf8(**v);
+          key += QString::number(f->bold.value_or(false)) +
+                 QString::number(f->italic.value_or(false)) +
+                 QString::number(f->shadowOn.value_or(false)) +
+                 QString::number(f->gradientOn.value_or(false));
+        } else key += QLatin1Char('-');
     if (auto it = cacheMap_.find(key); it != cacheMap_.end()) {
       cacheOrder_.removeAll(key);
       cacheOrder_.push_back(key);
@@ -166,6 +218,22 @@ void PreviewCanvas::paintContent(QPainter& p) {
     shadowColor = qcolor(theme_->shadow.colorHex, Qt::black);
     shadowColor.setAlphaF(std::clamp(theme_->shadow.opacity, 0.0, 1.0));
     shadowOff = theme_->shadow.offset;
+  }
+  if (opt_.manualFont) family = opt_.fontFamily;
+  if (opt_.manualColor)
+    textColor = qcolor(opt_.textColorHex.toStdString(), textColor);
+  if (opt_.manualBold) bold = opt_.bold;
+  if (opt_.manualItalic) italic = opt_.italic;
+  if (opt_.manualAlign) align = opt_.align;
+  if (opt_.strokeOn) {
+    strokeW = opt_.strokeWidth;
+    strokeColor = qcolor(opt_.strokeColor.toStdString(), strokeColor);
+  }
+  if (opt_.shadowOn) {
+    hasShadow = true;
+    shadowColor = qcolor(opt_.shadowColor.toStdString(), Qt::black);
+    shadowColor.setAlphaF(std::clamp(opt_.shadowOpacity, 0.0, 1.0));
+    shadowOff = opt_.shadowOffset;
   }
   const bool lightText = luminance(textColor) > 0.55;
   const QRectF full = rect();
@@ -261,7 +329,7 @@ void PreviewCanvas::paintContent(QPainter& p) {
   // 整块等比缩小（拼音/英文/框高/间隙同缩，紧贴关系不变），
   // 缩后重锚 blockTop；装饰 fit 在其后按缩小后几何包住。
   {
-    const double availW = cw - 140.0 * s;
+    const double availW = cw - 140.0 * s - (opt_.marginL + opt_.marginR) * s;
     if (textW > availW && textW > 0 && availW > 0) {
       const double f = availW / textW;
       m.zhSize *= f; m.pinSize *= f; m.enSize *= f;
@@ -441,13 +509,20 @@ void PreviewCanvas::paintContent(QPainter& p) {
           sc = *fmts2[c]->sizeScale;
         double w = S(m.zhSize) * sc;
         if (perChar[c].ch == " ") w *= 0.32;
-        else w += S(opt_.charSpacing * s);  // 字距进槽（审计 C②）
+        else {
+          const double spacing = c < fmts2.size() && fmts2[c] &&
+                                         fmts2[c]->charSpacing
+                                     ? *fmts2[c]->charSpacing
+                                     : opt_.charSpacing;
+          w += S(spacing * s);  // 字距进槽（审计 C②）
+        }
         slotW.push_back(w);
         slotLineW += w;
       }
-      slotStartX = align == 0 ? X(70 * s)
-                   : align == 1 ? X(cw - 70 * s) - slotLineW
-                                : (full.width() - slotLineW) / 2;
+      slotStartX = align == 0 ? X(70 * s + opt_.marginL * s)
+                   : align == 1 ? X(cw - 70 * s - opt_.marginR * s) - slotLineW
+                                : X(cw / 2 + (opt_.marginL - opt_.marginR) * s / 2) -
+                                      slotLineW / 2;
       // 拼音层：全行统一字号（最长音节决定缩比，shuāng/shǒu 同号），
       // 逐字居中于汉字正上方，不挤不漂移。
       const double pinBoxH = m.pinSize * lyriccore::kPinBoxRatio;
@@ -492,8 +567,15 @@ void PreviewCanvas::paintContent(QPainter& p) {
       for (size_t c = 0; c < perChar.size(); ++c) {
         if (!perChar[c].py.empty()) {
           const QString py = QString::fromUtf8(perChar[c].py);
-          const double px = x + (slotW[c] - pfm.horizontalAdvance(py)) / 2;
-          const double pyBase = Y(y) + S(pinBoxH) - pfm.descent();
+          const double offX = c < fmts2.size() && fmts2[c] &&
+                                      fmts2[c]->offsetX
+                                  ? S(*fmts2[c]->offsetX * s) : 0;
+          const double offY = c < fmts2.size() && fmts2[c] &&
+                                      fmts2[c]->offsetY
+                                  ? S(*fmts2[c]->offsetY * s) : 0;
+          const double px = x + offX +
+                            (slotW[c] - pfm.horizontalAdvance(py)) / 2;
+          const double pyBase = Y(y) + offY + S(pinBoxH) - pfm.descent();
           if (hasShadow) {
             p.setPen(shadowColor);
             p.drawText(QPointF(px + 1, pyBase + 1), py);
@@ -513,6 +595,22 @@ void PreviewCanvas::paintContent(QPainter& p) {
       const auto runs = lyriccore::resolvedRuns(page_.lines[i], fmts);
       struct RunDraw {
         QString text; QFont font; QColor color; double w; double adv;
+        int charStart = 0, charCount = 1;
+        double offX = 0, offY = 0;
+        std::optional<lyriccore::CharFormat> fmt;
+        std::optional<lyriccore::ResolvedRun> run;
+      };
+      auto transformed = [](QString t, int mode) {
+        if (mode == 1) return t.toUpper();
+        if (mode == 2) return t.toLower();
+        if (mode == 3) {
+          bool start = true;
+          for (int k = 0; k < t.size(); ++k) {
+            if (t[k].isLetter() && start) t[k] = t[k].toUpper();
+            start = !t[k].isLetterOrNumber();
+          }
+        }
+        return t;
       };
       std::vector<RunDraw> draws;
       double lineW = 0;
@@ -536,7 +634,10 @@ void PreviewCanvas::paintContent(QPainter& p) {
             const QColor parsed(QString::fromUtf8(*fmt->colorHex));
             if (parsed.isValid()) col = parsed;
           }
-          const QString t = QString::fromUtf8(perChar[c].ch);
+          const int mode = fmt && fmt->textTransform
+                               ? *fmt->textTransform : opt_.textTransform;
+          const QString t = transformed(
+              QString::fromUtf8(perChar[c].ch), mode);
           double adv = QFontMetricsF(f).horizontalAdvance(t);
           // 宽字形（粗体/全角标点）超槽宽时只缩该字字号进槽，
           // 槽位划分不变、拼音逐字对齐不漂移（批2-D）。
@@ -546,10 +647,16 @@ void PreviewCanvas::paintContent(QPainter& p) {
             f.setPixelSize(px);
             adv = QFontMetricsF(f).horizontalAdvance(t);
           }
-          draws.push_back({t, f, col, slotW[c], adv});
+          RunDraw d; d.text = t; d.font = f; d.color = col;
+          d.w = slotW[c]; d.adv = adv; d.charStart = (int)c;
+          d.offX = fmt && fmt->offsetX ? S(*fmt->offsetX * s) : 0;
+          d.offY = fmt && fmt->offsetY ? S(*fmt->offsetY * s) : 0;
+          d.fmt = fmt;
+          draws.push_back(d);
           lineW += slotW[c];
         }
       }
+      int runCharPos = 0;
       for (const auto& r : runs) {
         if (withPin) break;
         QFont f(r.fontFamily ? QString::fromUtf8(*r.fontFamily) : family);
@@ -561,41 +668,126 @@ void PreviewCanvas::paintContent(QPainter& p) {
         if (r.color) {
           c = QColor::fromRgbF(r.color->r, r.color->g, r.color->b);
         }
-        const QString t = QString::fromUtf8(r.text);
+        const int mode = r.textTransform ? *r.textTransform
+                                         : opt_.textTransform;
+        const QString t = transformed(QString::fromUtf8(r.text), mode);
+        const int count = (int)lyriccore::charCount(r.text);
+        const double spacing = r.charSpacing.value_or(opt_.charSpacing);
+        f.setLetterSpacing(QFont::AbsoluteSpacing, S(spacing * s));
         const double w = QFontMetricsF(f).horizontalAdvance(t);
-        draws.push_back({t, f, c, w, w});
+        RunDraw d; d.text = t; d.font = f; d.color = c; d.w = w; d.adv = w;
+        d.charStart = runCharPos; d.charCount = std::max(1, count);
+        d.offX = S(r.offsetX * s); d.offY = S(r.offsetY * s); d.run = r;
+        draws.push_back(d);
+        runCharPos += count;
         lineW += w;
       }
       double x = withPin ? slotStartX
-                 : align == 0 ? X(70 * s)
-                 : align == 1 ? X(cw - 70 * s) - lineW
-                              : (full.width() - lineW) / 2;
+                 : align == 0 ? X(70 * s + opt_.marginL * s)
+                 : align == 1 ? X(cw - 70 * s - opt_.marginR * s) - lineW
+                              : X(cw / 2 + (opt_.marginL - opt_.marginR) * s / 2) -
+                                    lineW / 2;
       const double baseline = Y(y) + S(m.zhBoxHeight) * 0.82;
       for (const auto& d : draws) {
+        const double dx = x + d.offX, dy = baseline + d.offY;
         QPainterPath path;
-        path.addText(QPointF(x + (d.w - d.adv) / 2, baseline), d.font,
-                     d.text);
-        if (hasShadow) {
+        path.addText(QPointF(dx + (d.w - d.adv) / 2, dy), d.font, d.text);
+        bool runShadow = hasShadow;
+        QColor runShadowColor = shadowColor;
+        double runShadowOff = shadowOff;
+        if (d.fmt && d.fmt->shadowOn) {
+          runShadow = *d.fmt->shadowOn;
+          if (d.fmt->shadowColorHex)
+            runShadowColor = qcolor(*d.fmt->shadowColorHex, Qt::black);
+          runShadowColor.setAlphaF(std::clamp(
+              d.fmt->shadowOpacity.value_or(0.75), 0.0, 1.0));
+          runShadowOff = d.fmt->shadowOffset.value_or(5);
+        } else if (d.run && d.run->shadowOn) {
+          runShadow = *d.run->shadowOn;
+          if (d.run->shadowColor)
+            runShadowColor = QColor::fromRgbF(d.run->shadowColor->r,
+                                              d.run->shadowColor->g,
+                                              d.run->shadowColor->b);
+          runShadowColor.setAlphaF(std::clamp(
+              d.run->shadowOpacity.value_or(0.75), 0.0, 1.0));
+          runShadowOff = d.run->shadowOffset.value_or(5);
+        }
+        if (runShadow) {
           p.save();
-          p.translate(std::max(1.0, S(shadowOff) / 2),
-                      std::max(1.0, S(shadowOff) / 2));
-          p.fillPath(path, shadowColor);
+          p.translate(std::max(1.0, S(runShadowOff * s) / 2),
+                      std::max(1.0, S(runShadowOff * s) / 2));
+          p.fillPath(path, runShadowColor);
           p.restore();
         }
-        if (theme_ && theme_->gradient) {
-          QLinearGradient g(x, baseline - S(m.zhSize), x + d.w, baseline);
-          const auto& gr = *theme_->gradient;
-          g.setColorAt(0, QColor::fromRgbF(gr.start.r, gr.start.g, gr.start.b));
-          g.setColorAt(1, QColor::fromRgbF(gr.end.r, gr.end.g, gr.end.b));
-          p.fillPath(path, g);
-        } else {
-          p.fillPath(path, d.color);
+        std::optional<std::pair<QColor, QColor>> grad;
+        if (d.fmt && d.fmt->gradientOn && *d.fmt->gradientOn &&
+            d.fmt->gradientFromHex && d.fmt->gradientToHex)
+          grad = {qcolor(*d.fmt->gradientFromHex, d.color),
+                  qcolor(*d.fmt->gradientToHex, d.color)};
+        else if (d.run && d.run->gradientOn && *d.run->gradientOn &&
+                 d.run->gradientFrom && d.run->gradientTo)
+          grad = {QColor::fromRgbF(d.run->gradientFrom->r,
+                                   d.run->gradientFrom->g,
+                                   d.run->gradientFrom->b),
+                  QColor::fromRgbF(d.run->gradientTo->r,
+                                   d.run->gradientTo->g,
+                                   d.run->gradientTo->b)};
+        else if (!(d.fmt && d.fmt->gradientOn && !*d.fmt->gradientOn) &&
+                 !(d.run && d.run->gradientOn && !*d.run->gradientOn)) {
+          if (opt_.gradientOn)
+            grad = {QColor(opt_.gradientFrom), QColor(opt_.gradientTo)};
+          else if (!opt_.manualColor && theme_ && theme_->gradient)
+            grad = {QColor::fromRgbF(theme_->gradient->start.r,
+                                     theme_->gradient->start.g,
+                                     theme_->gradient->start.b),
+                    QColor::fromRgbF(theme_->gradient->end.r,
+                                     theme_->gradient->end.g,
+                                     theme_->gradient->end.b)};
         }
-        if (strokeW > 0) {
-          QPen pen(strokeColor,
-                   std::max(0.6, S(strokeW * m.zhSize / 100.0)));
+        if (grad && grad->first.isValid() && grad->second.isValid()) {
+          QLinearGradient g(dx, dy - S(m.zhSize), dx + d.w, dy);
+          g.setColorAt(0, grad->first); g.setColorAt(1, grad->second);
+          p.fillPath(path, g);
+        } else p.fillPath(path, d.color);
+        double runStrokeW = strokeW;
+        QColor runStrokeColor = strokeColor;
+        if (d.fmt && d.fmt->strokeWidth) runStrokeW = *d.fmt->strokeWidth;
+        if (d.fmt && d.fmt->strokeColorHex)
+          runStrokeColor = qcolor(*d.fmt->strokeColorHex, runStrokeColor);
+        if (d.run && d.run->strokeWidth) runStrokeW = *d.run->strokeWidth;
+        if (d.run && d.run->strokeColor)
+          runStrokeColor = QColor::fromRgbF(d.run->strokeColor->r,
+                                            d.run->strokeColor->g,
+                                            d.run->strokeColor->b);
+        if (runStrokeW > 0) {
+          QPen pen(runStrokeColor,
+                   std::max(0.6, S(runStrokeW * m.zhSize / 100.0)));
           pen.setJoinStyle(Qt::RoundJoin);
           p.strokePath(path, pen);
+        }
+        const QRectF hitRect(dx, Y(y) + d.offY, std::max(8.0, d.w),
+                             S(m.zhBoxHeight));
+        for (int k = 0; k < d.charCount; ++k) {
+          QRectF r = hitRect;
+          if (d.charCount > 1) {
+            r.setLeft(hitRect.left() + hitRect.width() * k / d.charCount);
+            r.setWidth(hitRect.width() / d.charCount);
+          }
+          hits_.push_back({(int)i, d.charStart + k, r});
+        }
+        if ((int)i == opt_.selectedLine &&
+            (opt_.selectedWholeLine ||
+             (opt_.selectedChar >= d.charStart &&
+              opt_.selectedChar < d.charStart + d.charCount))) {
+          QRectF r = hitRect;
+          if (!opt_.selectedWholeLine && d.charCount > 1) {
+            const int k = opt_.selectedChar - d.charStart;
+            r.setLeft(hitRect.left() + hitRect.width() * k / d.charCount);
+            r.setWidth(hitRect.width() / d.charCount);
+          }
+          p.setBrush(Qt::NoBrush);
+          p.setPen(QPen(QColor(0xff, 0xc8, 0x4d), 2));
+          p.drawRoundedRect(r.adjusted(1, 1, -1, -1), 4, 4);
         }
         x += d.w;
       }
@@ -617,7 +809,7 @@ void PreviewCanvas::paintContent(QPainter& p) {
       // 英文长行防溢出（批2-D）：超可用宽时等比缩字号整行入画布，
       // 不截断、不出左右边距（框高推进不变，紧贴关系保持）。
       {
-        const double availPx = S(cw - 140.0 * s);
+        const double availPx = S(cw - 140.0 * s - (opt_.marginL + opt_.marginR) * s);
         const double w0 = QFontMetricsF(f).horizontalAdvance(t);
         if (w0 > availPx && w0 > 0)
           f.setPixelSize(std::max(
@@ -625,9 +817,9 @@ void PreviewCanvas::paintContent(QPainter& p) {
       }
       p.setFont(f);
       const double w = QFontMetricsF(f).horizontalAdvance(t);
-      double x = align == 0 ? X(70 * s)
-                 : align == 1 ? X(cw - 70 * s) - w
-                              : (full.width() - w) / 2;
+      double x = align == 0 ? X(70 * s + opt_.marginL * s)
+                 : align == 1 ? X(cw - 70 * s - opt_.marginR * s) - w
+                              : X(cw / 2 + (opt_.marginL - opt_.marginR) * s / 2) - w / 2;
       const double baseline = Y(y) + S(enBoxH) - QFontMetricsF(f).descent();
       if (hasShadow) {
         p.setPen(shadowColor);
@@ -647,13 +839,15 @@ void PreviewCanvas::paintContent(QPainter& p) {
                                              : QColor(opt_.nextLineColor);
     if (opt_.nextLineColor.isEmpty()) nc.setAlpha(190);
     p.setPen(nc);
-    p.drawText(QRectF(X(70 * s),
-                      Y(opt_.nextLinePos == QStringLiteral("top")
-                            ? 34 * s
-                            : ch - 84 * s),
-                      S(cw - 140 * s), S(50 * s)),
-               align == 0 ? Qt::AlignLeft : align == 1 ? Qt::AlignRight
-                                                       : Qt::AlignCenter,
+    const auto place = lyriccore::nextLinePlacement(
+        opt_.nextLinePos.toStdString(), cw, ch, opt_.marginL, opt_.marginT,
+        opt_.marginR, opt_.marginB);
+    p.drawText(QRectF(X(place.x), Y(place.y), S(place.w), S(50 * s)),
+               place.align == lyriccore::TextAlign::Left
+                   ? Qt::AlignLeft
+                   : place.align == lyriccore::TextAlign::Right
+                         ? Qt::AlignRight
+                         : Qt::AlignCenter,
                opt_.nextLine);
   }
 }

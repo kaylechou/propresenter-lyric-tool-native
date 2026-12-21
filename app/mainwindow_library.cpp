@@ -51,6 +51,14 @@ categoryTree_ = new QTreeWidget(page);
 categoryTree_->setObjectName("categoryTree");
 categoryTree_->setHeaderLabel(QStringLiteral("分类"));
 libraryList_ = new QListWidget(page); libraryList_->setObjectName("libraryList");
+// B路真机审计：禁用态即时跟随选择，不等 600ms 定时器（此前选歌/
+// 选分类后立刻点载入/删除/归类/改名，按钮仍禁用、点击无反应）。
+connect(libraryList_, &QListWidget::currentRowChanged, this,
+        [this](int) { refreshControlStates(); });
+connect(categoryTree_, &QTreeWidget::currentItemChanged, this,
+        [this](QTreeWidgetItem*, QTreeWidgetItem*) {
+          refreshControlStates();
+        });
 midRow->addWidget(categoryTree_, 1); midRow->addWidget(libraryList_, 2);
 pl->addLayout(midRow);
 auto* catNameEdit = new QLineEdit(page);
@@ -205,6 +213,11 @@ if (!themeId_.isEmpty() && pageThemes_.count(0) == 0) {
   draft.titleStyles = ts;
 }
 if (draft.title.empty()) { setErrorKey(QStringLiteral("qt.titleEmptyLibrary")); return false; }
+// B路真机审计：空歌词不入歌库（此前只查歌名，空词歌可保存，
+// 载入后无内容、中央库/导出再报错）。
+if (QString::fromUtf8(draft.lyrics).trimmed().isEmpty()) {
+  setErrorKey(QStringLiteral("qt.emptyLyrics")); return false;
+}
 // 批3-D：译文随保存落盘 sidecar（LibSong 不存译文，载入重跑管线时恢复）
 persistCurrentTranslations();
 const std::string id = lyriccore::upsertSong(library_.songs, draft);
@@ -277,6 +290,15 @@ bool addToTree(std::vector<lyriccore::CategoryNode>& nodes,
 
 void MainWindow::refreshLibraryUi() {
   if (!libraryList_) return;
+  // B路真机审计：刷新（搜索/切语言/保存/归类后）保留所选歌与
+  // 所选分类，此前 clear 后选择全丢、后续操作静默失效。
+  std::string keepSongId;
+  if (libraryList_->currentRow() >= 0 &&
+      libraryList_->currentRow() < (int)visibleSongIds_.size())
+    keepSongId = visibleSongIds_[(size_t)libraryList_->currentRow()];
+  QString keepCatId;
+  if (categoryTree_ && categoryTree_->currentItem())
+    keepCatId = categoryTree_->currentItem()->data(0, Qt::UserRole).toString();
   library_ = lyriccore::normalizeLibrary(library_);
   if (categoryTree_) {
     categoryTree_->clear();
@@ -287,6 +309,20 @@ void MainWindow::refreshLibraryUi() {
       fillTree(it, n.children);
     }
     categoryTree_->expandAll();
+    if (!keepCatId.isEmpty()) {
+      std::function<bool(QTreeWidgetItem*)> restoreCat =
+          [&](QTreeWidgetItem* it) -> bool {
+        if (it->data(0, Qt::UserRole).toString() == keepCatId) {
+          categoryTree_->setCurrentItem(it);
+          return true;
+        }
+        for (int i = 0; i < it->childCount(); ++i)
+          if (restoreCat(it->child(i))) return true;
+        return false;
+      };
+      for (int i = 0; i < categoryTree_->topLevelItemCount(); ++i)
+        if (restoreCat(categoryTree_->topLevelItem(i))) break;
+    }
   }
   if (libraryCatFilter_) {
     const QString cur = libraryCatFilter_->currentData().toString();
@@ -315,6 +351,13 @@ void MainWindow::refreshLibraryUi() {
         (s.artist.empty() ? QString()
                           : QStringLiteral(" — ") + QString::fromUtf8(s.artist)));
   }
+  if (!keepSongId.empty())
+    for (size_t i = 0; i < visibleSongIds_.size(); ++i)
+      if (visibleSongIds_[i] == keepSongId) {
+        libraryList_->setCurrentRow((int)i);
+        break;
+      }
+  refreshControlStates();
 }
 int MainWindow::libraryVisibleCount() const {
   return static_cast<int>(visibleSongIds_.size());
@@ -335,9 +378,19 @@ bool MainWindow::loadLibrarySong(int visibleIdx) {
     artistEdit_->setText(QString::fromUtf8(s.artist));
     input_->setPlainText(QString::fromUtf8(s.lyrics));
     pageThemes_.clear();
+    QString loadedThemeId;
     for (const auto& ta : s.themes) {
-      if (ta.page == 0) themeId_ = QString::fromUtf8(ta.themeId);
+      if (ta.page == 0) loadedThemeId = QString::fromUtf8(ta.themeId);
       pageThemes_[(int)ta.page] = QString::fromUtf8(ta.themeId);
+    }
+    // 主题经 setThemeId 同步样式页选中态（此前只改 themeId_，
+    // 样式页仍显示旧主题）；歌名样式在其后覆盖，不被主题盖回。
+    if (!loadedThemeId.isEmpty()) setThemeId(loadedThemeId);
+    if (s.titlePage) {
+      if (englishCheck_) englishCheck_->setChecked(s.titlePage->showTr);
+      if (pinyinCheck_) pinyinCheck_->setChecked(s.titlePage->showPy);
+      if (!s.titlePage->lang.empty())
+        setTargetLangCode(QString::fromUtf8(s.titlePage->lang));
     }
     if (s.titleStyles && s.titleStyles->para) {
       const auto& para = *s.titleStyles->para;
@@ -348,10 +401,21 @@ bool MainWindow::loadLibrarySong(int visibleIdx) {
       if (auto* x = para.find("bold"); x && x->isBool()) bold_ = x->boolValue;
       if (auto* x = para.find("italic"); x && x->isBool())
         italic_ = x->boolValue;
+      // 保存时捕获的对齐/行距载入也要恢复（此前只存不读）。
+      if (auto* x = para.find("align"); x && x->isString())
+        align_ = x->stringValue == "left" ? 0
+                 : x->stringValue == "right" ? 1 : 2;
+      if (auto* x = para.find("lh"); x && x->isNumber())
+        lineHeight_ = x->numberValue;
     }
-    pages_.clear();
-    showStatusKey(QStringLiteral("qt.loadedLibrarySong"),
-                  {QString::fromUtf8(s.title)});
+    // B路真机审计：载入即分页，预览显示所载歌（此前 pages_.clear
+    // 但不刷预览，预览仍是上一首歌；导出靠保鲜才纠正）。
+    const QString loadedTitle = QString::fromUtf8(s.title);
+    if (input_->toPlainText().trimmed().isEmpty() || !runPipeline()) {
+      pages_.clear();
+      refreshPreview();
+    }
+    showStatusKey(QStringLiteral("qt.loadedLibrarySong"), {loadedTitle});
     return true;
   }
   setErrorKey(QStringLiteral("qt.librarySongNotFound")); return false;
@@ -373,9 +437,23 @@ bool MainWindow::addCategory(const QString& name, const QString& parentId) {
   const QString n = name.trimmed();
   if (n.isEmpty()) { setErrorKey(QStringLiteral("qt.categoryNameEmpty")); return false; }
   lyriccore::CategoryNode node;
-  node.id = "cat-" + std::to_string(library_.categoryTree.size() + 1) + "-" +
-            std::to_string(lyriccore::flattenCategoryTree(
-                               library_.categoryTree).size() + 1);
+  // B路真机审计：id 必须全树唯一。旧公式按当前规模生成，删一个
+  // 分类再新增会与已有分类撞 id，改名/删除/筛选串到另一分类。
+  {
+    std::vector<std::string> existing;
+    for (const auto& e :
+         lyriccore::flattenCategoryTree(library_.categoryTree))
+      existing.push_back(e.id);
+    int seq = (int)existing.size() + 1;
+    for (;;) {
+      node.id = "cat-" + std::to_string(seq) + "-" +
+                std::to_string(existing.size() + 1);
+      if (std::find(existing.begin(), existing.end(), node.id) ==
+          existing.end())
+        break;
+      ++seq;
+    }
+  }
   node.name = n.toUtf8().toStdString();
   if (!addToTree(library_.categoryTree, parentId.toUtf8().toStdString(), node)) {
     setErrorKey(QStringLiteral("qt.parentCategoryNotFound")); return false;
@@ -481,8 +559,10 @@ bool MainWindow::exportLibraryFolderTo(const QString& dirPath,
   if (!currentSongId.empty() &&
       property("tqInputDirty040").toBool()) {
     if (!runPipeline()) {
-      showStatus(QStringLiteral(
-          "当前歌词已修改但清理分页失败，文件夹导出已中止，未导出旧内容。"));
+      showStatus(lastOpCancelled_
+          ? QStringLiteral("文件夹导出已取消：清理分页阶段已取消，未导出旧内容。")
+          : QStringLiteral(
+                "当前歌词已修改但清理分页失败，文件夹导出已中止，未导出旧内容。"));
       return false;
     }
   }
@@ -516,7 +596,6 @@ bool MainWindow::exportLibraryFolderTo(const QString& dirPath,
   const bool italicCopy = italic_;
   const int alignCopy = align_;
   const double lineHeightCopy = lineHeight_;
-  const bool fontPageTouchedCopy = fontPageTouched_;
   const int maxCharsCopy = maxChars_;
   const int maxLinesCopy = maxLines_;
   const bool titlePageCopy = titlePage_;
@@ -544,7 +623,7 @@ bool MainWindow::exportLibraryFolderTo(const QString& dirPath,
        canvasCopy, zhBaseCopy, decorationCopy, titleFollowsCopy,
        withEnglishCopy, withPinyinCopy, pinyinToneCopy,
        textColorHexCopy, boldCopy, italicCopy, alignCopy,
-       lineHeightCopy, fontPageTouchedCopy, maxCharsCopy, maxLinesCopy,
+       lineHeightCopy, maxCharsCopy, maxLinesCopy,
        titlePageCopy](const OpToken& tok) {
         const QDir dir(dirPathCopy);
         const int total = (int)plan.size();
@@ -631,17 +710,7 @@ bool MainWindow::exportLibraryFolderTo(const QString& dirPath,
             if (auto* t = resolveThemeIn(songThemeId,
                                          snap.importedThemes))
               lyriccore::applyTheme(*t, opt);
-            if (isCurrent && fontPageTouchedCopy) {
-              opt.fontName = fontFamilyCopy.toUtf8().toStdString();
-              opt.fontFamily = opt.fontName;
-              opt.color = lyriccore::hexToRgb(
-                  textColorHexCopy.toUtf8().toStdString());
-              opt.bold = boldCopy;
-              opt.italic = italicCopy;
-              opt.align = static_cast<lyriccore::TextAlign>(alignCopy);
-              opt.lineHeight = lineHeightCopy;
-            }
-            applyAdvToProOptionsFor(opt, songPageThemes, pages, snap);
+            applyAdvToProOptionsFor(opt, songPageThemes, pages, snap, isCurrent);
             opt.withPinyin = withPinyinCopy;
             opt.pinyinWithTone = pinyinToneCopy;
             const auto out = lyriccore::exportPro(parsed, pages, opt);
@@ -663,16 +732,7 @@ bool MainWindow::exportLibraryFolderTo(const QString& dirPath,
             if (auto* t = resolveThemeIn(songThemeId,
                                          snap.importedThemes))
               lyriccore::applyTheme(*t, opt);
-            if (isCurrent && fontPageTouchedCopy) {
-              opt.fontName = fontFamilyCopy.toUtf8().toStdString();
-              opt.color = lyriccore::hexToRgb(
-                  textColorHexCopy.toUtf8().toStdString());
-              opt.bold = boldCopy;
-              opt.italic = italicCopy;
-              opt.align = static_cast<lyriccore::TextAlign>(alignCopy);
-              opt.lineHeight = lineHeightCopy;
-            }
-            applyAdvToPptxOptionsFor(opt, songPageThemes, snap);
+            applyAdvToPptxOptionsFor(opt, songPageThemes, snap, isCurrent);
             opt.withPinyin = withPinyinCopy;
             opt.pinyinWithTone = pinyinToneCopy;
             opt.withEnglish = withEnglishCopy;
@@ -1024,6 +1084,8 @@ QDialog* MainWindow::createCentralLibraryDialogFixed() {
     if (titleEdit_ && !e.title.isEmpty()) titleEdit_->setText(e.title);
     if (artistEdit_ && !e.artist.isEmpty()) artistEdit_->setText(e.artist);
     if (input_) input_->setPlainText(lyrics);
+    // B路真机审计：中央库载入即分页，预览不残留上一首歌。
+    if (!runPipeline()) { pages_.clear(); refreshPreview(); }
     endOpFrame(token, OpOutcome::Ok,
                uiTr(QStringLiteral("qt.centralResults")).arg(1));
     dialog->accept();

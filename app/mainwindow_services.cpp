@@ -33,7 +33,7 @@
 #include <memory>
 
 #ifndef LYRICTOOL_VERSION
-#define LYRICTOOL_VERSION "1.2.0-beta.1"  // 无 CMake 注入时的 fallback
+#define LYRICTOOL_VERSION "1.2.0-beta.2"  // 无 CMake 注入时的 fallback
 #endif
 
 namespace {
@@ -335,7 +335,8 @@ QDialog* MainWindow::createFeedbackDialog() {
               if (!id.empty()) {
                 recordFeedbackReceipt(
                     QString::fromUtf8(form.title) +
-                    QStringLiteral(" · 编号 ") + QString::fromUtf8(id));
+                        QStringLiteral(" · 编号 ") + QString::fromUtf8(id),
+                    true);  // Worker 已提交，回执不写待提交
                 showStatus(QStringLiteral(
                     "反馈已提交，编号 %1（TG 推送与 Issues 镜像由服务端触发）。")
                                .arg(QString::fromUtf8(id)));
