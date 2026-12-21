@@ -977,6 +977,8 @@ bool MainWindow::restoreDraft() {
   QFile f(draftFilePath());
   if (!f.open(QIODevice::ReadOnly)) return false;
   const QJsonObject obj = QJsonDocument::fromJson(f.readAll()).object();
+  f.close();  // 必须先关文件再弹窗/清草稿：Windows 下文件打开时
+              // QFile::remove 失败，选「否」删不掉草稿（Win CI 实证）
   const QString lyrics = obj.value(QStringLiteral("lyrics")).toString();
   const QString title = obj.value(QStringLiteral("title")).toString();
   if (lyrics.trimmed().isEmpty() && title.trimmed().isEmpty())
