@@ -10,4 +10,7 @@ struct CharPinyin { std::string ch; std::string py; };  // py 空 = 非汉字/�
 struct PinyinOptions { bool withTone = true; };
 std::vector<CharPinyin> pinyinPerChar(const std::string& line, PinyinOptions opt = {});
 std::string pinyinLine(const std::string& line, PinyinOptions opt = {});  // 空格分隔整行拼音
+// 表外汉字清单（审计 F32）：是汉字但字表无读音的字（去重保序），
+// 供界面提示「这些字没有拼音」；标点/英文不算缺字。空=全覆盖。
+std::vector<std::string> pinyinMissingChars(const std::string& line);
 }

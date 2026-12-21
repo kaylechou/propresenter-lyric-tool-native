@@ -33,7 +33,7 @@
 #include <memory>
 
 #ifndef LYRICTOOL_VERSION
-#define LYRICTOOL_VERSION "1.1.1"  // 无 CMake 注入时的 fallback
+#define LYRICTOOL_VERSION "1.2.0-beta.1"  // 无 CMake 注入时的 fallback
 #endif
 
 namespace {
@@ -74,7 +74,13 @@ void MainWindow::checkForUpdates() {
   if (!updateDirectBase_.trimmed().isEmpty())
     cfg.directApiBase = updateDirectBase_.trimmed().toStdString();
   updateInFlight_ = true;
-  beginOpProgress(uiTr(QStringLiteral("qt.updateChecking")));
+  updateCheckCancelled_ = false;
+  updateOpToken_ = beginOpProgress(uiTr(QStringLiteral("qt.updateChecking")));
+  updateOpToken_->setAbort([this] {
+    if (!updateInFlight_ || updateCheckCancelled_) return;
+    updateCheckCancelled_ = true;
+    if (updateReply_) updateReply_->abort();  // finished 里按取消结算
+  });
   startUpdateLeg(cfg, /*useBackup=*/false);
 }
 
@@ -94,11 +100,11 @@ void MainWindow::startUpdateLeg(const lyriccore::UpdateConfig& cfg,
   request.setTransferTimeout(kUpdateTimeoutMs);
   request.setAttribute(QNetworkRequest::RedirectPolicyAttribute,
                        QNetworkRequest::NoLessSafeRedirectPolicy);
-  updateOpProgress(uiTr(QStringLiteral("qt.progressDownloadingRoute"))
-                       .arg(useBackup
-                                ? uiTr(QStringLiteral("qt.routeBackup"))
-                                : uiTr(QStringLiteral("qt.routeDirect"))));
+  updateOpFrame(updateOpToken_,
+                uiTr(QStringLiteral("qt.updateChecking")) +
+                    (useBackup ? uiTr(QStringLiteral("qt.updateRouteBackupTag")) : QString()));
   QNetworkReply* reply = updateNam_->get(request);
+  updateReply_ = reply;
   // 整腿超时兜底（transferTimeout 只管无数据传输，慢速滴流另加计时，
   // 同 translate_client）。
   auto timedOut = std::make_shared<bool>(false);
@@ -111,7 +117,17 @@ void MainWindow::startUpdateLeg(const lyriccore::UpdateConfig& cfg,
   timer->start(kUpdateTimeoutMs);
   connect(reply, &QNetworkReply::finished, this,
           [this, cfg, useBackup, reply, timedOut] {
+            if (updateReply_ == reply) updateReply_ = nullptr;
             reply->deleteLater();
+            if (updateCheckCancelled_) {
+              // 用户取消：不换备用腿、不报失败，中性结算。
+              updateInFlight_ = false;
+              showStatus(uiTr(QStringLiteral("qt.progressCancelled")));
+              endOpFrame(updateOpToken_, OpOutcome::Cancelled,
+                         statusText());
+              updateOpToken_.reset();
+              return;
+            }
             const int status =
                 reply->attribute(QNetworkRequest::HttpStatusCodeAttribute)
                     .toInt();
@@ -120,7 +136,8 @@ void MainWindow::startUpdateLeg(const lyriccore::UpdateConfig& cfg,
             auto fail = [this](const QString& detail) {
               updateInFlight_ = false;
               showStatusKey(QStringLiteral("qt.updateFailed"), {detail});
-              endOpProgress(false, statusText());
+              endOpFrame(updateOpToken_, OpOutcome::Fail, statusText());
+              updateOpToken_.reset();
             };
             // 明确拒绝不回退（换线路治不好权限问题）。
             if (status == 401 || status == 403) {
@@ -154,7 +171,8 @@ void MainWindow::startUpdateLeg(const lyriccore::UpdateConfig& cfg,
             if (!r.ok) {
               showStatusKey(QStringLiteral("qt.updateFailed"),
                             {dynTr(QString::fromUtf8(r.error))});
-              endOpProgress(false, statusText());
+              endOpFrame(updateOpToken_, OpOutcome::Fail, statusText());
+              updateOpToken_.reset();
             } else if (r.updateAvailable) {
               const QString link = !r.releaseUrl.empty()
                                        ? QString::fromUtf8(r.releaseUrl)
@@ -165,7 +183,10 @@ void MainWindow::startUpdateLeg(const lyriccore::UpdateConfig& cfg,
               showStatusKey(QStringLiteral("qt.updateLatestVersion"),
                             {QString::fromUtf8(r.latestVersion)});
             }
-            if (r.ok) endOpProgress(true, statusText());
+            if (r.ok) {
+              endOpFrame(updateOpToken_, OpOutcome::Ok, statusText());
+              updateOpToken_.reset();
+            }
           });
 }
 
@@ -226,8 +247,21 @@ QDialog* MainWindow::createFeedbackDialog() {
   cancelBtn->setObjectName(QStringLiteral("feedbackCancelBtn"));
   layout->addWidget(buttons);
   connect(buttons, &QDialogButtonBox::rejected, dialog, &QDialog::reject);
+  // 批3-A：提交中对话框内取消按钮（状态栏被模态挡住）+ 阶段行。
+  auto* submitStatus = new QLabel(dialog);
+  submitStatus->setObjectName(QStringLiteral("feedbackSubmitStatus"));
+  submitStatus->setWordWrap(true);
+  layout->addWidget(submitStatus);
+  auto* opCancelBtn = new QPushButton(
+      uiTr(QStringLiteral("button.cancel")), dialog);
+  opCancelBtn->setObjectName(QStringLiteral("feedbackOpCancelBtn"));
+  opCancelBtn->setVisible(false);
+  layout->addWidget(opCancelBtn);
+  connect(opCancelBtn, &QPushButton::clicked, this,
+          [this] { requestOpCancel(); });
   connect(openBtn, &QPushButton::clicked, dialog,
-          [this, dialog, category, title, body, contact, error] {
+          [this, dialog, category, title, body, contact, error, openBtn,
+           cancelBtn, submitStatus, opCancelBtn] {
             lyriccore::FeedbackForm form;
             form.category = lyriccore::parseFeedbackCategory(
                 category->currentData().toString().toStdString());
@@ -263,6 +297,20 @@ QDialog* MainWindow::createFeedbackDialog() {
             }
             if (workerBase.compare(QStringLiteral("off"),
                                    Qt::CaseInsensitive) != 0) {
+              // 长操作状态：阶段/用时（状态栏）+ 对话框内阶段行与
+              // 取消；提交期间禁用提交/关闭防重入与关窗悬空（L2/L12）。
+              const OpToken token = beginOpProgress(
+                  uiTr(QStringLiteral("qt.feedbackSubmitting")));
+              openBtn->setEnabled(false);
+              cancelBtn->setEnabled(false);
+              opCancelBtn->setVisible(true);
+              submitStatus->setText(
+                  uiTr(QStringLiteral("qt.feedbackSubmitting")));
+              auto finishSubmitUi = [openBtn, cancelBtn, opCancelBtn] {
+                openBtn->setEnabled(true);
+                cancelBtn->setEnabled(true);
+                opCancelBtn->setVisible(false);
+              };
               while (workerBase.endsWith(QLatin1Char('/')))
                 workerBase.chop(1);
               const auto payload =
@@ -272,6 +320,15 @@ QDialog* MainWindow::createFeedbackDialog() {
                   workerBase + QStringLiteral("/submit"),
                   QByteArray::fromStdString(
                       lyriccore::stringifyJson(payload, -1)));
+              finishSubmitUi();
+              if (r.cancelled || token->isCancelled()) {
+                // 用户取消：不回退 Issues、不丢已填内容。
+                submitStatus->setText(
+                    uiTr(QStringLiteral("qt.progressCancelled")));
+                endOpFrame(token, OpOutcome::Cancelled,
+                           uiTr(QStringLiteral("qt.progressCancelled")));
+                return;
+              }
               const std::string id = (r.status >= 200 && r.status < 300)
                   ? lyriccore::parseFeedbackWorkerId(r.body.toStdString())
                   : "";
@@ -282,10 +339,14 @@ QDialog* MainWindow::createFeedbackDialog() {
                 showStatus(QStringLiteral(
                     "反馈已提交，编号 %1（TG 推送与 Issues 镜像由服务端触发）。")
                                .arg(QString::fromUtf8(id)));
+                endOpFrame(token, OpOutcome::Ok, statusText());
                 dialog->accept();
                 return;
               }
               // Worker 不通：回退 Issues 预填，不丢用户已填内容。
+              submitStatus->setText(
+                  uiTr(QStringLiteral("qt.feedbackFallbackIssues")));
+              endOpFrame(token, OpOutcome::Fail, submitStatus->text());
             }
             const std::string url = lyriccore::buildGithubIssueUrl(
                 lyriccore::defaultUpdateRepo(), form);

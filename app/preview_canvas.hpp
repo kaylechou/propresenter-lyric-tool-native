@@ -1,5 +1,7 @@
 #pragma once
+#include <QMap>
 #include <QPixmap>
+#include <QStringList>
 #include <QString>
 #include <QWidget>
 #include "lyriccore/decoration.hpp"
@@ -11,6 +13,7 @@
 // fitDecorationCentered 装饰）绘制主题文字色/字体/粗斜/描边/阴影/渐变、
 // 装饰图形、背景图（可选）、逐字拼音（居中于每字正上方）与译文紧贴。
 // 画布坐标 = 所选输出屏幕像素，控件内等比缩放铺满留边距；不另写排版。
+class QPainter;
 class PreviewCanvas : public QWidget {
   Q_OBJECT
  public:
@@ -37,6 +40,16 @@ class PreviewCanvas : public QWidget {
     QString shapeStrokeColor = QStringLiteral("#ffffff");
     QString shapePos = QStringLiteral("text");
     QString nextLine;
+    double nextLineSize = 36.0;
+    QString nextLineColor;
+    QString nextLinePos = QStringLiteral("bottom");
+    // 审计 C⑥：全歌装饰基准（整首最长行/最大块）+ 歌名页跟随档 +
+    // 字距。0=未传（按本页，旧行为）；caller 传全歌基准后预览装饰
+    // 与导出同源、翻页不跳动。接线在 mainwindow_preview（并行路）。
+    double songTextW = 0;
+    double songBlockH = 0;
+    bool titleFollowsSongRule = true;
+    double charSpacing = 0;  // 720 基准画布单位，同导出 kerning
   };
   void setPage(const lyriccore::Page* page, const lyriccore::ThemeStyle* theme,
                lyriccore::DecorationKind decoration,
@@ -50,6 +63,14 @@ class PreviewCanvas : public QWidget {
  protected:
   void paintEvent(QPaintEvent* event) override;
  private:
+  void paintContent(QPainter& p);
+  // 渲染缓存（批4-C 性能 + 批4集成多页）：同页/同样式/同尺寸重复
+  // paint 直接贴图；多页 LRU 式保留最近 16 帧，翻页来回不重绘
+  // （单帧缓存时切页每页都全量绘制，实测 ~50ms/次）。背景视频帧
+  // 在播时不缓存。key 含全部绘制输入；超限整表清（简单有界，
+  // 内存上限约 16 帧画布图）。
+  QMap<QString, QPixmap> cacheMap_;
+  QStringList cacheOrder_;
   lyriccore::Page page_;
   bool hasPage_ = false;
   const lyriccore::ThemeStyle* theme_ = nullptr;

@@ -20,10 +20,11 @@ if(WIN32)
 elseif(APPLE)
   target_link_libraries(mainwindow PRIVATE "-framework Security")
 endif()
-# 版本号单一来源：根 CMake project VERSION -> 编译定义注入 app 层
+# 版本号单一来源：根 CMake LYRICTOOL_DISPLAY_VERSION（验收版带 -beta 后缀，
+# project VERSION 1.2.0 供 Mac bundle 数字版本）-> 编译定义注入 app 层
 # （更新检查/反馈页脚共用；代码内有 fallback，见 mainwindow_services.cpp）。
 target_compile_definitions(mainwindow PUBLIC
-  LYRICTOOL_VERSION="${PROJECT_VERSION}")
+  LYRICTOOL_VERSION="${LYRICTOOL_DISPLAY_VERSION}")
 target_include_directories(mainwindow PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 qt_add_executable(ProPagesTool main.cpp)
 target_link_libraries(ProPagesTool PRIVATE mainwindow)

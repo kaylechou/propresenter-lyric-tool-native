@@ -96,45 +96,61 @@ BlockMetrics fitBlock(double canvasH, int lineCount, double baseZhSize,
                       bool withPinyin, bool withEnglish, double minZhSize,
                       double basePinSize, double baseEnSize,
                       double maxCharScale) {
-  // 数值对齐 2026-12-15 对照版（PRO_EXPORT_GAPS.md §4.2，720 高基准 s=canvasH/720）：
-  // 歌词页中文 84 / 拼音 34 / 英文 42；框高中文 1.16、拼音 1.32、英文 1.38
-  // （留足下行部）；层间拼音→中文 +2s、中文→英文 +4s；行间隙 26s。
+  // 数值对齐 2026-12-15 对照版（PRO_EXPORT_GAPS.md §4.2）：zh=84 时
+  // 拼音 34 / 英文 42；框高中文 1.16、拼音 1.32、英文 1.38（留足
+  // 下行部）；层间拼音→中文 +2、中文→英文 +4、行间隙 26。
+  // 任务A 成组联动：间隙随 zh 等比（gap*ForZh），字号改到
+  // 100/150 或整块 shrink 时拼音位置/字号/间距同比例，不再固定
+  // 绝对间隙；zh=84（及画布等比 126@1080 等）时与对照版逐值一致。
   // 取舍（明确修正，不照抄）：对照版单行块高公式含 +10s，但逐行实际推进
   // 只有 +2s+4s=+6s，total 每行高估 4s、整块略偏上、装饰 bottom 略偏下。
   // Qt 版块高只含实际层间隙（+6s），与对照版居中位置差 2s/行，须真机比对后定。
   const double s = canvasH / kCanvasBaseH;
-  const double gapPin = withPinyin ? 2.0 * s : 0.0;
-  const double gapEn = withEnglish ? 4.0 * s : 0.0;
-  const double lineGap = 26.0 * s;
   // 逐字倍率防护（补丁 B）：放大字（sizeScale>1）按最大倍率重算
   // 中文框高，整块随之变高并触发下方自动缩整页字号；<=1 不变。
   const double effScale = maxCharScale > 1.0 ? maxCharScale : 1.0;
   double zh = baseZhSize;
-  auto compute = [&](double z) {
-    const double ratio = baseZhSize > 0 ? z / baseZhSize : 1.0;
-    double pin = !withPinyin ? 0.0
-               : basePinSize > 0 ? basePinSize * ratio : z * 34.0 / kBaseZhSizeAt720;
-    double en = !withEnglish ? 0.0
-              : baseEnSize > 0 ? baseEnSize * ratio : z * 42.0 / kBaseZhSizeAt720;
-    const double zhBox = z * 1.16 * effScale;
-    double block = (withPinyin ? pin * 1.32 + gapPin : 0.0) + zhBox +
-                   (withEnglish ? gapEn + en * 1.38 : 0.0);
-    double total = block * lineCount + lineGap * std::max(0, lineCount - 1);
-    // 放大时另预留装饰上下间距（四角 gapV=30s*k，k 同 decoration.hpp
-    // 钳制口径）+ 安全边距 12s，装饰包住整块且不出画布；未放大时
-    // 保持原 0.92 口径逐值不变。
+  auto limitFor = [&](double z) {
     double limit = canvasH * 0.92;
     if (effScale > 1.0) {
       const double k = std::clamp(z / (kBaseZhSizeAt720 * s), 0.4, 2.5);
       limit = std::min(limit, canvasH - 2.0 * (30.0 * s * k + 12.0 * s));
     }
-    BlockMetrics m{z, pin, en, block, total, total <= limit};
+    return limit;
+  };
+  auto compute = [&](double z) {
+    const double ratio = baseZhSize > 0 ? z / baseZhSize : 1.0;
+    double pin = !withPinyin ? 0.0
+               : basePinSize > 0 ? basePinSize * ratio : pinSizeForZh(z);
+    double en = !withEnglish ? 0.0
+              : baseEnSize > 0 ? baseEnSize * ratio : enSizeForZh(z);
+    const double gapPin = withPinyin ? gapAfterPinyinForZh(z) : 0.0;
+    const double gapEn = withEnglish ? gapAfterLyricsForZh(z) : 0.0;
+    const double lineGap = lineGapForZh(z);
+    const double zhBox = z * kZhBoxRatio * effScale;
+    double block = (withPinyin ? pin * kPinBoxRatio + gapPin : 0.0) + zhBox +
+                   (withEnglish ? gapEn + en * kEnBoxRatio : 0.0);
+    double total = block * lineCount + lineGap * std::max(0, lineCount - 1);
+    // 放大时另预留装饰上下间距（四角 gapV=30s*k，k 同 decoration.hpp
+    // 钳制口径）+ 安全边距 12s，装饰包住整块且不出画布；未放大时
+    // 保持原 0.92 口径逐值不变。
+    BlockMetrics m{z, pin, en, block, total, total <= limitFor(z)};
     m.gapAfterPinyin = gapPin; m.gapAfterLyrics = gapEn; m.lineGap = lineGap;
     m.maxCharScale = effScale; m.zhBoxHeight = zhBox;
     return m;
   };
   BlockMetrics m = compute(zh);
   while (!m.fitsCanvas && zh > minZhSize) { zh -= 2; m = compute(zh); }
+  // 任务A 保入画布：到常规下限仍放不下（行数过多/逐字放大等）时
+  // 继续等比缩（整块各层同比例，紧贴不重叠），直至入画布；
+  // 不溢出/不裁优先于 minZhSize 下限。解析缩放兜底保证收敛。
+  for (int guard = 0; !m.fitsCanvas && zh > 0 && guard < 64; ++guard) {
+    const double limit = limitFor(zh);
+    double f = (m.totalHeight > 0 && limit > 0) ? limit / m.totalHeight : 0.5;
+    if (!(f > 0) || f >= 1.0) f = 0.5;
+    zh *= f * 0.999;
+    m = compute(zh);
+  }
   return m;
 }
 }

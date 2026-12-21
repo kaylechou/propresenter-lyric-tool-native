@@ -1,5 +1,8 @@
 // 补丁 C（2026-12-16）：mainwindow 按 9 模块分文件实现同一类，行为不变；
 // 共享状态集中在 mainwindow.hpp，本文件只实现本模块 builder + 方法。
+// 批2-C（2026-12-21）：字体枚举补全过滤真机口径（审计 B05/B06）、每控件
+// 独立标签（B07）、色块与非法色值提示（B08）、双行行距实时预览与
+// 主题/模板应用后控件回同步（B09）。原地精修，objectName 不变。
 #include "mainwindow_internal.hpp"
 #include "lyriccore/font_names.hpp"
 #include <QCheckBox>
@@ -15,34 +18,155 @@
 #include <QPushButton>
 #include <QColorDialog>
 #include <QColor>
+#include <QSignalBlocker>
+#include <QStyledItemDelegate>
+
+namespace {
+// 字体下拉 delegate（批4集成性能）：此前每项 setItemData(FontRole)
+// 使 QComboBox sizeHint 逐项按该族字体量宽、逐族加载字体面
+// （本机 1521 族，构造 wrap 字体页实测 2.3s）。改绘制时才给
+// 可见行设族字体（下拉里仍以自身字体呈现），sizeHint 用界面
+// 字体量宽不扫全表。族名存 item 的 UserRole（addItem data）。
+class FontItemDelegate : public QStyledItemDelegate {
+ public:
+  using QStyledItemDelegate::QStyledItemDelegate;
+  void paint(QPainter* painter, const QStyleOptionViewItem& option,
+             const QModelIndex& index) const override {
+    QStyleOptionViewItem opt = option;
+    const QString fam = index.data(Qt::UserRole).toString();
+    if (!fam.isEmpty()) {
+      opt.font.setFamily(fam);
+      opt.font.setPixelSize(15);
+    }
+    QStyledItemDelegate::paint(painter, opt, index);
+  }
+};
+}  // namespace
 
 QWidget* MainWindow::buildFontPage(QWidget* stack) {
-// 字体页（1.1.1 重排）：分组表单、每控件有标签、颜色带色块选择器、
+// 字体页：分组表单、每控件独立标签、颜色带色块选择器、
 // 控件合理宽度不拉满、改动实时预览。
 auto* page = new QWidget(stack); auto* pl = new QVBoxLayout(page);
 fontCombo_ = new QComboBox(page); fontCombo_->setObjectName("fontCombo");
-fontCombo_->setEditable(true);
-fontCombo_->setMaximumWidth(420);
-for (const QString& fam : systemFontFamilies())
-  fontCombo_->addItem(QString::fromUtf8(
-      lyriccore::fontDisplayName(fam.toUtf8().toStdString())), fam);
-fontCombo_->setCurrentText(QString::fromUtf8(
-    lyriccore::fontDisplayName(fontFamily_.toUtf8().toStdString())));
+// 真机口径（B05）：可编辑下拉的默认补全器按当前文本「微软雅黑」过滤
+// 弹出列表，展开只见匹配项，看起来像只剩一个字体。枚举本身是全量
+// （systemFontFamilies），故下拉改不可编辑（无补全器过滤），搜索走
+// 独立搜索框按中文名/英文名过滤，展开即见全部系统字体。
+fontCombo_->setEditable(false);
+// 批4集成性能：sizeHint 不再逐项量 1521 个字体名（布局激活时
+// 反复全量扫描是构造 stack-wrap 段热点）；宽度由 min/max 钳定，
+// 下拉列表仍按内容宽弹出（view 自身 sizeHint）。
+fontCombo_->setSizeAdjustPolicy(
+    QComboBox::AdjustToMinimumContentsLengthWithIcon);
+fontCombo_->setMinimumContentsLength(24);
+fontCombo_->setItemDelegate(new FontItemDelegate(fontCombo_));
+fontCombo_->setMinimumWidth(420);
+fontCombo_->setMaximumWidth(560);
+fontCombo_->setMaxVisibleItems(18);
+const QStringList allFams = systemFontFamilies();
+auto* fontCount = new QLabel(page);
+fontCount->setObjectName("fontCountLabel");
+fontCount->setWordWrap(true);
+// 复审计性能：显示名映射每键过滤都对全部字体重算（Win 数百字体），
+// 预计算一次随 lambda 捕获，过滤只做子串匹配。
+const auto allDisp = [allFams] {
+  QStringList d;
+  d.reserve(allFams.size());
+  for (const QString& fam : allFams)
+    d << QString::fromUtf8(
+        lyriccore::fontDisplayName(fam.toUtf8().toStdString()));
+  return d;
+}();
+auto fillFonts = [this, allFams, allDisp, fontCount](const QString& filter) {
+  const QString keep = fontFamily_;
+  QSignalBlocker block(fontCombo_);
+  fontCombo_->clear();
+  int shown = 0;
+  for (int fi = 0; fi < allFams.size(); ++fi) {
+    const QString& fam = allFams[fi];
+    const QString& disp = allDisp[fi];
+    if (!filter.isEmpty() &&
+        !disp.contains(filter, Qt::CaseInsensitive) &&
+        !fam.contains(filter, Qt::CaseInsensitive))
+      continue;
+    // 推荐清单（Windows/WPS 自带）加 ★，与字体提示口径一致；
+    // item 文本只是显示名，选中回调走 data 里的 family（B06）。
+    const bool rec = isRecommendedFont(fam);
+    fontCombo_->addItem(rec ? disp + QStringLiteral(" ★") : disp, fam);
+    const int row = fontCombo_->count() - 1;
+    // 族字体呈现走 FontItemDelegate 绘制时设置（见上），不在此
+    // 逐项写 FontRole（sizeHint 全表量宽热点）。
+    fontCombo_->setItemData(
+        row,
+        rec ? uiTr(QStringLiteral("qt.fontRecommendedTip")).arg(fam)
+            : fam,
+        Qt::ToolTipRole);
+    ++shown;
+  }
+  int idx = fontCombo_->findData(keep);
+  if (idx < 0) {
+    // 当前字体被搜索过滤掉：不静默跳到第一项（界面与实际字体不一致，
+    // B06），把当前字体以占位项保留在首行并选中，清空搜索即恢复。
+    const QString disp = QString::fromUtf8(
+        lyriccore::fontDisplayName(keep.toUtf8().toStdString()));
+    fontCombo_->insertItem(
+        0,
+        uiTr(QStringLiteral("qt.fontCurrentPlaceholder"))
+            .arg(disp, filter.isEmpty()
+                           ? uiTr(QStringLiteral("qt.fontNotInstalled"))
+                           : uiTr(QStringLiteral("qt.fontFilteredOut"))),
+        keep);
+    idx = 0;
+  }
+  fontCombo_->setCurrentIndex(idx);
+  fontCount->setProperty("fontTotal", (int)allFams.size());
+  fontCount->setProperty("fontShown", shown);
+  fontCount->setText(uiTr(QStringLiteral("qt.fontCount"))
+                         .arg(allFams.size())
+                         .arg(shown));
+};
+fillFonts(QString());
+auto* fontSearch = new QLineEdit(page);
+fontSearch->setObjectName("fontSearch");
+fontSearch->setPlaceholderText(
+    uiTr(QStringLiteral("qt.fontSearchPh")).arg(allFams.size()));
+fontSearch->setMinimumWidth(420);
+fontSearch->setMaximumWidth(560);
+fontSearch->setClearButtonEnabled(true);
+connect(fontSearch, &QLineEdit::textChanged, this,
+        [fillFonts](const QString& t) { fillFonts(t.trimmed()); });
 fontHint_ = new QLabel(page); fontHint_->setObjectName("fontHint"); fontHint_->setWordWrap(true);
 zhSizeSpin_ = new QDoubleSpinBox(page); zhSizeSpin_->setObjectName("zhSizeSpin");
 zhSizeSpin_->setRange(20, 200); zhSizeSpin_->setValue(zhBaseSize_);
 zhSizeSpin_->setMaximumWidth(180);
-connect(fontCombo_, &QComboBox::currentTextChanged, this,
-        [this](const QString& t){ setFontFamily(t); refreshFontPreview(); });
+// B06：回调走 currentData（family 原值），不经显示名反查——同名显示
+// （隶书 SimLi/LiShu 等）选哪项就是哪项，非优先表字体也不回小写 key。
+connect(fontCombo_, &QComboBox::currentIndexChanged, this,
+        [this](int i) {
+          if (i < 0) return;
+          const QString fam = fontCombo_->itemData(i).toString();
+          if (!fam.isEmpty()) setFontFamily(fam);
+          refreshFontPreview();
+        });
 connect(zhSizeSpin_, &QDoubleSpinBox::valueChanged, this,
         [this](double v){ setZhBaseSize(v); refreshFontPreview(); });
 auto* fontGroup = new QGroupBox(QStringLiteral("字体"), page);
 fontGroup->setObjectName("fontGroupFamily");
 auto* fontForm = new QFormLayout(fontGroup);
+fontForm->setVerticalSpacing(6);
+auto* fontSearchLabel = new QLabel(QStringLiteral("搜索字体"), page);
+fontSearchLabel->setObjectName("fontSearchLabel");
+fontForm->addRow(fontSearchLabel, fontSearch);
 auto* fontLabel = new QLabel(QStringLiteral("字体（系统枚举）"), page);
 fontLabel->setObjectName("fontLabel");
-fontForm->addRow(fontLabel, fontCombo_);
-fontForm->addRow(QString(), fontHint_);
+auto* comboCell = new QVBoxLayout();
+comboCell->setSpacing(2);
+comboCell->addWidget(fontCombo_);
+comboCell->addWidget(fontCount);
+fontForm->addRow(fontLabel, comboCell);
+auto* fontHintLabel = new QLabel(QStringLiteral("字体提示"), page);
+fontHintLabel->setObjectName("fontHintLabel");
+fontForm->addRow(fontHintLabel, fontHint_);
 auto* zhSizeLabel = new QLabel(QStringLiteral("歌词字号（720 高基准）"), page);
 zhSizeLabel->setObjectName("zhSizeLabel");
 fontForm->addRow(zhSizeLabel, zhSizeSpin_);
@@ -51,6 +175,7 @@ pl->addWidget(fontGroup);
 auto* styleGroup = new QGroupBox(QStringLiteral("文字样式"), page);
 styleGroup->setObjectName("fontGroupStyle");
 auto* styleForm = new QFormLayout(styleGroup);
+styleForm->setVerticalSpacing(6);
 auto* colorEdit = new QLineEdit(page); colorEdit->setObjectName("textColorEdit");
 colorEdit->setText(textColorHex_);
 colorEdit->setMaximumWidth(140);
@@ -58,9 +183,13 @@ colorEdit->setPlaceholderText(QStringLiteral("文字颜色 #rrggbb"));
 auto* swatch = new QPushButton(page);
 swatch->setObjectName("textColorSwatch");
 swatch->setFixedSize(36, 28);
-swatch->setToolTip(QStringLiteral("文字颜色"));
+swatch->setToolTip(QStringLiteral("文字颜色（点选色块选色）"));
 auto* colorRow = new QHBoxLayout();
-colorRow->addWidget(swatch); colorRow->addWidget(colorEdit);
+colorRow->addWidget(swatch);
+auto* colorHexLabel = new QLabel(QStringLiteral("色值"), page);
+colorHexLabel->setObjectName("textColorHexLabel");
+colorRow->addWidget(colorHexLabel);
+colorRow->addWidget(colorEdit);
 colorRow->addStretch();
 connect(swatch, &QPushButton::clicked, this, [this, colorEdit] {
   const QColor picked = QColorDialog::getColor(
@@ -84,9 +213,12 @@ italicCheck->setObjectName("italicCheck"); italicCheck->setChecked(italic_);
 connect(italicCheck, &QCheckBox::toggled, this,
         [this](bool on){ italic_ = on; fontPageTouched_ = true; refreshFontPreview(); });
 auto* styleRow = new QHBoxLayout();
+styleRow->setSpacing(28);
 styleRow->addWidget(boldCheck); styleRow->addWidget(italicCheck);
 styleRow->addStretch();
-styleForm->addRow(QString(), styleRow);
+auto* styleRowLabel = new QLabel(QStringLiteral("粗体 / 斜体"), page);
+styleRowLabel->setObjectName("fontStyleRowLabel");
+styleForm->addRow(styleRowLabel, styleRow);
 auto* alignCombo = new QComboBox(page); alignCombo->setObjectName("alignCombo");
 alignCombo->addItems({QStringLiteral("左对齐"), QStringLiteral("右对齐"),
                       QStringLiteral("居中")});
@@ -113,9 +245,13 @@ previewGroup->setObjectName("fontPreviewGroup");
 auto* previewLayout = new QVBoxLayout(previewGroup);
 fontPreview_ = new QLabel(QStringLiteral("祢使一切都更新"), page);
 fontPreview_->setObjectName("fontPreview");
-fontPreview_->setMinimumHeight(90);
+fontPreview_->setMinimumHeight(84);
 fontPreview_->setWordWrap(true);
 previewLayout->addWidget(fontPreview_);
+auto* previewCaption = new QLabel(page);
+previewCaption->setObjectName("fontPreviewCaption");
+previewCaption->setWordWrap(true);
+previewLayout->addWidget(previewCaption);
 pl->addWidget(previewGroup);
 pl->addStretch();
 setFontFamily(fontFamily_);  // 与拆分前一致：建页末尾刷字体提示
@@ -124,13 +260,55 @@ return page;
 }
 
 void MainWindow::refreshFontPreview() {
+  // B09 回同步：主题/模板/歌库载入改了字体状态后，字体页控件跟随
+  // 实际值（全部信号阻断，不触发 fontPageTouched_、不递归）。
+  const QColor c(textColorHex_);
   if (auto* swatch = findChild<QPushButton*>(
           QStringLiteral("textColorSwatch"))) {
-    const QColor c(textColorHex_);
+    // B08：QSS 尺寸豁免整窗按钮统一最小高，色块保持设计 36×28。
     swatch->setStyleSheet(
         QStringLiteral("background:%1;border:1px solid #888;"
-                       "border-radius:6px")
+                       "border-radius:6px;min-width:36px;max-width:36px;"
+                       "min-height:28px;max-height:28px")
             .arg(c.isValid() ? c.name() : QStringLiteral("#ffffff")));
+  }
+  if (auto* colorEdit = findChild<QLineEdit*>(
+          QStringLiteral("textColorEdit"))) {
+    if (colorEdit->text() != textColorHex_) {
+      QSignalBlocker block(colorEdit);
+      colorEdit->setText(textColorHex_);
+    }
+    // B08：非法色值红框提示，预览回退白色并在说明行明示。
+    colorEdit->setStyleSheet(
+        c.isValid() ? QString()
+                    : QStringLiteral("border:1px solid #c0392b;"
+                                     "border-radius:4px"));
+  }
+  if (fontCombo_) {
+    const int idx = fontCombo_->findData(fontFamily_);
+    if (idx >= 0 && idx != fontCombo_->currentIndex()) {
+      QSignalBlocker block(fontCombo_);
+      fontCombo_->setCurrentIndex(idx);
+    }
+  }
+  if (auto* boldCheck = findChild<QCheckBox*>(QStringLiteral("boldCheck"))) {
+    QSignalBlocker block(boldCheck);
+    boldCheck->setChecked(bold_);
+  }
+  if (auto* italicCheck =
+          findChild<QCheckBox*>(QStringLiteral("italicCheck"))) {
+    QSignalBlocker block(italicCheck);
+    italicCheck->setChecked(italic_);
+  }
+  if (auto* alignCombo =
+          findChild<QComboBox*>(QStringLiteral("alignCombo"))) {
+    QSignalBlocker block(alignCombo);
+    alignCombo->setCurrentIndex(qBound(0, align_, 2));
+  }
+  if (auto* lhSpin =
+          findChild<QDoubleSpinBox*>(QStringLiteral("lineHeightSpin"))) {
+    QSignalBlocker block(lhSpin);
+    lhSpin->setValue(lineHeight_);
   }
   if (!fontPreview_) return;
   QFont f(fontFamily_);
@@ -141,18 +319,62 @@ void MainWindow::refreshFontPreview() {
   fontPreview_->setAlignment(align_ == 0   ? Qt::AlignLeft
                               : align_ == 1 ? Qt::AlignRight
                                             : Qt::AlignCenter);
-  const QColor c(textColorHex_);
+  // 双行预览：有当前歌词取首个非歌名页前两行，否则示例两行；
+  // 行距倍数进富文本 line-height，改行距立刻看得见（B09）。
+  QStringList lines;
+  for (const auto& pg : pages_) {
+    if (pg.isTitlePage || pg.lines.empty()) continue;
+    for (const auto& l : pg.lines)
+      if (lines.size() < 2) lines << QString::fromUtf8(l);
+    break;
+  }
+  if (lines.isEmpty())
+    lines = {uiTr(QStringLiteral("qt.fontPreviewSample")),
+             QStringLiteral("祢使一切都更新")};
+  if (lines.size() == 1) lines << lines.front();
+  const QString alignAttr = align_ == 0   ? QStringLiteral("left")
+                            : align_ == 1 ? QStringLiteral("right")
+                                          : QStringLiteral("center");
+  QStringList escaped;
+  for (const QString& l : lines) escaped << l.toHtmlEscaped();
+  fontPreview_->setText(
+      QStringLiteral("<div align=\"%1\" style=\"line-height:%2%\">%3</div>")
+          .arg(alignAttr)
+          .arg(qRound(lineHeight_ * 100))
+          .arg(escaped.join(QStringLiteral("<br/>"))));
+  fontPreview_->setMinimumHeight(qBound(76, (int)(84 * lineHeight_), 180));
   fontPreview_->setStyleSheet(
       QStringLiteral("background:#20242c;color:%1;border-radius:10px;"
                      "padding:12px")
           .arg(c.isValid() ? c.name() : QStringLiteral("#ffffff")));
+  if (auto* caption = findChild<QLabel*>(
+          QStringLiteral("fontPreviewCaption"))) {
+    const QString disp = QString::fromUtf8(
+        lyriccore::fontDisplayName(fontFamily_.toUtf8().toStdString()));
+    caption->setText(
+        uiTr(QStringLiteral("qt.fontPreviewCaptionFmt"))
+            .arg(disp, fontFamily_)
+            .arg(zhBaseSize_, 0, 'f', 0)
+            .arg(c.isValid() ? c.name() : textColorHex_)
+            .arg(lineHeight_, 0, 'f', 1)
+            .arg(c.isValid()
+                     ? QString()
+                     : uiTr(QStringLiteral("qt.fontColorInvalidNote"))));
+  }
 }
 
 QStringList MainWindow::systemFontFamilies() const {
+// 批4集成性能：字体族枚举+排序结果进程内缓存（本机 1521 族实测
+// ~190ms/次，构造/字体过滤/主题字体可用性反复调）。运行中新装
+// 字体需重启才出现（与多数桌面工具同口径）；空库回退清单同样缓存。
+static const QStringList kCached = [] {
 QStringList fams = QFontDatabase::families();
 if (fams.isEmpty())  // offscreen/无字体库环境：退回 Windows/WPS 自带清单，不给空下拉
-  fams = {"Microsoft YaHei", "SimHei", "SimSun", "KaiTi", "FangSong",
-          "DengXian", "Arial", "Calibri", "Times New Roman"};
+  fams = {"Microsoft YaHei", "Microsoft YaHei UI", "SimHei", "SimSun",
+          "NSimSun", "KaiTi", "FangSong", "DengXian",
+          "Microsoft JhengHei", "MingLiU", "PMingLiU", "DFKai-SB",
+          "Arial", "Calibri", "Times New Roman", "Georgia", "Verdana",
+          "Tahoma", "Segoe UI", "Consolas"};
 // 过滤 standard xx_xx/符号字体，中文常用字体置顶（core font_names）
 std::vector<std::string> in;
 for (const QString& f : fams) in.push_back(f.toUtf8().toStdString());
@@ -160,6 +382,8 @@ QStringList out;
 for (const auto& f : lyriccore::sortFontFamilies(in))
   out << QString::fromUtf8(f);
 return out;
+}();
+return kCached;
 }
 bool MainWindow::isRecommendedFont(const QString& family) const {
 // Windows/WPS 自带清单（~/workspace/your_files/Windows系统自带字体清单.md 实读）
@@ -171,20 +395,34 @@ return kRec.contains(family.trimmed(), Qt::CaseInsensitive);
 }
 void MainWindow::setFontFamily(const QString& family) {
 fontPageTouched_ = true;
-// 界面显示中文名（微软雅黑），内部/导出仍用英文 family 名
-QString fam = QString::fromUtf8(lyriccore::fontFamilyFromDisplay(
-    family.trimmed().toUtf8().toStdString()));
+// 界面显示中文名（微软雅黑），内部/导出仍用英文 family 名。
+// 入参若已是下拉 data 里的 family 原值，直接采用（同名显示不串项，
+// B06）；否则才按显示名反查（菜单/模板传中文名的旧路径）。
+const QString in = family.trimmed();
+QString fam;
+if (fontCombo_ && fontCombo_->findData(in) >= 0)
+  fam = in;
+else
+  fam = QString::fromUtf8(lyriccore::fontFamilyFromDisplay(
+      in.toUtf8().toStdString()));
 fontFamily_ = fam.isEmpty() ? QStringLiteral("Microsoft YaHei") : fam;
-const QString display = QString::fromUtf8(
-    lyriccore::fontDisplayName(fontFamily_.toUtf8().toStdString()));
-if (fontCombo_ && fontCombo_->currentText() != display)
-fontCombo_->setCurrentText(display);
+if (fontCombo_) {
+  const int idx = fontCombo_->findData(fontFamily_);
+  if (idx >= 0 && idx != fontCombo_->currentIndex()) {
+    QSignalBlocker block(fontCombo_);
+    fontCombo_->setCurrentIndex(idx);
+  }
+}
 if (fontHint_) fontHint_->setText(uiTr(isRecommendedFont(fontFamily_)
   ? QStringLiteral("qt.fontHintOk") : QStringLiteral("qt.fontHintWarn")));
+refreshFontPreview();
 }
 void MainWindow::setZhBaseSize(double v) {
 zhBaseSize_ = v;  // 原文调字号：导出 scale_behavior=1 贯通（pro/pptx 共用基准）
-if (zhSizeSpin_ && zhSizeSpin_->value() != v) zhSizeSpin_->setValue(v);
-refreshSplitPreview();  // 拆页页字号引用同步（单一来源）
+if (zhSizeSpin_ && zhSizeSpin_->value() != v) {
+  QSignalBlocker block(zhSizeSpin_);
+  zhSizeSpin_->setValue(v);
 }
-
+refreshSplitPreview();  // 拆页页字号引用同步（单一来源）
+refreshFontPreview();
+}

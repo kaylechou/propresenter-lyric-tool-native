@@ -23,6 +23,7 @@
 #include "mainwindow.hpp"
 #include <QFile>
 #include <QString>
+#include <vector>
 
 namespace mwdetail {
 // 导出写盘统一口径（原 4 处重复的 open/write 块）：
@@ -31,7 +32,75 @@ namespace mwdetail {
 inline int writeFileBytes(const QString& path, const void* data, qint64 size) {
   QFile f(path);
   if (!f.open(QIODevice::WriteOnly | QIODevice::Truncate)) return 1;
-  if (f.write(reinterpret_cast<const char*>(data), size) < 0) return 2;
+  // 复审计 G41：短写（write 返回 <size，如磁盘满）此前只查 <0，
+  // 半截文件被报成功。循环写完 + flush/close 错误一律报写失败；
+  // 调用方多写 .part 后改名，失败不冒充完整导出。
+  const char* cur = reinterpret_cast<const char*>(data);
+  qint64 left = size;
+  while (left > 0) {
+    const qint64 n = f.write(cur, left);
+    if (n <= 0) return 2;
+    cur += n;
+    left -= n;
+  }
+  if (!f.flush()) return 2;
+  f.close();
+  return f.error() == QFileDevice::NoError ? 0 : 2;
+}
+// 批3-A 导出取消安全落盘：先写 <path>.part，确认未取消后再改名
+// 覆盖目标；取消/失败只删 .part，原文件不被截断冒充新导出。
+inline QString exportPartPath(const QString& path) {
+  return path + QStringLiteral(".part");
+}
+inline int renameExportPart(const QString& path) {
+  const QString part = exportPartPath(path);
+  if (QFile::exists(path) && !QFile::remove(path)) {
+    QFile::remove(part);
+    return 2;
+  }
+  if (!QFile::rename(part, path)) {
+    QFile::remove(part);
+    return 2;
+  }
   return 0;
 }
+// ---- 批3-D：中央库同步状态/查重 + 译文落盘（实现 mainwindow_040.cpp）----
+// 中央同步状态多槽：按歌内容哈希存多条（central-sync.json），换歌不再
+// 失效；旧单槽 tqQtCentralLastHash 只读迁移判定，不再写入。
+QString centralSongHash(const QString& title, const QString& artist,
+                        const QString& lyrics);
+// 标题/歌手归一化：繁转简、你->祢、去空白与标点，供查重比对。
+QString normalizeCentralName(const QString& s);
+bool centralMarkSynced(const QString& settingsDir, const QString& title,
+                       const QString& artist, const QString& lyrics);
+bool centralIsSynced(const QString& settingsDir, const QString& title,
+                     const QString& artist, const QString& lyrics);
+struct CentralExisting {
+  QString title;
+  QString artist;
+  QString lyrics;
+  bool fetchOk = false;  // 该条正文是否成功取回
+};
+enum class CentralDedup {
+  NotFound,     // 无同名同歌手条目，可上传新增
+  AlreadySame,  // 已有相同歌词，不重复上传
+  Conflict,     // 同名同歌手但歌词不同，上传新增一条不覆盖
+  CheckFailed,  // 查重搜索/取正文失败：不许上传（防重复污染）
+};
+// 查完全部同名条目再判定（不因第一条冲突就漏掉后面相同的条目）；
+// 歌手两边都非空且归一化不同视为不同歌，不算冲突。
+CentralDedup centralDedupDecision(const QString& title,
+                                  const QString& artist,
+                                  const QString& lyrics,
+                                  const std::vector<CentralExisting>& existing,
+                                  bool searchOk);
+// 译文落盘 sidecar（translations.json）：按歌名+歌手+原文行存译文，
+// 重跑清理/存入歌库再载入后按原文行（同文多行按出现序）恢复，
+// 不改 core LibSong 结构、不污染歌库 JSON 互通格式。
+QString translationsSidecarPath(const QString& settingsDir);
+bool persistTranslations(const QString& settingsDir,
+                         const lyriccore::Song& song, const QString& lang);
+// 只填空译文行，返回填入行数；无匹配/文件损坏返回 0 不抛错。
+int applyPersistedTranslations(const QString& settingsDir,
+                               lyriccore::Song& song);
 }  // namespace mwdetail

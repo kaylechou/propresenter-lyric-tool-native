@@ -160,6 +160,10 @@ struct SearchEngineResult {
   std::string error;
   std::vector<SearchCandidate> candidates;   // 该引擎候选（未去重）
   int filteredCandidates = 0;  // 相关性过滤丢弃的垃圾条数（1.1.1）
+  // 结构化失败分类（批4集成 S11）：ok/empty/restricted/timeout/
+  // network/rejected/http/cancelled。界面按此分档，不再靠中文
+  // error 子串猜超时/取消（文案改动即误判的脆弱口径）。
+  std::string failureKind;
 };
 
 // ---- 结果比对（只推荐，不改用户文本）----

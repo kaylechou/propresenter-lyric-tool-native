@@ -3,11 +3,32 @@
 #include <QApplication>
 #include <QDialog>
 #include <QFile>
+#include <QPushButton>
+#include <QTimer>
 #include <QTemporaryDir>
 #include <cstdio>
+#include <cstring>
+#include <string>
 #include "../app/mainwindow.hpp"
 static int failures = 0;
 #define CHECK(cond) do { if (!(cond)) { std::printf("FAIL %d %s\n", __LINE__, #cond); ++failures; } } while (0)
+static QByteArray readAll(const QString& path) {
+  QFile f(path);
+  return f.open(QIODevice::ReadOnly) ? f.readAll() : QByteArray();
+}
+// core proto_wire colorMsg 字节形：float 字段 1/2/3/4 = r/g/b/alpha
+static int countColor(const QByteArray& b, int r, int g, int bl) {
+  QByteArray pat;
+  const float vals[4] = {r / 255.0f, g / 255.0f, bl / 255.0f, 1.0f};
+  const char tags[4] = {0x0d, 0x15, 0x1d, 0x25};
+  for (int i = 0; i < 4; ++i) {
+    pat.append(tags[i]);
+    pat.append(reinterpret_cast<const char*>(&vals[i]), 4);
+  }
+  int n = 0;
+  for (int at = b.indexOf(pat); at >= 0; at = b.indexOf(pat, at + 1)) ++n;
+  return n;
+}
 int main(int argc, char** argv) {
   QApplication app(argc, argv);
   QTemporaryDir tmp;
@@ -91,6 +112,169 @@ int main(int argc, char** argv) {
   CHECK(win3.loadSettingsNow());
   CHECK(win3.pageThemeId(1) == QStringLiteral("gen-bottom-bar"));
   CHECK(win3.advSettings().shapeKind == "round");
+
+  // ---- 批1 P0-A 回归（审计 2026-12-21 C③/C④/G36）----
+  {
+    MainWindow win4;
+    win4.setSettingsDir(tmp.path() + "/w4");
+    win4.setTitleArtist(QStringLiteral("回归歌"), QStringLiteral("歌手"));
+    win4.setInputText(QStringLiteral(
+        "主歌\n祢的慈爱永远长存\n祢的信实直到万代\n\n副歌\n我要歌唱祢的恩典"));
+    CHECK(win4.runPipeline());
+
+    // C④ 下一句开关进 .pro/.pptx（此前 applyNextLineExtra 自递归，
+    // 导出必崩且 showNextLine 从未赋值）
+    auto& adv4 = win4.advSettings();
+    adv4.extra.set("tqQtNextLine", lyriccore::JsonValue(true));
+    auto custom = lyriccore::JsonValue::makeObject();
+    custom.set("主歌", lyriccore::JsonValue(std::string("NEXTLINE-MARK")));
+    adv4.extra.set("tqQtNextLineCustom", custom);
+    CHECK(win4.exportProTo(tmp.path() + "/nl.pro"));
+    CHECK(readAll(tmp.path() + "/nl.pro").contains("NextLine"));
+    CHECK(readAll(tmp.path() + "/nl.pro").contains("NEXTLINE-MARK"));
+    CHECK(win4.exportPptxTo(tmp.path() + "/nl.pptx"));
+    CHECK(readAll(tmp.path() + "/nl.pptx").contains("NextLine"));
+    CHECK(readAll(tmp.path() + "/nl.pptx").contains("NEXTLINE-MARK"));
+    adv4.extra.set("tqQtNextLine", lyriccore::JsonValue(false));
+    CHECK(win4.exportProTo(tmp.path() + "/nl-off.pro"));
+    CHECK(!readAll(tmp.path() + "/nl-off.pro").contains("NEXTLINE-MARK"));
+
+    // C③ 标签背景色未自定义（默认 #335577）不覆盖分组色/逐段色
+    adv4.labelColors.set("主歌一",  // 分组名经标签语言规范化：主歌->主歌一
+                         lyriccore::JsonValue(std::string("#ff0000")));
+    // 批2收口 core 修复后 zh-CN 标签为「主歌」本身（此前误回退 Verse），
+    // 中英键都设的口径不变，补主歌键。
+    adv4.labelColors.set("主歌",
+                         lyriccore::JsonValue(std::string("#ff0000")));
+    adv4.labelColors.set("副歌",
+                         lyriccore::JsonValue(std::string("#00ff00")));
+    // 测试环境 locale 可能使界面语言为 en，分组名随之本地化；
+    // 中英键都设，断言与环境语言无关。
+    adv4.labelColors.set("Verse 1",
+                         lyriccore::JsonValue(std::string("#ff0000")));
+    adv4.labelColors.set("Verse",
+                         lyriccore::JsonValue(std::string("#ff0000")));
+    adv4.labelColors.set("Chorus",
+                         lyriccore::JsonValue(std::string("#00ff00")));
+    CHECK(win4.exportProTo(tmp.path() + "/label.pro"));
+    const QByteArray labelPro = readAll(tmp.path() + "/label.pro");
+    std::printf("label groups: verseZh=%d chorusZh=%d Verse=%d Chorus=%d "
+                "advLabelColors=%d\n",
+                (int)labelPro.contains(QStringLiteral("主歌一").toUtf8()),
+                (int)labelPro.contains(QStringLiteral("副歌").toUtf8()),
+                (int)labelPro.contains("Verse"),
+                (int)labelPro.contains("Chorus"),
+                (int)adv4.labelColors.objectValue.size());
+    std::printf("label colors: 335577=%d red=%d green=%d\n",
+                countColor(labelPro, 0x33, 0x55, 0x77),
+                countColor(labelPro, 0xff, 0x00, 0x00),
+                countColor(labelPro, 0x00, 0xff, 0x00));
+    CHECK(countColor(labelPro, 0x33, 0x55, 0x77) == 0);
+    // 红色应出现于 action 标签 + CueGroup 分组色两处
+    CHECK(countColor(labelPro, 0xff, 0x00, 0x00) >= 2);
+    CHECK(countColor(labelPro, 0x00, 0xff, 0x00) >= 2);
+
+    // G36 改歌词不重跑管线直接导出：须导出新歌词而非旧分页
+    win4.setInputText(QStringLiteral(
+        "主歌\n旧歌词OldMarker\n祢的信实直到万代"));
+    CHECK(win4.runPipeline());
+    CHECK(win4.exportProTo(tmp.path() + "/stale1.pro"));
+    CHECK(readAll(tmp.path() + "/stale1.pro").contains("OldMarker"));
+    win4.setInputText(QStringLiteral(
+        "主歌\n新歌词NewMarker\n祢的信实直到万代"));
+    CHECK(win4.exportProTo(tmp.path() + "/stale2.pro"));
+    CHECK(readAll(tmp.path() + "/stale2.pro").contains("NewMarker"));
+    CHECK(!readAll(tmp.path() + "/stale2.pro").contains("OldMarker"));
+    win4.setTitleArtist(QStringLiteral("NewTitleMarker"),
+                        QStringLiteral("歌手"));
+    CHECK(win4.exportPptxTo(tmp.path() + "/stale.pptx"));
+    CHECK(readAll(tmp.path() + "/stale.pptx").contains("NewTitleMarker"));
+
+    // 段落页改名只改 song_ 不碰输入框：导出不得误重跑冲掉改名
+    CHECK(win4.renameSection(0, QStringLiteral("主歌一")));
+    CHECK(win4.exportProTo(tmp.path() + "/renamed.pro"));
+    CHECK(readAll(tmp.path() + "/renamed.pro")
+              .contains(QStringLiteral("主歌一").toUtf8()));
+
+    // 改输入后手动跑管线再改名：脏标记应已清，改名不被冲
+    win4.setInputText(QStringLiteral(
+        "主歌\n新歌词NewMarker\n祢的信实直到万代"));
+    CHECK(win4.runPipeline());
+    CHECK(win4.renameSection(0, QStringLiteral("主歌二")));
+    CHECK(win4.exportProTo(tmp.path() + "/renamed2.pro"));
+    CHECK(readAll(tmp.path() + "/renamed2.pro")
+              .contains(QStringLiteral("主歌二").toUtf8()));
+  }
+
+  // ---- 批1b P0-E：txt 导出保鲜 + 长操作重入守卫 ----
+  {
+    MainWindow win5;
+    win5.setSettingsDir(tmp.path() + "/w5");
+    win5.setTitleArtist(QStringLiteral("保鲜歌"),
+                        QStringLiteral("歌手"));
+    win5.setInputText(QStringLiteral(
+        "主歌\n旧歌词标记甲\n祢的信实直到万代"));
+    CHECK(win5.runPipeline());
+    CHECK(win5.exportTxtTo(tmp.path() + "/fresh1.txt"));
+    CHECK(readAll(tmp.path() + "/fresh1.txt").contains("旧歌词标记甲"));
+    // 改歌词不重跑管线直接导 txt：须出新词、不出旧词
+    win5.setInputText(QStringLiteral(
+        "主歌\n新歌词标记乙\n祢的信实直到万代"));
+    CHECK(win5.exportTxtTo(tmp.path() + "/fresh2.txt"));
+    CHECK(readAll(tmp.path() + "/fresh2.txt").contains("新歌词标记乙"));
+    CHECK(!readAll(tmp.path() + "/fresh2.txt").contains("旧歌词标记甲"));
+    // 改成空歌词导出：重跑失败不写文件、不拿旧分页冒充
+    win5.setInputText(QStringLiteral("   "));
+    CHECK(!win5.exportTxtTo(tmp.path() + "/fresh3.txt"));
+    CHECK(!QFile::exists(tmp.path() + "/fresh3.txt"));
+    // 恢复歌词后可再导出（脏标记保留、修好后重跑）
+    win5.setInputText(QStringLiteral(
+        "主歌\n恢复歌词标记丙\n祢的信实直到万代"));
+    CHECK(win5.exportTxtTo(tmp.path() + "/fresh4.txt"));
+    CHECK(readAll(tmp.path() + "/fresh4.txt").contains("恢复歌词标记丙"));
+
+    // 重入守卫：模拟运行中（tqShellOpRunning）导出/管线被拦截，
+    // 且不写文件；清除后恢复正常。按钮禁用态由守卫在真实长操作
+    // 入口置位（此处验拦截口径与关窗拦截，见 services030 草稿段
+    // 的 close 拦截同 property）。
+    win5.setProperty("tqShellOpRunning", true);
+    CHECK(!win5.exportTxtTo(tmp.path() + "/blocked.txt"));
+    CHECK(!QFile::exists(tmp.path() + "/blocked.txt"));
+    CHECK(!win5.runPipeline());
+    CHECK(!win5.exportProTo(tmp.path() + "/blocked.pro"));
+    win5.setProperty("tqShellOpRunning", false);
+    CHECK(win5.exportTxtTo(tmp.path() + "/unblocked.txt"));
+    // 正常导出后按钮恢复 enabled（守卫析构恢复原状态）
+    auto* txtBtn = win5.findChild<QPushButton*>(
+        QStringLiteral("exportTxt"));
+    auto* runBtn = win5.findChild<QPushButton*>(
+        QStringLiteral("runPipeline"));
+    CHECK(txtBtn && txtBtn->isEnabled());
+    CHECK(runBtn && runBtn->isEnabled());
+    CHECK(!win5.property("tqShellOpRunning").toBool());
+
+    // 真重入：管线泵事件期间（定时器回调）按钮须禁用、连点导出
+    // 被拦截不写文件、关窗被拦截；管线结束后恢复。
+    win5.show();
+    bool timerFired = false, btnDisabledDuring = false;
+    bool exportBlockedDuring = false, closeBlockedDuring = false;
+    QTimer::singleShot(0, [&] {
+      timerFired = true;
+      btnDisabledDuring = txtBtn && !txtBtn->isEnabled() &&
+                          runBtn && !runBtn->isEnabled();
+      exportBlockedDuring =
+          !win5.exportTxtTo(tmp.path() + "/reentry.txt") &&
+          !QFile::exists(tmp.path() + "/reentry.txt");
+      closeBlockedDuring = !win5.close() && win5.isVisible();
+    });
+    CHECK(win5.runPipeline());
+    CHECK(timerFired);
+    CHECK(btnDisabledDuring);
+    CHECK(exportBlockedDuring);
+    CHECK(closeBlockedDuring);
+    CHECK(txtBtn && txtBtn->isEnabled());
+    CHECK(win5.close());
+  }
 
   if (failures == 0) std::printf("test_040_app OK\n");
   return failures ? 1 : 0;

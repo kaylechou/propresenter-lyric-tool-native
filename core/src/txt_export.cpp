@@ -1,7 +1,8 @@
 #include "lyriccore/txt_export.hpp"
 #include "lyriccore/utf8.hpp"
 namespace lyriccore {
-std::string exportTxt(const std::vector<Page>& pages) {
+std::string exportTxt(const std::vector<Page>& pages,
+                      const std::string& labelLang) {
   std::string out; bool first = true;
   std::string prevSection;
   for (const auto& p : pages) {
@@ -12,7 +13,7 @@ std::string exportTxt(const std::vector<Page>& pages) {
     // 样件分组）：同一段落连续多页只在首页标，后续页不重复。
     if (!p.sectionName.empty() && !p.isTitlePage &&
         p.sectionName != prevSection)
-      out += p.sectionName + "\n";
+      out += localizedSectionLabel(p.sectionName, labelLang) + "\n";
     if (!p.isTitlePage) prevSection = p.sectionName;
     for (size_t i = 0; i < p.lines.size(); ++i) {
       if (i) out += "\n";

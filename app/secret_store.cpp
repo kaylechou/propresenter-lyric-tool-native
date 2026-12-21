@@ -2,6 +2,9 @@
 #include "secret_store.hpp"
 
 #include <QCryptographicHash>
+#include <QDir>
+#include <QFileInfo>
+#include <QSettings>
 #include <QSysInfo>
 
 #if defined(_WIN32)
@@ -218,6 +221,58 @@ QString unprotect(const QString& stored, const QString& account) {
 #endif
   if (isProtected(stored)) return QString();  // 其它平台的受保护值解不开
   return stored;  // 旧版明文：原样返回，调用方迁移重存
+}
+
+bool storeSecret(const QString& iniPath, const QString& key,
+                 const QString& account, const QString& plain) {
+  QDir().mkpath(QFileInfo(iniPath).absolutePath());
+  QSettings st(iniPath, QSettings::IniFormat);
+  if (plain.isEmpty()) {
+    st.remove(key);
+    st.sync();
+    erase(account);
+    return st.status() == QSettings::NoError;
+  }
+  const QString protectedValue = protect(plain, account);
+  if (protectedValue.isEmpty() || !isProtected(protectedValue))
+    return false;  // 保护失败绝不落明文
+  st.setValue(key, protectedValue);
+  st.sync();
+  if (st.status() != QSettings::NoError) return false;
+  // 回读校验：解得回原文才算存好（Keychain/DPAPI 真机失败在此暴露，
+  // 不假装已保存）。
+  QSettings verify(iniPath, QSettings::IniFormat);
+  return unprotect(verify.value(key).toString(), account) == plain;
+}
+
+bool migrateSecret(const QString& iniPath, const QString& key,
+                   const QString& account) {
+  QSettings st(iniPath, QSettings::IniFormat);
+  if (!st.contains(key)) return true;
+  const QString stored = st.value(key).toString();
+  if (stored.isEmpty() || isProtected(stored)) return true;
+  // 旧明文：protect 回写同一键。storeSecret 内含回读校验；失败时
+  // 它不改原值（protect 失败分支）或写入未校验值——后者须还原，
+  // 免得把用户密钥换成解不开的密文。
+  if (storeSecret(iniPath, key, account, stored)) return true;
+  QSettings restore(iniPath, QSettings::IniFormat);
+  if (restore.value(key).toString() != stored) {
+    restore.setValue(key, stored);
+    restore.sync();
+  }
+  return false;
+}
+
+QString loadSecret(const QString& iniPath, const QString& key,
+                   const QString& account) {
+  QSettings st(iniPath, QSettings::IniFormat);
+  const QString stored = st.value(key).toString();
+  if (stored.isEmpty()) return QString();
+  if (isProtected(stored)) return unprotect(stored, account);
+  // 旧明文：先迁移成功才交出明文；迁移失败保留原文件、返回空，
+  // 不让明文在「能用」状态下无限期留存而不被察觉。
+  if (!migrateSecret(iniPath, key, account)) return QString();
+  return stored;
 }
 
 void erase(const QString& account) {

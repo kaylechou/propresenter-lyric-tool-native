@@ -20,10 +20,13 @@
 #include <QStandardPaths>
 #include <QVBoxLayout>
 #include "translate_client.hpp"
+#include "secret_store.hpp"
 
 namespace {
 // 密钥独立键：与 core settings 的密钥拒绝落盘口径一致——snapshot/KV
-// 白名单永不含此键，app 层只经此 QSettings 键本地保存。
+// 白名单永不含此键。批3B 起经 secret_store 保护后存此键（Win
+// DPAPI/Mac Keychain/其它本机绑定混淆），不再明文；旧明文读到
+// 即迁移回写并清除明文（secretstore::loadSecret）。
 constexpr const char* kTranslateApiKeySettingsKey = "tqQtTranslateApiKey";
 constexpr const char* kTranslateBackupSettingsKey = "tqQtTranslateBackupApi";
 }  // namespace
@@ -46,9 +49,9 @@ QString providerKeySettingsKey(const QString& providerId) {
 }  // namespace
 void MainWindow::loadTranslateApiKeyOnce() {
   translateKeyLoaded_ = true;
-  QSettings st(translateSettingsIniPath(), QSettings::IniFormat);
-  translateApiKey_ =
-      st.value(providerKeySettingsKey(aiProviderId_)).toString();
+  translateApiKey_ = secretstore::loadSecret(
+      translateSettingsIniPath(), providerKeySettingsKey(aiProviderId_),
+      QStringLiteral("translate.") + aiProviderId_);
   refreshTranslateKeyState();
 }
 bool MainWindow::setAiProvider(const QString& id) {
@@ -115,22 +118,16 @@ void MainWindow::refreshTranslateKeyState() {
 
 bool MainWindow::saveTranslateApiKey(const QString& key) {
   const QString path = translateSettingsIniPath();
-  QDir().mkpath(QFileInfo(path).absolutePath());
-  QSettings st(path, QSettings::IniFormat);
-  if (key.trimmed().isEmpty()) {
-    st.remove(providerKeySettingsKey(aiProviderId_));
-    translateApiKey_.clear();
-  } else {
-    st.setValue(providerKeySettingsKey(aiProviderId_), key.trimmed());
-    translateApiKey_ = key.trimmed();
-  }
-  st.sync();
+  // 批3B：secret_store 保护后落盘（空=清除含 Keychain 项）；保护
+  // 失败绝不回退明文，返回 false 且内存镜像不假装已保存。
+  const bool ok = secretstore::storeSecret(
+      path, providerKeySettingsKey(aiProviderId_),
+      QStringLiteral("translate.") + aiProviderId_, key.trimmed());
+  if (ok) translateApiKey_ = key.trimmed();
   translateKeyLoaded_ = true;
-  // 本地文件收紧权限（best-effort；QSettings 本身非加密保险库，
-  // 文案与 CHANGELOG 如实说明，不假装加密）。
   QFile::setPermissions(path, QFileDevice::ReadOwner | QFileDevice::WriteOwner);
   refreshTranslateKeyState();
-  return st.status() == QSettings::NoError;
+  return ok;
 }
 
 QString MainWindow::translateBackupBase() const {
@@ -190,6 +187,7 @@ QWidget* MainWindow::buildTranslatePage(QWidget* stack) {
 
   translateBtn_ = new QPushButton(QStringLiteral("翻译当前歌词"), page);
   translateBtn_->setObjectName("translateBtn");
+  translateBtn_->setProperty("class", "primary");  // 批4-A/B28
   connect(translateBtn_, &QPushButton::clicked, this,
           [this] { translateCurrent(); });
 
@@ -224,7 +222,7 @@ QWidget* MainWindow::buildTranslatePage(QWidget* stack) {
   aiEndpointEdit_ = new QLineEdit(page);
   aiEndpointEdit_->setObjectName("aiEndpointEdit");
   aiEndpointEdit_->setPlaceholderText(
-      QStringLiteral("默认端点（留空用提供方默认，可改）"));
+      uiTr(QStringLiteral("qt.aiEndpointPh")));
   connect(aiProviderCombo_, &QComboBox::currentIndexChanged, this,
           [this](int idx) {
             if (idx >= 0)
@@ -298,8 +296,24 @@ QWidget* MainWindow::buildTranslatePage(QWidget* stack) {
 void MainWindow::ensureTranslateClient() {
   if (translateClient_) return;
   translateClient_ = new TranslateClient(this);
+  // 换腿阶段实时上屏（直连→备用/机翻兜底不再无声，审计 L5）。
+  connect(translateClient_, &TranslateClient::legChanged, this,
+          [this](const QString& legCode) {
+            if (!translateInFlight_ || translateCancelled_) return;
+            const QString key =
+                legCode == QStringLiteral("ai-backup")
+                    ? QStringLiteral("qt.translateLegAiBackup")
+                    : legCode == QStringLiteral("machine-direct")
+                          ? QStringLiteral("qt.translateLegMachine")
+                          : legCode == QStringLiteral("machine-backup")
+                                ? QStringLiteral(
+                                      "qt.translateLegMachineBackup")
+                                : QStringLiteral("qt.translateLegAi");
+            updateOpFrame(translateOpToken_, uiTr(key));
+          });
   connect(translateClient_, &TranslateClient::finished, this,
           [this](bool ok, const QString& translated, const QString& err) {
+            if (translateCancelled_) return;  // 取消已结算，不重复
             translateInFlight_ = false;
             if (translateBtn_) translateBtn_->setEnabled(true);
             if (ok) {
@@ -320,7 +334,10 @@ void MainWindow::ensureTranslateClient() {
             }
             translateStatus_ = renderSource(translateStatusSrc_);
             lastStatusSrc_ = translateStatusSrc_;
-            endOpProgress(ok, translateStatus_);
+            endOpFrame(translateOpToken_,
+                       ok ? OpOutcome::Ok : OpOutcome::Fail,
+                       translateStatus_);
+            translateOpToken_.reset();
             emit statusMessage(translateStatus_);
           });
 }
@@ -358,11 +375,31 @@ bool MainWindow::translateCurrent() {
   translateClient_->setConfig(cfg);
   pendingTargetLang_ = targetLang_;  // 所选目标语言真正贯通
   translateInFlight_ = true;
+  translateCancelled_ = false;
   if (translateBtn_) translateBtn_->setEnabled(false);
-  beginOpProgress(uiTr(QStringLiteral("qt.progressPipeline"))
-                      .arg(uiTr(QStringLiteral("qt.translateWorking"))
-                               .arg(TranslateClient::targetLangName(
-                                   pendingTargetLang_))));
+  if (applyTranslationBtn_) applyTranslationBtn_->setEnabled(false);
+  translateOpToken_ = beginOpProgress(
+      uiTr(QStringLiteral("qt.translateWorking"))
+          .arg(TranslateClient::targetLangName(pendingTargetLang_)));
+  // 状态栏取消 -> 中止在途请求并按取消结算（中性色、译文区不动、
+  // 原文不动）；cancelAll 不发 finished，此处自行收尾防假死。
+  translateOpToken_->setAbort([this] {
+    if (!translateInFlight_ || translateCancelled_) return;
+    translateCancelled_ = true;
+    translateInFlight_ = false;
+    if (translateClient_) translateClient_->cancelAll();
+    if (translateBtn_) translateBtn_->setEnabled(true);
+    if (applyTranslationBtn_)
+      applyTranslationBtn_->setEnabled(
+          !lastTranslatedText_.trimmed().isEmpty());
+    translateStatusSrc_ = StatusSource{
+        QStringLiteral("qt.progressCancelled"), {}, QString()};
+    translateStatus_ = renderSource(translateStatusSrc_);
+    lastStatusSrc_ = translateStatusSrc_;
+    endOpFrame(translateOpToken_, OpOutcome::Cancelled, translateStatus_);
+    translateOpToken_.reset();
+    emit statusMessage(translateStatus_);
+  });
   showStatusKey(QStringLiteral("qt.translateWorking"),
                 {TranslateClient::targetLangName(pendingTargetLang_)});
   translateStatusSrc_ = lastStatusSrc_;

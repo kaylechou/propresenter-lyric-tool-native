@@ -1,4 +1,4 @@
-// 0.3.0 服务批：GitHub 歌库同步 / 中央共享歌库 / 更新自动下载 /
+// 0.3.0 服务批：GitHub 歌库同步 / 更新自动下载 /
 // 反馈回执列表 / OCR 语言包。网络口径：直连优先、网络错误/超时/5xx
 // 才走备用线路（注入点默认空，生产路由未定案不写死）、401/403 明确
 // 拒绝不回退。密钥/PAT 只存本地 QSettings 独立键、不回显、不进日志。
@@ -32,8 +32,10 @@
 #include <QPushButton>
 #include <QProgressBar>
 #include <QSettings>
+#include <QStatusBar>
 #include <QStandardPaths>
 #include <QTimer>
+#include <QThread>
 #include <QUrl>
 #include <QVBoxLayout>
 #include "lyriccore/import.hpp"
@@ -59,7 +61,26 @@ MainWindow::SyncHttpResult MainWindow::syncHttp(
     const QString& bearerToken,
     const std::map<QString, QString>& extraHeaders) {
   SyncHttpResult out;
-  if (!updateNam_) updateNam_ = new QNetworkAccessManager(this);
+  // 批3-A：线程安全 + 取消。云端 OCR 在后台线程调用本函数时，
+  // 旧实现共用主线程创建的 updateNam_（线程亲和违规，审计 L4）；
+  // 现非 UI 线程自建 NAM（本线程事件分发器由 QThread 提供）。
+  // 取消：当前 op 令牌 abort 钩子经 queued 投递 abort reply，
+  // 结果标 cancelled，调用方不得换腿重试/不得当失败回退。
+  const bool onUiThread =
+      QThread::currentThread() == QCoreApplication::instance()->thread();
+  QNetworkAccessManager localNam;
+  QNetworkAccessManager* nam = nullptr;
+  if (onUiThread) {
+    if (!updateNam_) updateNam_ = new QNetworkAccessManager(this);
+    nam = updateNam_;
+  } else {
+    nam = &localNam;
+  }
+  const OpToken token = currentOpToken();
+  if (token && token->isCancelled()) {
+    out.cancelled = true;
+    return out;
+  }
   QNetworkRequest request{QUrl(url)};
   request.setRawHeader("Accept", "application/vnd.github+json");
   request.setHeader(QNetworkRequest::UserAgentHeader,
@@ -77,31 +98,56 @@ MainWindow::SyncHttpResult MainWindow::syncHttp(
   request.setAttribute(QNetworkRequest::RedirectPolicyAttribute,
                        QNetworkRequest::NoLessSafeRedirectPolicy);
   QNetworkReply* reply = nullptr;
-  if (method == QStringLiteral("PUT")) reply = updateNam_->put(request, body);
+  if (method == QStringLiteral("PUT")) reply = nam->put(request, body);
   else if (method == QStringLiteral("POST"))
-    reply = updateNam_->post(request, body);
-  else reply = updateNam_->get(request);
+    reply = nam->post(request, body);
+  else reply = nam->get(request);
+  if (token) {
+    // abort 必须在 reply 所属线程执行：queued 投递，reply 已删时
+    // 投递自动失效（QPointer 语义由 invokeMethod 的 context 保证，
+    // 此处 context=reply 本身）。
+    token->setAbort([reply] {
+      QMetaObject::invokeMethod(reply, [reply] { reply->abort(); },
+                                Qt::QueuedConnection);
+    });
+  }
   bool timedOut = false;
-  // 下载进度/速度实时反馈（1.1.1）：长操作进行中才更新，避免打扰小请求。
+  // 下载进度/速度实时反馈：只更新本请求所属 op 帧（嵌套不劫持
+  // 外层）；后台线程的进度经 queued 回 UI 线程上屏。
   QElapsedTimer dlTimer;
   dlTimer.start();
-  connect(reply, &QNetworkReply::downloadProgress, this,
-          [this, &dlTimer](qint64 received, qint64 total) {
-            if (!opActive_ || received <= 0) return;
+  connect(reply, &QNetworkReply::downloadProgress, reply,
+          [this, token, &dlTimer](qint64 received, qint64 total) {
+            if (!token || received <= 0) return;
             const double secs = qMax(0.001, dlTimer.elapsed() / 1000.0);
             const double mbps = received / secs / 1e6;
-            opSpeedText_ =
-                uiTr(QStringLiteral("qt.progressSpeed"))
-                    .arg(QString::number(received / 1e6, 'f', 1),
-                         total > 0 ? QString::number(total / 1e6, 'f', 1)
-                                   : QStringLiteral("?"),
-                         QString::number(mbps, 'f', 2));
-            if (total > 0 && opProgress_) {
-              opProgress_->setRange(0, 100);
-              opProgress_->setValue(
-                  (int)qMin<qint64>(100, received * 100 / total));
-            }
-            refreshOpProgressLabel();
+            // 文案格式化回 UI 线程做（uiTr 读界面语言状态）。
+            auto apply = [this, token, mbps, received, total] {
+              const QString speed =
+                  uiTr(QStringLiteral("qt.progressSpeed"))
+                      .arg(QString::number(received / 1e6, 'f', 1),
+                           total > 0 ? QString::number(total / 1e6, 'f', 1)
+                                     : QStringLiteral("?"),
+                           QString::number(mbps, 'f', 2));
+              for (auto& f : opStack_) {
+                if (f.token != token) continue;
+                f.speed = speed;
+                if (total > 0) {
+                  f.done = (int)qMin<qint64>(100, received * 100 / total);
+                  f.total = 100;
+                }
+                if (&f == &opStack_.back()) {
+                  syncOpMirror();
+                  applyOpFrameToUi();
+                }
+                break;
+              }
+            };
+            if (QThread::currentThread() ==
+                QCoreApplication::instance()->thread())
+              apply();
+            else
+              QMetaObject::invokeMethod(this, apply, Qt::QueuedConnection);
           });
   QTimer watchdog;
   watchdog.setSingleShot(true);
@@ -109,21 +155,30 @@ MainWindow::SyncHttpResult MainWindow::syncHttp(
     timedOut = true;
     reply->abort();
   });
+  // P0-D：大包传输（OCR 语言包等）有新字节就续期，不被 30s 整腿
+  // 截断；小请求仍是 30s 整腿上限，防慢滴流把 API 挂死。
+  connect(reply, &QNetworkReply::downloadProgress, &watchdog,
+          [&watchdog](qint64 received, qint64) {
+            if (received >= 256 * 1024) watchdog.start(30000);
+          });
   watchdog.start(30000);
   QEventLoop loop;
   connect(reply, &QNetworkReply::finished, &loop, &QEventLoop::quit);
   loop.exec();
   watchdog.stop();
+  if (token) token->clearAbort();
+  out.cancelled = token && token->isCancelled();
   out.status =
       reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
-  out.timeout = timedOut;
-  out.networkError = !timedOut &&
+  out.timeout = timedOut && !out.cancelled;
+  out.networkError = !timedOut && !out.cancelled &&
                      reply->error() != QNetworkReply::NoError &&
                      out.status < 400;
-  out.body = timedOut ? QByteArray() : reply->readAll();
+  out.body = (timedOut || out.cancelled) ? QByteArray() : reply->readAll();
   for (const auto& pair : reply->rawHeaderPairs())
     out.headers.insert(QString::fromLatin1(pair.first).toLower(),
                        QString::fromLatin1(pair.second));
+  reply->disconnect();
   reply->deleteLater();
   return out;
 }
@@ -140,7 +195,8 @@ MainWindow::SyncHttpResult MainWindow::githubApi(const QString& method,
                                                  const QString& path,
                                                  const QByteArray& body) {
   SyncHttpResult r = syncHttp(method, githubApiBase() + path, body, ghPat_);
-  const bool retryable = r.networkError || r.timeout || r.status >= 500;
+  const bool retryable =
+      !r.cancelled && (r.networkError || r.timeout || r.status >= 500);
   const QString backup = stripSlash(ghBackupApiBase_.trimmed());
   if (retryable && !backup.isEmpty() && r.status != 401 && r.status != 403)
     r = syncHttp(method, backup + path, body, ghPat_);
@@ -171,9 +227,19 @@ bool MainWindow::saveGithubSyncSettings(const QString& owner,
   QSettings st(dir + QStringLiteral("/settings.ini"), QSettings::IniFormat);
   st.setValue(QStringLiteral("ssGhOwner"), owner.trimmed());
   st.setValue(QStringLiteral("ssGhRepo"), repo.trimmed());
-  if (!pat.trimmed().isEmpty())
-    st.setValue(QStringLiteral("tqQtGhPat"), pat.trimmed());
   st.sync();
+  // 批3B：PAT 经 secret_store 保护后存 tqQtGhPat（Win DPAPI/Mac
+  // Keychain/其它本机绑定混淆），不再明文；保护失败绝不回退明文。
+  if (!pat.trimmed().isEmpty() &&
+      !secretstore::storeSecret(dir + QStringLiteral("/settings.ini"),
+                                QStringLiteral("tqQtGhPat"),
+                                QStringLiteral("github.pat"),
+                                pat.trimmed())) {
+    githubSyncStatus_ =
+        QStringLiteral("PAT 未能存入安全存储，未保存（未写明文）。");
+    showStatus(githubSyncStatus_);
+    return false;
+  }
   QFile::setPermissions(dir + QStringLiteral("/settings.ini"),
                         QFileDevice::ReadOwner | QFileDevice::WriteOwner);
   ghOwner_ = owner.trimmed();
@@ -182,6 +248,19 @@ bool MainWindow::saveGithubSyncSettings(const QString& owner,
   githubSyncStatus_ = QStringLiteral("GitHub 同步设置已保存（只同步歌库）。");
   showStatus(githubSyncStatus_);
   return st.status() == QSettings::NoError;
+}
+
+bool MainWindow::clearGithubPat() {
+  const QString dir = settingsDirOf(settingsDir_);
+  const bool ok = secretstore::storeSecret(
+      dir + QStringLiteral("/settings.ini"), QStringLiteral("tqQtGhPat"),
+      QStringLiteral("github.pat"), QString());
+  if (ok) {
+    ghPat_.clear();
+    githubSyncStatus_ = QStringLiteral("GitHub PAT 已清除。");
+    showStatus(githubSyncStatus_);
+  }
+  return ok;
 }
 
 namespace {
@@ -196,15 +275,22 @@ bool loadGithubSettings(MainWindow* self, QString* owner, QString* repo,
   if (repo->isEmpty())
     *repo = st.value(QStringLiteral("ssGhRepo")).toString().trimmed();
   if (pat->isEmpty())
-    *pat = st.value(QStringLiteral("tqQtGhPat")).toString().trimmed();
+    *pat = secretstore::loadSecret(dir + QStringLiteral("/settings.ini"),
+                                   QStringLiteral("tqQtGhPat"),
+                                   QStringLiteral("github.pat"))
+               .trimmed();
   return !owner->isEmpty() && !repo->isEmpty() && !pat->isEmpty();
 }
 }  // namespace
 
 bool MainWindow::githubCreateRepo() {
-  beginOpProgress(uiTr(QStringLiteral("qt.progressSyncing"))
-                      .arg(QStringLiteral("GitHub")));
+  if (githubOpInFlight_) return false;  // 防连点重入
+  githubOpInFlight_ = true;
+  struct InFlightReset { bool* f; ~InFlightReset() { *f = false; } }
+      inFlight{&githubOpInFlight_};
   OpProgressGuard guard{this, false, QString()};
+  guard.token = beginOpProgress(uiTr(QStringLiteral("qt.progressSyncing"))
+                                    .arg(QStringLiteral("GitHub")));
   if (!loadGithubSettings(this, &ghOwner_, &ghRepo_, &ghPat_, settingsDir_)) {
     githubSyncStatus_ = QStringLiteral("请先填写 GitHub 用户名、仓库名和 PAT。");
     showStatus(githubSyncStatus_);
@@ -215,6 +301,12 @@ bool MainWindow::githubCreateRepo() {
   SyncHttpResult r = githubApi(
       QStringLiteral("POST"), QStringLiteral("/user/repos"),
       QByteArray::fromStdString(lyriccore::stringifyJson(payload, 0)));
+  if (r.cancelled || guard.token->isCancelled()) {
+    githubSyncStatus_ = uiTr(QStringLiteral("qt.progressCancelled"));
+    showStatus(githubSyncStatus_);
+    guard.cancelled = true;
+    return false;
+  }
   if (r.status == 201 || r.status == 422) {  // 422=已存在，视为就绪
     githubSyncStatus_ =
         r.status == 201
@@ -240,9 +332,14 @@ QStringList MainWindow::categoryNamesForSong(
 }
 
 bool MainWindow::githubSyncPush() {
-  beginOpProgress(uiTr(QStringLiteral("qt.progressSyncing"))
-                      .arg(QStringLiteral("GitHub")));
+  if (githubOpInFlight_) return false;
+  githubOpInFlight_ = true;
+  struct InFlightReset { bool* f; ~InFlightReset() { *f = false; } }
+      inFlight{&githubOpInFlight_};
   OpProgressGuard guard{this, false, QString()};
+  guard.token = beginOpProgress(uiTr(QStringLiteral("qt.progressSyncing"))
+                                    .arg(QStringLiteral("GitHub")));
+  const OpToken token = guard.token;
   if (!loadGithubSettings(this, &ghOwner_, &ghRepo_, &ghPat_, settingsDir_)) {
     githubSyncStatus_ = QStringLiteral("请先填写 GitHub 用户名、仓库名和 PAT。");
     showStatus(githubSyncStatus_);
@@ -262,6 +359,11 @@ bool MainWindow::githubSyncPush() {
     if (r.status == 200) {
       auto f = lyriccore::parseGithubContentsFile(r.body.toStdString());
       if (f.ok) remoteEntries = lyriccore::parseLibraryIndex(f.content);
+    } else if (r.cancelled || token->isCancelled()) {
+      githubSyncStatus_ = uiTr(QStringLiteral("qt.progressCancelled"));
+      showStatus(githubSyncStatus_);
+      guard.cancelled = true;
+      return false;
     } else if (r.status != 404) {
       githubSyncStatus_ =
           QStringLiteral("读取远端索引失败（HTTP %1）。").arg(r.status);
@@ -269,7 +371,26 @@ bool MainWindow::githubSyncPush() {
       return false;
     }
   }
+  const int totalSongs = (int)library_.songs.size();
+  int songIndex = 0;
   for (const auto& song : library_.songs) {
+    ++songIndex;
+    if (token->isCancelled()) {
+      githubSyncStatus_ =
+          QStringLiteral("同步推送已取消：已推 %1/%2 首，索引未更新，"
+                         "下次推送会补齐。")
+              .arg(pushed)
+              .arg(totalSongs);
+      showStatus(githubSyncStatus_);
+      guard.cancelled = true;
+      return false;
+    }
+    // 逐歌真实进度 i/N + 歌名（审计 L10）。
+    updateOpProgress(uiTr(QStringLiteral("qt.progressSyncSong"))
+                         .arg(songIndex)
+                         .arg(totalSongs)
+                         .arg(QString::fromUtf8(song.title)),
+                     songIndex - 1, totalSongs);
     if (lyriccore::lyricHash(song.lyrics).empty()) {
       ++skippedEmpty;
       continue;
@@ -294,15 +415,45 @@ bool MainWindow::githubSyncPush() {
         QString::fromUtf8(
             lyriccore::githubContentsPath(owner, repo, path)),
         QByteArray::fromStdString(lyriccore::stringifyJson(payload, 0)));
+    if (put.cancelled || token->isCancelled()) {
+      githubSyncStatus_ =
+          QStringLiteral("同步推送已取消：已推 %1/%2 首，索引未更新，"
+                         "下次推送会补齐。")
+              .arg(pushed)
+              .arg(totalSongs);
+      showStatus(githubSyncStatus_);
+      guard.cancelled = true;
+      return false;
+    }
     if (put.status != 200 && put.status != 201) {
-      githubSyncStatus_ = QStringLiteral("推送歌曲失败（HTTP %1）：%2")
-                              .arg(put.status)
-                              .arg(QString::fromUtf8(song.title));
+      githubSyncStatus_ =
+          QStringLiteral("推送歌曲失败（HTTP %1）：%2（已推 %3/%4 首，"
+                         "索引未更新）")
+              .arg(put.status)
+              .arg(QString::fromUtf8(song.title))
+              .arg(pushed)
+              .arg(totalSongs);
       showStatus(githubSyncStatus_);
       return false;
     }
     ++pushed;
+    updateOpProgress(uiTr(QStringLiteral("qt.progressSyncSong"))
+                         .arg(songIndex)
+                         .arg(totalSongs)
+                         .arg(QString::fromUtf8(song.title)),
+                     songIndex, totalSongs);
   }
+  if (token->isCancelled()) {
+    githubSyncStatus_ =
+        QStringLiteral("同步推送已取消：已推 %1/%2 首，索引未更新。")
+            .arg(pushed)
+            .arg(totalSongs);
+    showStatus(githubSyncStatus_);
+    guard.cancelled = true;
+    return false;
+  }
+  updateOpProgress(uiTr(QStringLiteral("qt.progressSyncing"))
+                       .arg(QStringLiteral("GitHub")));
   // 索引：本地条目 + 远端独有条目（删除不同步）
   lyriccore::JsonValue index = lyriccore::buildLibraryIndex(
       library_, QDateTime::currentMSecsSinceEpoch(), "desktop");
@@ -350,9 +501,17 @@ bool MainWindow::githubSyncPush() {
       QString::fromUtf8(lyriccore::githubContentsPath(
           owner, repo, "library-index.json")),
       QByteArray::fromStdString(lyriccore::stringifyJson(payload, 0)));
+  if (put.cancelled || token->isCancelled()) {
+    githubSyncStatus_ = uiTr(QStringLiteral("qt.progressCancelled"));
+    showStatus(githubSyncStatus_);
+    guard.cancelled = true;
+    return false;
+  }
   if (put.status != 200 && put.status != 201) {
     githubSyncStatus_ =
-        QStringLiteral("推送索引失败（HTTP %1）。").arg(put.status);
+        QStringLiteral("推送索引失败（HTTP %1，已推 %2 首）。")
+            .arg(put.status)
+            .arg(pushed);
     showStatus(githubSyncStatus_);
     return false;
   }
@@ -368,9 +527,14 @@ bool MainWindow::githubSyncPush() {
 }
 
 bool MainWindow::githubSyncPull() {
-  beginOpProgress(uiTr(QStringLiteral("qt.progressSyncing"))
-                      .arg(QStringLiteral("GitHub")));
+  if (githubOpInFlight_) return false;
+  githubOpInFlight_ = true;
+  struct InFlightReset { bool* f; ~InFlightReset() { *f = false; } }
+      inFlight{&githubOpInFlight_};
   OpProgressGuard guard{this, false, QString()};
+  guard.token = beginOpProgress(uiTr(QStringLiteral("qt.progressSyncing"))
+                                    .arg(QStringLiteral("GitHub")));
+  const OpToken token = guard.token;
   if (!loadGithubSettings(this, &ghOwner_, &ghRepo_, &ghPat_, settingsDir_)) {
     githubSyncStatus_ = QStringLiteral("请先填写 GitHub 用户名、仓库名和 PAT。");
     showStatus(githubSyncStatus_);
@@ -387,6 +551,12 @@ bool MainWindow::githubSyncPull() {
     showStatus(githubSyncStatus_);
     return false;
   }
+  if (idx.cancelled || token->isCancelled()) {
+    githubSyncStatus_ = uiTr(QStringLiteral("qt.progressCancelled"));
+    showStatus(githubSyncStatus_);
+    guard.cancelled = true;
+    return false;
+  }
   if (idx.status != 200) {
     githubSyncStatus_ =
         QStringLiteral("读取远端索引失败（HTTP %1）。").arg(idx.status);
@@ -396,7 +566,26 @@ bool MainWindow::githubSyncPull() {
   auto idxFile = lyriccore::parseGithubContentsFile(idx.body.toStdString());
   const auto entries = lyriccore::parseLibraryIndex(idxFile.content);
   lyriccore::Library remote;
+  int entryIndex = 0, failedPulls = 0;
+  QStringList failedTitles;
   for (const auto& e : entries) {
+    ++entryIndex;
+    if (token->isCancelled()) {
+      // 取消不合并半截结果，本地歌库保持原样。
+      githubSyncStatus_ =
+          QStringLiteral("同步拉取已取消：已查 %1/%2 首，未合并，"
+                         "本地歌库未改动。")
+              .arg(entryIndex - 1)
+              .arg((int)entries.size());
+      showStatus(githubSyncStatus_);
+      guard.cancelled = true;
+      return false;
+    }
+    updateOpProgress(uiTr(QStringLiteral("qt.progressSyncSong"))
+                         .arg(entryIndex)
+                         .arg((int)entries.size())
+                         .arg(QString::fromUtf8(e.title)),
+                     entryIndex - 1, (int)entries.size());
     // 歌词哈希去重：本地已有同歌词不重复拉
     bool dup = false;
     if (!e.lyrHash.empty())
@@ -407,10 +596,25 @@ bool MainWindow::githubSyncPull() {
         QStringLiteral("GET"),
         QString::fromUtf8(lyriccore::githubContentsPath(
             owner, repo, "songs/" + e.id + ".json")));
-    if (r.status != 200) continue;
+    if (r.cancelled || token->isCancelled()) {
+      githubSyncStatus_ =
+          QStringLiteral("同步拉取已取消：未合并，本地歌库未改动。");
+      showStatus(githubSyncStatus_);
+      guard.cancelled = true;
+      return false;
+    }
+    if (r.status != 200) {
+      ++failedPulls;  // 失败如实计数，不再静默跳过（审计 L10）
+      failedTitles << QString::fromUtf8(e.title);
+      continue;
+    }
     auto f = lyriccore::parseGithubContentsFile(r.body.toStdString());
     auto song = lyriccore::parseSongSyncFile(f.content);
     if (song) remote.songs.push_back(*song);
+    else {
+      ++failedPulls;
+      failedTitles << QString::fromUtf8(e.title);
+    }
   }
   // 冲突保留双方、删除不同步（core mergeSharedLibrary 口径）
   auto result = lyriccore::mergeSharedLibrary(library_, remote);
@@ -418,10 +622,15 @@ bool MainWindow::githubSyncPull() {
   refreshLibraryUi();
   scheduleAutoSave();
   githubSyncStatus_ =
-      QStringLiteral("同步拉取完成：新增 %1、冲突保留双方 %2、未变 %3。")
+      QStringLiteral("同步拉取完成：新增 %1、冲突保留双方 %2、未变 %3%4。")
           .arg(result.added)
           .arg(result.conflicts)
-          .arg(result.unchanged);
+          .arg(result.unchanged)
+          .arg(failedPulls
+                   ? QStringLiteral("，%1 首拉取失败（%2）")
+                         .arg(failedPulls)
+                         .arg(failedTitles.join(QStringLiteral("、")))
+                   : QString());
   showStatus(githubSyncStatus_);
   guard.ok = true;
   return true;
@@ -430,429 +639,90 @@ bool MainWindow::githubSyncPull() {
 QDialog* MainWindow::createGithubSyncDialog() {
   auto* dialog = new QDialog(this);
   dialog->setObjectName(QStringLiteral("githubSyncDialog"));
-  dialog->setWindowTitle(QStringLiteral("GitHub 歌库同步（只歌库）"));
+  dialog->setWindowTitle(uiTr(QStringLiteral("qt.ghSyncTitle")));
   dialog->setModal(true);
   auto* layout = new QVBoxLayout(dialog);
   loadGithubSettings(this, &ghOwner_, &ghRepo_, &ghPat_, settingsDir_);
-  auto* note = new QLabel(
-      QStringLiteral(
-          "手动同步：先建私有仓库，再推送/拉取。只同步歌库（歌曲+分类），"
-          "不碰设置；删除不同步，冲突保留双方。PAT 只存本机、不回显。"),
-      dialog);
+  auto* note = new QLabel(uiTr(QStringLiteral("qt.ghSyncNote")), dialog);
   note->setWordWrap(true);
   layout->addWidget(note);
   auto* ownerEdit = new QLineEdit(ghOwner_, dialog);
   ownerEdit->setObjectName(QStringLiteral("ghOwnerEdit"));
-  ownerEdit->setPlaceholderText(QStringLiteral("GitHub 用户名"));
+  ownerEdit->setPlaceholderText(uiTr(QStringLiteral("qt.ghOwnerPh")));
   auto* repoEdit = new QLineEdit(ghRepo_, dialog);
   repoEdit->setObjectName(QStringLiteral("ghRepoEdit"));
-  repoEdit->setPlaceholderText(QStringLiteral("仓库名（私有）"));
+  repoEdit->setPlaceholderText(uiTr(QStringLiteral("qt.ghRepoPh")));
   auto* patEdit = new QLineEdit(dialog);
   patEdit->setObjectName(QStringLiteral("ghPatEdit"));
   patEdit->setEchoMode(QLineEdit::Password);
   patEdit->setPlaceholderText(
-      ghPat_.isEmpty() ? QStringLiteral("PAT（contents 读写）")
-                       : QStringLiteral("PAT 已保存，留空不改"));
+      ghPat_.isEmpty() ? uiTr(QStringLiteral("qt.ghPatPh"))
+                       : uiTr(QStringLiteral("qt.ghPatSavedPh")));
   layout->addWidget(ownerEdit);
   layout->addWidget(repoEdit);
   layout->addWidget(patEdit);
-  auto* status = new QLabel(githubSyncStatus_, dialog);
+  auto* status = new QLabel(dynTr(githubSyncStatus_), dialog);
   status->setObjectName(QStringLiteral("ghSyncStatus"));
   status->setWordWrap(true);
   layout->addWidget(status);
   auto* row = new QHBoxLayout();
-  auto mk = [&](const char* name, const QString& label, auto fn) {
+  auto opBtns = std::make_shared<QList<QPushButton*>>();
+  auto* opCancelBtn = new QPushButton(
+      uiTr(QStringLiteral("button.cancel")), dialog);
+  opCancelBtn->setObjectName(QStringLiteral("ghOpCancelBtn"));
+  opCancelBtn->setVisible(false);
+  connect(opCancelBtn, &QPushButton::clicked, this,
+          [this] { requestOpCancel(); });
+  auto mk = [&, opBtns, opCancelBtn](const char* name,
+                                     const QString& label, auto fn) {
     auto* b = new QPushButton(label, dialog);
     b->setObjectName(QLatin1String(name));
-    connect(b, &QPushButton::clicked, this, [this, fn, status, ownerEdit,
-                                             repoEdit, patEdit] {
-      saveGithubSyncSettings(ownerEdit->text(), repoEdit->text(),
-                             patEdit->text());
-      patEdit->clear();
-      fn();
-      status->setText(githubSyncStatus_);
-    });
+    opBtns->append(b);
+    connect(b, &QPushButton::clicked, this,
+            [this, fn, status, ownerEdit, repoEdit, patEdit, opBtns,
+             opCancelBtn] {
+              if (githubOpInFlight_) return;
+              saveGithubSyncSettings(ownerEdit->text(), repoEdit->text(),
+                                     patEdit->text());
+              patEdit->clear();
+              // 同步期间禁用全部操作钮防重入，阶段行+取消在对话框内
+              // （模态时状态栏点不到，审计 L2/L11）。
+              for (auto* btn : *opBtns) btn->setEnabled(false);
+              opCancelBtn->setVisible(true);
+              status->setText(uiTr(QStringLiteral("qt.progressSyncing"))
+                                  .arg(QStringLiteral("GitHub")));
+              fn();
+              for (auto* btn : *opBtns) btn->setEnabled(true);
+              opCancelBtn->setVisible(false);
+              status->setText(dynTr(githubSyncStatus_));
+            });
     row->addWidget(b);
   };
-  mk("ghCreateRepoBtn", QStringLiteral("建仓"),
+  mk("ghCreateRepoBtn", uiTr(QStringLiteral("qt.ghCreateRepoBtn")),
      [this] { githubCreateRepo(); });
-  mk("ghPushBtn", QStringLiteral("推送"), [this] { githubSyncPush(); });
-  mk("ghPullBtn", QStringLiteral("拉取"), [this] { githubSyncPull(); });
-  auto* closeBtn = new QPushButton(QStringLiteral("关闭"), dialog);
-  connect(closeBtn, &QPushButton::clicked, dialog, &QDialog::accept);
+  mk("ghPushBtn", uiTr(QStringLiteral("qt.ghPushBtn")), [this] { githubSyncPush(); });
+  mk("ghPullBtn", uiTr(QStringLiteral("qt.ghPullBtn")), [this] { githubSyncPull(); });
+  auto* clearPatBtn = new QPushButton(uiTr(QStringLiteral("qt.ghClearPatBtn")), dialog);
+  clearPatBtn->setObjectName(QStringLiteral("ghClearPatBtn"));
+  connect(clearPatBtn, &QPushButton::clicked, this,
+          [this, status, patEdit] {
+            clearGithubPat();
+            patEdit->clear();
+            patEdit->setPlaceholderText(
+                uiTr(QStringLiteral("qt.ghPatPh")));
+            status->setText(dynTr(githubSyncStatus_));
+          });
+  row->addWidget(clearPatBtn);
+  auto* closeBtn = new QPushButton(uiTr(QStringLiteral("qt.closeBtn")), dialog);
+  closeBtn->setObjectName(QStringLiteral("dialogClose"));  // ❓残留补测：与其它对话框关闭钮统一命名接入
+  connect(closeBtn, &QPushButton::clicked, dialog, [this, dialog] {
+    if (!githubOpInFlight_) dialog->accept();  // 同步中不许关窗悬空
+  });
+  opBtns->append(closeBtn);
+  row->addWidget(opCancelBtn);
   row->addWidget(closeBtn);
   layout->addLayout(row);
   dialog->resize(520, 340);
-  return dialog;
-}
-
-QDialog* MainWindow::createCentralLibraryDialog() {
-  // 中央共享歌库（1.1.1 补全）：搜索（元数据）/载入/上传当前歌/
-  // 同意/同步状态（已同步/待上传/冲突）/失败原因；Worker 不支持
-  // 原地更新、删除、版本、上传者身份，如实标注不假装。
-  auto* dialog = new QDialog(this);
-  dialog->setObjectName(QStringLiteral("centralLibraryDialog"));
-  dialog->setWindowTitle(uiTr(QStringLiteral("qt.centralTitle")));
-  dialog->setModal(true);
-  auto* layout = new QVBoxLayout(dialog);
-  const QString central = stripSlash(
-      searchNet_ ? searchNet_->config().centralBaseUrl
-                 : SearchNetClient::centralBaseFromEnvOrSettings(
-                       settingsDir_));
-  const bool enabled = !central.trimmed().isEmpty();
-  auto* note = new QLabel(
-      uiTr(enabled ? QStringLiteral("qt.centralNote")
-                   : QStringLiteral("qt.centralOff")),
-      dialog);
-  note->setObjectName(QStringLiteral("centralNote"));
-  note->setWordWrap(true);
-  layout->addWidget(note);
-  auto* titleEdit = new QLineEdit(titleEdit_ ? titleEdit_->text() : QString(),
-                                  dialog);
-  titleEdit->setObjectName(QStringLiteral("centralTitleEdit"));
-  titleEdit->setPlaceholderText(uiTr(QStringLiteral("qt.songTitle")));
-  auto* artistEdit =
-      new QLineEdit(artistEdit_ ? artistEdit_->text() : QString(), dialog);
-  artistEdit->setObjectName(QStringLiteral("centralArtistEdit"));
-  artistEdit->setPlaceholderText(uiTr(QStringLiteral("qt.songArtist")));
-  auto* categoryEdit = new QLineEdit(dialog);
-  categoryEdit->setObjectName(QStringLiteral("centralCategoryEdit"));
-  categoryEdit->setPlaceholderText(uiTr(QStringLiteral("qt.centralCategory")));
-  layout->addWidget(titleEdit);
-  layout->addWidget(artistEdit);
-  layout->addWidget(categoryEdit);
-  auto* list = new QListWidget(dialog);
-  list->setObjectName(QStringLiteral("centralResults"));
-  layout->addWidget(list, 1);
-  struct CentralEntry {
-    QString id, title, artist, album, language, categories, updatedAt;
-  };
-  auto entries = std::make_shared<std::vector<CentralEntry>>();
-  auto* syncStatus = new QLabel(
-      uiTr(QStringLiteral("qt.centralSyncPending")), dialog);
-  syncStatus->setObjectName(QStringLiteral("centralSyncStatus"));
-  syncStatus->setWordWrap(true);
-  layout->addWidget(syncStatus);
-  QSettings consentSettings(
-      settingsDirOf(settingsDir_) + QStringLiteral("/settings.ini"),
-      QSettings::IniFormat);
-  auto* consent = new QCheckBox(uiTr(QStringLiteral("qt.centralConsent")),
-                                dialog);
-  consent->setObjectName(QStringLiteral("centralConsentCheck"));
-  consent->setChecked(
-      consentSettings.value(QStringLiteral("tqQtCentralConsent")).toBool());
-  layout->addWidget(consent);
-  auto* unsupported = new QLabel(
-      uiTr(QStringLiteral("qt.centralUnsupported")), dialog);
-  unsupported->setObjectName(QStringLiteral("centralUnsupportedNote"));
-  unsupported->setWordWrap(true);
-  layout->addWidget(unsupported);
-
-  auto currentLyrics = [this] {
-    return input_ ? input_->toPlainText() : QString();
-  };
-  auto lyricsHash = [](const QString& title, const QString& artist,
-                       const QString& lyrics) {
-    return QString::fromLatin1(
-        QCryptographicHash::hash(
-            (title.trimmed() + QLatin1Char('|') + artist.trimmed() +
-             QLatin1Char('|') + lyrics.trimmed())
-                .toUtf8(),
-            QCryptographicHash::Sha256)
-            .toHex());
-  };
-  auto setSync = [syncStatus](const QString& text, const char* color) {
-    syncStatus->setText(text);
-    syncStatus->setStyleSheet(
-        QStringLiteral("color:%1;font-weight:600").arg(QLatin1String(color)));
-  };
-  // 已同步初判：本地记录的上次上传哈希与当前内容一致。
-  {
-    QSettings st(settingsDirOf(settingsDir_) +
-                     QStringLiteral("/settings.ini"),
-                 QSettings::IniFormat);
-    const QString last =
-        st.value(QStringLiteral("tqQtCentralLastHash")).toString();
-    if (!last.isEmpty() &&
-        last == lyricsHash(titleEdit->text(), artistEdit->text(),
-                           currentLyrics()))
-      setSync(uiTr(QStringLiteral("qt.centralSyncOk")), "#1a7f37");
-  }
-  auto failText = [this](const SyncHttpResult& r) {
-    if (r.timeout || r.networkError)
-      return uiTr(QStringLiteral("qt.centralNetFail"));
-    if (r.status == 401 || r.status == 403)
-      return uiTr(QStringLiteral("qt.centralPermFail")).arg(r.status);
-    QString detail;
-    const QJsonDocument doc = QJsonDocument::fromJson(r.body);
-    if (doc.isObject())
-      detail = doc.object().value(QStringLiteral("error")).toString();
-    return uiTr(QStringLiteral("qt.centralHttpFail"))
-        .arg(r.status)
-        .arg(detail);
-  };
-  auto doSearch = [this, central, titleEdit, artistEdit, categoryEdit, list,
-                   entries, setSync, failText]() -> bool {
-    beginOpProgress(uiTr(QStringLiteral("qt.centralSearching")));
-    const QString q = (titleEdit->text().trimmed() + QLatin1Char(' ') +
-                       artistEdit->text().trimmed())
-                          .trimmed();
-    QString url = central + QStringLiteral("/search?q=") +
-                  QString::fromLatin1(QUrl::toPercentEncoding(q));
-    if (!categoryEdit->text().trimmed().isEmpty())
-      url += QStringLiteral("&cat=") +
-             QString::fromLatin1(QUrl::toPercentEncoding(
-                 categoryEdit->text().trimmed()));
-    SyncHttpResult r = syncHttp(QStringLiteral("GET"), url, QByteArray());
-    entries->clear();
-    list->clear();
-    if (r.status < 200 || r.status >= 300 || r.timeout || r.networkError) {
-      const QString msg = failText(r);
-      setSync(uiTr(QStringLiteral("qt.centralSyncFailed")).arg(msg),
-              "#c0392b");
-      endOpProgress(false, msg);
-      logger_.log(lyriccore::LogLevel::Error, "central", "search failed status=" +
-                                          std::to_string(r.status));
-      return false;
-    }
-    const QJsonDocument doc = QJsonDocument::fromJson(r.body);
-    QJsonArray arr;
-    if (doc.isArray()) arr = doc.array();
-    if (doc.isObject()) {
-      for (const char* k : {"songs", "results", "items", "list"})
-        if (doc.object().value(QLatin1String(k)).isArray()) {
-          arr = doc.object().value(QLatin1String(k)).toArray();
-          break;
-        }
-    }
-    for (const QJsonValue& v : arr) {
-      if (!v.isObject()) continue;
-      const QJsonObject o = v.toObject();
-      CentralEntry e;
-      e.id = o.value(QStringLiteral("id")).toVariant().toString();
-      if (e.id.isEmpty())
-        e.id = o.value(QStringLiteral("songId")).toVariant().toString();
-      e.title = o.value(QStringLiteral("title")).toString();
-      if (e.title.isEmpty())
-        e.title = o.value(QStringLiteral("name")).toString();
-      e.artist = o.value(QStringLiteral("artist")).toString();
-      if (e.artist.isEmpty())
-        e.artist = o.value(QStringLiteral("singer")).toString();
-      e.album = o.value(QStringLiteral("album")).toString();
-      e.language = o.value(QStringLiteral("language")).toString();
-      if (e.language.isEmpty())
-        e.language = o.value(QStringLiteral("lang")).toString();
-      e.categories = o.value(QStringLiteral("categories")).toString();
-      if (e.categories.isEmpty())
-        e.categories = o.value(QStringLiteral("category")).toString();
-      e.updatedAt = o.value(QStringLiteral("updatedAt")).toString();
-      if (e.updatedAt.isEmpty())
-        e.updatedAt = o.value(QStringLiteral("updated_at")).toString();
-      entries->push_back(e);
-      QString line = e.title;
-      if (!e.artist.isEmpty()) line += QStringLiteral(" · ") + e.artist;
-      if (!e.album.isEmpty()) line += QStringLiteral(" · ") + e.album;
-      if (!e.language.isEmpty())
-        line += QStringLiteral(" · ") + e.language;
-      if (!e.categories.isEmpty())
-        line += QStringLiteral(" · ") + e.categories;
-      if (!e.updatedAt.isEmpty())
-        line += QStringLiteral(" · ") + e.updatedAt;
-      list->addItem(line);
-    }
-    const QString msg = entries->empty()
-                            ? uiTr(QStringLiteral("qt.centralNoResults"))
-                            : uiTr(QStringLiteral("qt.centralResults"))
-                                  .arg((int)entries->size());
-    endOpProgress(true, msg);
-    logger_.log(lyriccore::LogLevel::Info, "central",
-                "search ok count=" + std::to_string(entries->size()));
-    return true;
-  };
-  auto loadSelected = [this, central, list, entries, dialog, setSync,
-                       failText] {
-    const int i = list->currentRow();
-    if (i < 0 || i >= (int)entries->size()) {
-      setSync(uiTr(QStringLiteral("qt.centralSelectFirst")), "#c0392b");
-      return;
-    }
-    const CentralEntry& e = (*entries)[(size_t)i];
-    beginOpProgress(uiTr(QStringLiteral("qt.centralLoading")));
-    SyncHttpResult r = syncHttp(
-        QStringLiteral("GET"),
-        central + QStringLiteral("/song?id=") +
-            QString::fromLatin1(QUrl::toPercentEncoding(e.id)),
-        QByteArray());
-    if (r.status < 200 || r.status >= 300 || r.timeout || r.networkError) {
-      const QString msg = failText(r);
-      setSync(uiTr(QStringLiteral("qt.centralSyncFailed")).arg(msg),
-              "#c0392b");
-      endOpProgress(false, msg);
-      return;
-    }
-    const QJsonDocument doc = QJsonDocument::fromJson(r.body);
-    QJsonObject o = doc.isObject() ? doc.object() : QJsonObject();
-    if (o.value(QStringLiteral("song")).isObject())
-      o = o.value(QStringLiteral("song")).toObject();
-    QString lyrics = o.value(QStringLiteral("lyrics")).toString();
-    if (lyrics.isEmpty())
-      lyrics = o.value(QStringLiteral("text")).toString();
-    if (titleEdit_ && !e.title.isEmpty()) titleEdit_->setText(e.title);
-    if (artistEdit_ && !e.artist.isEmpty()) artistEdit_->setText(e.artist);
-    if (input_ && !lyrics.isEmpty()) input_->setPlainText(lyrics);
-    endOpProgress(true, uiTr(QStringLiteral("qt.centralResults"))
-                            .arg(1));
-    logger_.log(lyriccore::LogLevel::Info, "central", "load ok");
-    dialog->accept();
-  };
-  auto doUpload = [this, central, titleEdit, artistEdit, consent, setSync,
-                   failText, currentLyrics, lyricsHash, doSearch, entries] {
-    const QString title = titleEdit->text().trimmed();
-    const QString artist = artistEdit->text().trimmed();
-    const QString lyrics = currentLyrics();
-    if (!consent->isChecked()) {
-      setSync(uiTr(QStringLiteral("qt.centralNeedConsent")), "#c0392b");
-      return;
-    }
-    if (title.isEmpty() || lyrics.trimmed().isEmpty()) {
-      setSync(uiTr(QStringLiteral("qt.centralNeedTitleLyrics")),
-              "#c0392b");
-      return;
-    }
-    if (lyrics.size() > 20000) {
-      setSync(uiTr(QStringLiteral("qt.centralTooLong")), "#c0392b");
-      return;
-    }
-    QSettings st(settingsDirOf(settingsDir_) +
-                     QStringLiteral("/settings.ini"),
-                 QSettings::IniFormat);
-    st.setValue(QStringLiteral("tqQtCentralConsent"), true);
-    st.sync();
-    // 上传前核对已有条目：相同歌词=已同步；同名不同词=冲突（新增）。
-    if (doSearch()) {
-      for (const auto& e : *entries) {
-        if (e.title.trimmed() != title) continue;
-        SyncHttpResult sr = syncHttp(
-            QStringLiteral("GET"),
-            central + QStringLiteral("/song?id=") +
-                QString::fromLatin1(QUrl::toPercentEncoding(e.id)),
-            QByteArray());
-        if (sr.status < 200 || sr.status >= 300) continue;
-        const QJsonDocument doc = QJsonDocument::fromJson(sr.body);
-        QJsonObject o = doc.isObject() ? doc.object() : QJsonObject();
-        if (o.value(QStringLiteral("song")).isObject())
-          o = o.value(QStringLiteral("song")).toObject();
-        QString existing = o.value(QStringLiteral("lyrics")).toString();
-        if (existing.isEmpty())
-          existing = o.value(QStringLiteral("text")).toString();
-        if (existing.trimmed() == lyrics.trimmed()) {
-          setSync(uiTr(QStringLiteral("qt.centralSyncOk")), "#1a7f37");
-          st.setValue(QStringLiteral("tqQtCentralLastHash"),
-                      lyricsHash(title, artist, lyrics));
-          st.sync();
-          showStatus(uiTr(QStringLiteral("qt.centralAlready")));
-          return;
-        }
-        setSync(uiTr(QStringLiteral("qt.centralSyncConflict")),
-                "#b7791f");
-        break;
-      }
-    }
-    QJsonObject payload;
-    payload.insert(QStringLiteral("title"), title);
-    payload.insert(QStringLiteral("artist"), artist);
-    payload.insert(QStringLiteral("lyrics"), lyrics);
-    payload.insert(QStringLiteral("consent"), true);
-    const QByteArray body =
-        QJsonDocument(payload).toJson(QJsonDocument::Compact);
-    if (body.size() > 65536) {
-      setSync(uiTr(QStringLiteral("qt.centralTooLong")), "#c0392b");
-      return;
-    }
-    setSync(uiTr(QStringLiteral("qt.centralSyncUploading")), "#1a7f37");
-    beginOpProgress(uiTr(QStringLiteral("qt.centralUploading")));
-    // 收到 HTTP 响应后不换线路重发，防重复提交；401/403 不回退。
-    SyncHttpResult r =
-        syncHttp(QStringLiteral("POST"), central + QStringLiteral("/submit"),
-                 body);
-    const QJsonDocument doc = QJsonDocument::fromJson(r.body);
-    const QJsonObject o = doc.isObject() ? doc.object() : QJsonObject();
-    const bool duplicate =
-        r.status == 409 ||
-        o.value(QStringLiteral("exists")).toBool() ||
-        o.value(QStringLiteral("duplicate")).toBool() ||
-        o.value(QStringLiteral("already")).toBool() ||
-        o.value(QStringLiteral("error"))
-            .toString()
-            .contains(QStringLiteral("already"), Qt::CaseInsensitive) ||
-        o.value(QStringLiteral("error"))
-            .toString()
-            .contains(QStringLiteral("duplic"), Qt::CaseInsensitive);
-    if (duplicate) {
-      setSync(uiTr(QStringLiteral("qt.centralSyncOk")), "#1a7f37");
-      st.setValue(QStringLiteral("tqQtCentralLastHash"),
-                  lyricsHash(title, artist, lyrics));
-      st.sync();
-      endOpProgress(true, uiTr(QStringLiteral("qt.centralAlready")));
-      logger_.log(lyriccore::LogLevel::Info, "central", "submit duplicate");
-      return;
-    }
-    if (r.status == 413) {
-      const QString msg = uiTr(QStringLiteral("qt.centralTooLong"));
-      setSync(uiTr(QStringLiteral("qt.centralSyncFailed")).arg(msg),
-              "#c0392b");
-      endOpProgress(false, msg);
-      return;
-    }
-    if (r.status < 200 || r.status >= 300 || r.timeout || r.networkError ||
-        (o.contains(QStringLiteral("ok")) &&
-         !o.value(QStringLiteral("ok")).toBool())) {
-      const QString msg = failText(r);
-      setSync(uiTr(QStringLiteral("qt.centralSyncFailed")).arg(msg),
-              "#c0392b");
-      endOpProgress(false, msg);
-      logger_.log(lyriccore::LogLevel::Error, "central",
-                  "submit failed status=" + std::to_string(r.status));
-      return;
-    }
-    setSync(uiTr(QStringLiteral("qt.centralSyncOk")), "#1a7f37");
-    st.setValue(QStringLiteral("tqQtCentralLastHash"),
-                lyricsHash(title, artist, lyrics));
-    st.sync();
-    endOpProgress(true, uiTr(QStringLiteral("qt.centralUploaded")));
-    logger_.log(lyriccore::LogLevel::Info, "central", "submit ok");
-  };
-
-  auto* row = new QHBoxLayout();
-  auto* searchBtn = new QPushButton(
-      uiTr(QStringLiteral("qt.centralSearchBtn")), dialog);
-  searchBtn->setObjectName(QStringLiteral("centralSearchBtn"));
-  searchBtn->setEnabled(enabled);
-  connect(searchBtn, &QPushButton::clicked, this,
-          [doSearch] { doSearch(); });
-  auto* loadBtn =
-      new QPushButton(uiTr(QStringLiteral("qt.centralLoadBtn")), dialog);
-  loadBtn->setObjectName(QStringLiteral("centralLoadBtn"));
-  loadBtn->setEnabled(enabled);
-  connect(loadBtn, &QPushButton::clicked, this, loadSelected);
-  connect(list, &QListWidget::itemDoubleClicked, this,
-          [loadSelected](QListWidgetItem*) { loadSelected(); });
-  auto* uploadBtn =
-      new QPushButton(uiTr(QStringLiteral("qt.centralUploadBtn")), dialog);
-  uploadBtn->setObjectName(QStringLiteral("centralUploadBtn"));
-  uploadBtn->setEnabled(enabled);
-  connect(uploadBtn, &QPushButton::clicked, this, doUpload);
-  auto* closeBtn =
-      new QPushButton(uiTr(QStringLiteral("qt.closeBtn")), dialog);
-  closeBtn->setObjectName(QStringLiteral("centralCloseBtn"));
-  connect(closeBtn, &QPushButton::clicked, dialog, &QDialog::accept);
-  row->addWidget(searchBtn);
-  row->addWidget(loadBtn);
-  row->addWidget(uploadBtn);
-  row->addStretch();
-  row->addWidget(closeBtn);
-  layout->addLayout(row);
-  dialog->resize(640, 560);
   return dialog;
 }
 
@@ -940,7 +810,16 @@ lyriccore::EnzonicUsage MainWindow::enzonicUsage(bool refreshServer) {
   if (refreshServer) {
     const QString url = enzonicUsageUrl();
     if (!url.isEmpty()) {
+      const OpToken token =
+          beginOpProgress(uiTr(QStringLiteral("qt.progressUsage")));
       SyncHttpResult r = syncHttp(QStringLiteral("GET"), url, QByteArray());
+      endOpFrame(token,
+                 (r.cancelled || token->isCancelled())
+                     ? OpOutcome::Cancelled
+                     : (r.status >= 200 && r.status < 300)
+                           ? OpOutcome::Ok
+                           : OpOutcome::Fail,
+                 QString());
       if (r.status >= 200 && r.status < 300) {
         auto parsed =
             lyriccore::parseEnzonicUsageJson(r.body.toStdString());
@@ -989,7 +868,9 @@ QDialog* MainWindow::createEnzonicUsageDialog() {
   dialog->setWindowTitle(uiTr(QStringLiteral("qt.enzonicUsageTitle")));
   dialog->setModal(true);
   auto* layout = new QVBoxLayout(dialog);
-  auto* label = new QLabel(enzonicUsageSummaryText(true), dialog);
+  // 构造只显本地估算（旧实现构造时同步查服务端，打开先冻一下，
+  // 审计 L12）；对话框真正打开后自动刷新服务端用量。
+  auto* label = new QLabel(enzonicUsageSummaryText(false), dialog);
   label->setObjectName(QStringLiteral("enzonicUsageLabel"));
   label->setWordWrap(true);
   layout->addWidget(label);
@@ -997,14 +878,40 @@ QDialog* MainWindow::createEnzonicUsageDialog() {
   auto* refreshBtn =
       new QPushButton(uiTr(QStringLiteral("qt.enzonicUsageRefresh")), dialog);
   refreshBtn->setObjectName(QStringLiteral("enzonicUsageRefreshBtn"));
-  connect(refreshBtn, &QPushButton::clicked, this,
-          [this, label] { label->setText(enzonicUsageSummaryText(true)); });
-  row->addWidget(refreshBtn);
+  auto* opCancelBtn = new QPushButton(
+      uiTr(QStringLiteral("button.cancel")), dialog);
+  opCancelBtn->setObjectName(QStringLiteral("enzonicUsageCancelBtn"));
+  opCancelBtn->setVisible(false);
+  connect(opCancelBtn, &QPushButton::clicked, this,
+          [this] { requestOpCancel(); });
   auto* closeBtn =
       new QPushButton(uiTr(QStringLiteral("qt.closeBtn")), dialog);
   closeBtn->setObjectName(QStringLiteral("enzonicUsageCloseBtn"));
-  connect(closeBtn, &QPushButton::clicked, dialog, &QDialog::accept);
+  auto usageBusy = std::make_shared<bool>(false);
+  auto refreshUsage = [this, label, refreshBtn, closeBtn, opCancelBtn,
+                       usageBusy] {
+    if (*usageBusy) return;
+    *usageBusy = true;
+    refreshBtn->setEnabled(false);
+    closeBtn->setEnabled(false);
+    opCancelBtn->setVisible(true);
+    label->setText(enzonicUsageSummaryText(true));
+    *usageBusy = false;
+    refreshBtn->setEnabled(true);
+    closeBtn->setEnabled(true);
+    opCancelBtn->setVisible(false);
+  };
+  connect(refreshBtn, &QPushButton::clicked, this, refreshUsage);
+  connect(closeBtn, &QPushButton::clicked, dialog,
+          [usageBusy, dialog] {
+            if (!*usageBusy) dialog->accept();
+          });
+  row->addWidget(refreshBtn);
+  row->addWidget(opCancelBtn);
   row->addWidget(closeBtn);
+  QTimer::singleShot(0, dialog, [dialog, refreshUsage] {
+    if (dialog->isVisible()) refreshUsage();  // 打开后才查，不冻构造
+  });
   layout->addLayout(row);
   dialog->resize(480, 260);
   return dialog;
@@ -1013,96 +920,314 @@ QDialog* MainWindow::createEnzonicUsageDialog() {
 bool MainWindow::downloadUpdateFile(const QString& url,
                                     const QString& sha256Url,
                                     const QString& destPath) {
-  // 选线顺序：GitHub（主）-> Enzonic 备用镜像（配置才启用，用量
-  // >=100% 自动切其它线路）-> 普鲁文（配置分享，未配置跳过）-> 备用
-  // 模板。每腿只在网络错误/超时/5xx/校验不一致时换下一腿；401/403
-  // 明确拒绝不换线。sha256 先取、逐腿校验：镜像坏包/错包换下一腿，
-  // 不整单丢弃（校验文件本身取不到仍按旧口径整单不保存）。
+  // 选线顺序：GitHub（主）-> Enzonic 备用镜像（用量 >=100% 跳过）->
+  // 普鲁文（配置分享才启用）-> 备用模板。
+  // P0-D 修三件事：
+  // 1) 超时：下载专用通道，无活动超时（默认 30s 无新字节才断，有
+  //    进度续期），慢网整包再久也不被整腿截断；状态栏取消按钮可
+  //    中止（取消后不换腿、不保存）。
+  // 2) 换腿：任一腿失败（网络错误/无活动超时/404/403 限流/5xx/
+  //    空包/sha256 不一致）都换下一腿，不再只有网络错误/5xx 才换。
+  // 3) 校验随腿走：sha256 依次可从 GitHub 校验地址、镜像同名
+  //    .sha256、普鲁文分享内同名 .sha256、备用模板套校验地址取，
+  //    任一来源取到即可校验任一腿下到的包（包先下到、校验后取到
+  //    时用已下到的包核，不重下）。发布带了校验文件而所有来源都
+  //    取不到时仍不保存未校验包，如实报错；发布没带校验文件时
+  //    保存但文案明说未校验，不冒充校验通过。
   lastDownloadRoute_.clear();
+  // 资产名取目标文件名：生产流程 downloadUpdateTo 的目标名即发布
+  // 资产名，镜像/普鲁文/校验文件都按此名查（既有口径不变）。
+  if (downloadInFlight_) return false;  // 防连点重复下载
+  downloadInFlight_ = true;
+  struct InFlightReset { bool* f; ~InFlightReset() { *f = false; } }
+      inFlight{&downloadInFlight_};
   const QString assetName = QFileInfo(destPath).fileName();
-  beginOpProgress(uiTr(QStringLiteral("qt.progressDownloading"))
-                      .arg(assetName));
   OpProgressGuard guard{this, false, QString()};
-  auto tryDownload = [this](const QString& u,
-                            const std::map<QString, QString>& headers = {}) {
-    return syncHttp(QStringLiteral("GET"), u, QByteArray(), QString(),
-                    headers);
-  };
-  auto retryable = [](const SyncHttpResult& r) {
-    return (r.networkError || r.timeout || r.status >= 500) &&
-           r.status != 401 && r.status != 403;
-  };
-  // sha256 预取（逐腿校验用）
-  bool shaFetchFailed = false, shaMismatchSeen = false;
-  QString expectedSha;
-  if (!sha256Url.trimmed().isEmpty()) {
-    SyncHttpResult sr = tryDownload(sha256Url);
-    if (sr.status < 200 || sr.status >= 300) {
-      shaFetchFailed = true;
-    } else {
-      expectedSha = QString::fromUtf8(lyriccore::parseSha256File(
-          sr.body.toStdString(), assetName.toStdString()));
-      if (expectedSha.isEmpty()) shaFetchFailed = true;
-    }
+  guard.token = beginOpProgress(uiTr(QStringLiteral("qt.progressDownloading"))
+                                    .arg(assetName));
+  const OpToken token = guard.token;
+  int inactivityMs = 30000;
+  {
+    bool ok = false;
+    const int v =
+        qEnvironmentVariableIntValue("LYRICTOOL_DOWNLOAD_INACTIVITY_MS",
+                                     &ok);
+    if (ok && v >= 200) inactivityMs = v;  // 测试注入短无活动超时
   }
+  struct DlState {
+    bool cancelled = false;
+    QNetworkReply* current = nullptr;
+  };
+  auto state = std::make_shared<DlState>();
+  auto* cancelBtn =
+      new QPushButton(uiTr(QStringLiteral("button.cancel")), this);
+  cancelBtn->setObjectName(QStringLiteral("updateDownloadCancelBtn"));
+  statusBar()->addPermanentWidget(cancelBtn);
+  // 专用取消钮与状态栏通用取消同走令牌：令牌 abort 钩子中止
+  // 在途 reply 并置 state（普鲁文/用量等 syncHttp 腿由 syncHttp
+  // 自己的令牌钩子中止；钩子被 syncHttp 覆盖期间 state 仍置位，
+  // 各腿返回后查 state/token 不再换腿）。
+  token->setAbort([state] {
+    state->cancelled = true;
+    if (state->current) {
+      QNetworkReply* reply = state->current;
+      QMetaObject::invokeMethod(reply, [reply] { reply->abort(); },
+                                Qt::QueuedConnection);
+    }
+  });
+  connect(cancelBtn, &QPushButton::clicked, this,
+          [this] { requestOpCancel(); });
+  struct CancelBtnGuard {
+    QPushButton* b;
+    ~CancelBtnGuard() {
+      if (b) {
+        b->hide();
+        b->deleteLater();
+      }
+    }
+  } cancelGuard{cancelBtn};
+
+  // 下载专用通道：无活动超时 + 进度续期 + 可取消。showProgress 时
+  // 更新字节进度/速度；校验文件等小请求不劫持进度条。
+  auto downloadLeg = [this, state, inactivityMs, token](
+                         const QString& u,
+                         const std::map<QString, QString>& headers,
+                         bool showProgress) -> SyncHttpResult {
+    SyncHttpResult out;
+    if (state->cancelled) return out;
+    if (u.trimmed().isEmpty()) {
+      out.networkError = true;
+      return out;
+    }
+    if (!updateNam_) updateNam_ = new QNetworkAccessManager(this);
+    QNetworkRequest request{QUrl(u)};
+    request.setHeader(QNetworkRequest::UserAgentHeader,
+                      QStringLiteral("ProPagesTool/") + appVersion());
+    for (const auto& [k, v] : headers)
+      request.setRawHeader(k.toUtf8(), v.toUtf8());
+    request.setTransferTimeout(inactivityMs);
+    request.setAttribute(QNetworkRequest::RedirectPolicyAttribute,
+                         QNetworkRequest::NoLessSafeRedirectPolicy);
+    QNetworkReply* reply = updateNam_->get(request);
+    state->current = reply;
+    // 每腿重设 abort 钩子：syncHttp 腿（普鲁文/用量）会覆盖并
+    // 清除令牌钩子，不重设则本腿取消只能等腿结束。
+    token->setAbort([state] {
+      state->cancelled = true;
+      if (state->current) {
+        QNetworkReply* r = state->current;
+        QMetaObject::invokeMethod(r, [r] { r->abort(); },
+                                  Qt::QueuedConnection);
+      }
+    });
+    bool timedOut = false;
+    QElapsedTimer dlTimer;
+    dlTimer.start();
+    QTimer watchdog;
+    watchdog.setSingleShot(true);
+    connect(&watchdog, &QTimer::timeout, reply, [&] {
+      timedOut = true;
+      reply->abort();
+    });
+    // 有新字节就续期：慢速但持续传输不算超时，停滞才断。
+    connect(reply, &QNetworkReply::readyRead, &watchdog,
+            [&] { watchdog.start(inactivityMs); });
+    qint64 lastReceived = -1;
+    connect(reply, &QNetworkReply::downloadProgress, this,
+            [&](qint64 received, qint64 total) {
+              if (received != lastReceived) {
+                lastReceived = received;
+                watchdog.start(inactivityMs);
+              }
+              if (!showProgress || received <= 0) return;
+              const double secs = qMax(0.001, dlTimer.elapsed() / 1000.0);
+              const double mbps = received / secs / 1e6;
+              // 真字节进度写本下载帧（嵌套用量帧不被劫持）。
+              for (auto& f : opStack_) {
+                if (f.token != token) continue;
+                f.speed = uiTr(QStringLiteral("qt.progressSpeed"))
+                              .arg(QString::number(received / 1e6, 'f', 1),
+                                   total > 0
+                                       ? QString::number(total / 1e6, 'f', 1)
+                                       : QStringLiteral("?"),
+                                   QString::number(mbps, 'f', 2));
+                if (total > 0) {
+                  f.done = (int)qMin<qint64>(100, received * 100 / total);
+                  f.total = 100;
+                }
+                if (&f == &opStack_.back()) {
+                  syncOpMirror();
+                  applyOpFrameToUi();
+                }
+                break;
+              }
+            });
+    watchdog.start(inactivityMs);
+    QEventLoop loop;
+    connect(reply, &QNetworkReply::finished, &loop, &QEventLoop::quit);
+    loop.exec();
+    watchdog.stop();
+    state->current = nullptr;
+    out.status =
+        reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+    out.timeout = timedOut;
+    out.networkError = !timedOut && !state->cancelled &&
+                       reply->error() != QNetworkReply::NoError &&
+                       out.status < 400;
+    out.body =
+        (timedOut || state->cancelled) ? QByteArray() : reply->readAll();
+    for (const auto& pair : reply->rawHeaderPairs())
+      out.headers.insert(QString::fromLatin1(pair.first).toLower(),
+                         QString::fromLatin1(pair.second));
+    reply->disconnect();  // 防 deleteLater 前残余信号碰已失效捕获
+    reply->deleteLater();
+    return out;
+  };
+
+  const bool shaExpected = !sha256Url.trimmed().isEmpty();
+  QString expectedSha;
+  bool shaMismatchSeen = false;
+  auto tryFetchSha = [&](const QString& shaUrl,
+                         const std::map<QString, QString>& headers =
+                             std::map<QString, QString>{}) {
+    if (!shaExpected || !expectedSha.isEmpty() ||
+        shaUrl.trimmed().isEmpty() || state->cancelled)
+      return;
+    const SyncHttpResult sr = downloadLeg(shaUrl, headers, false);
+    if (sr.status >= 200 && sr.status < 300 && !sr.body.isEmpty()) {
+      const QString parsed = QString::fromUtf8(
+          lyriccore::parseSha256File(sr.body.toStdString(),
+                                     assetName.toStdString()));
+      if (!parsed.isEmpty()) expectedSha = parsed;
+    }
+  };
   auto bodyVerified = [&](const QByteArray& body) {
-    if (expectedSha.isEmpty()) return true;  // 无校验/取不到：末尾再判
+    if (expectedSha.isEmpty()) return false;
     const QString actual = QString::fromLatin1(
         QCryptographicHash::hash(body, QCryptographicHash::Sha256).toHex());
     return actual.compare(expectedSha, Qt::CaseInsensitive) == 0;
   };
-  auto normalize = [&](SyncHttpResult& leg) {
-    // 2xx 但校验不一致 -> 转可换线失败，继续下一腿
-    if (leg.status >= 200 && leg.status < 300 && !leg.body.isEmpty() &&
-        !bodyVerified(leg.body)) {
-      shaMismatchSeen = true;
-      leg = SyncHttpResult{502, QByteArray(), false, false};
-      lastDownloadRoute_.clear();
-    }
+  // 镜像/备用地址先算好（只算不请求；镜像腿仍受用量检查把关）。
+  const QString mirrorUrl = QString::fromUtf8(lyriccore::enzonicMirrorUrl(
+      enzonicMirrorConfig().toStdString(), assetName.toStdString(),
+      url.toStdString()));
+  auto appendShaSuffix = [](QString u) {
+    const int q = u.indexOf(QLatin1Char('?'));
+    if (q >= 0)
+      u.insert(q, QStringLiteral(".sha256"));
+    else
+      u += QStringLiteral(".sha256");
+    return u;
   };
-  updateOpProgress(uiTr(QStringLiteral("qt.progressDownloadingRoute"))
-                       .arg(QStringLiteral("GitHub")));
-  SyncHttpResult r = tryDownload(url);
-  if (r.status >= 200 && r.status < 300 && !r.body.isEmpty())
-    lastDownloadRoute_ = QStringLiteral("github");
-  normalize(r);
+  QString backupTempl =
+      qEnvironmentVariable("LYRICTOOL_UPDATE_BACKUP_DOWNLOAD").trimmed();
+  if (backupTempl.isEmpty()) {
+    QSettings st(settingsDirOf(settingsDir_) +
+                     QStringLiteral("/settings.ini"),
+                 QSettings::IniFormat);
+    backupTempl =
+        st.value(QStringLiteral("tqQtUpdateBackupDownload"))
+            .toString()
+            .trimmed();
+  }
+  auto backupUrlFor = [&](const QString& orig) {
+    return backupTempl.isEmpty()
+               ? QString()
+               : backupTempl.arg(QString::fromUtf8(
+                     QUrl::toPercentEncoding(orig)));
+  };
+
+  SyncHttpResult r;  // 成功包或最后一腿失败
   QString usageNote;
-  if (retryable(r)) {
-    // Enzonic 备用镜像腿：配置才启用；先查用量（服务端汇总可选，
-    // 无则本地估算），>=100% 跳过本腿切普鲁文/备用，80/90/95 提醒
-    // 附在结果状态里。
-    const std::string mirrorUrl = lyriccore::enzonicMirrorUrl(
-        enzonicMirrorConfig().toStdString(), assetName.toStdString(),
-        url.toStdString());
-    if (!mirrorUrl.empty()) {
-      const lyriccore::EnzonicUsage usage = enzonicUsage(true);
+  QByteArray stashBody;  // 包已下到但当时无校验值可核，先留着
+  QString stashRoute;
+  qint64 lastAttemptBytes = 0;
+  auto attemptLeg = [&](const QString& route, const QString& routeLabel,
+                        const QString& pkgUrl, const QString& shaUrl,
+                        const std::map<QString, QString>& headers =
+                            std::map<QString, QString>{}) -> bool {
+    lastAttemptBytes = 0;
+    if (state->cancelled || token->isCancelled()) {
+      state->cancelled = true;
+      return false;
+    }
+    for (auto& f : opStack_)
+      if (f.token == token) f.speed.clear();
+    updateOpProgress(uiTr(QStringLiteral("qt.progressDownloadingRoute"))
+                         .arg(routeLabel));
+    tryFetchSha(shaUrl, headers);
+    if (state->cancelled) return false;
+    if (!stashBody.isEmpty() && shaExpected && !expectedSha.isEmpty()) {
+      if (bodyVerified(stashBody)) {
+        r = SyncHttpResult{200, stashBody, false, false};
+        lastDownloadRoute_ = stashRoute;
+        return true;  // 先前腿的包已核过，不重下
+      }
+      shaMismatchSeen = true;  // 已证伪，丢弃后下本腿的包
+      stashBody.clear();
+      stashRoute.clear();
+    }
+    const SyncHttpResult leg = downloadLeg(pkgUrl, headers, true);
+    if (state->cancelled) return false;
+    if (leg.status < 200 || leg.status >= 300 || leg.body.isEmpty()) {
+      r = leg;  // 404/403 限流/5xx/网络/超时一律换下一腿
+      return false;
+    }
+    lastAttemptBytes = leg.body.size();
+    if (shaExpected && expectedSha.isEmpty()) {
+      // 本腿校验没取到，再试 GitHub 原校验地址（瞬时失败可恢复）；
+      // 镜像/备用校验随各自腿取，不绕过用量/配置把关。
+      tryFetchSha(sha256Url);
+      if (state->cancelled) return false;
+    }
+    if (shaExpected && expectedSha.isEmpty()) {
+      if (stashBody.isEmpty()) {
+        stashBody = leg.body;
+        stashRoute = route;
+      }
+      r = leg;
+      return false;  // 继续下一腿找校验来源（或下到可核的包）
+    }
+    if (shaExpected && !bodyVerified(leg.body)) {
+      shaMismatchSeen = true;
+      r = SyncHttpResult{502, QByteArray(), false, false};
+      lastDownloadRoute_.clear();
+      return false;
+    }
+    r = leg;
+    lastDownloadRoute_ = route;
+    return true;
+  };
+
+  bool ok = attemptLeg(QStringLiteral("github"), QStringLiteral("GitHub"),
+                       url, sha256Url);
+  if (!ok && !state->cancelled && !mirrorUrl.isEmpty()) {
+    // Enzonic 备用镜像腿：先查用量，>=100% 跳过本腿切其它线路，
+    // 80/90/95 提醒附在结果状态里。
+    const lyriccore::EnzonicUsage usage = enzonicUsage(true);
+    if (!state->cancelled) {
       if (usage.exhausted) {
         usageNote = uiTr(QStringLiteral("qt.enzonicUsageExhausted"));
       } else {
         if (usage.alertLevel > 0)
           usageNote = uiTr(QStringLiteral("qt.enzonicUsageAlert"))
                           .arg(usage.alertLevel);
-        updateOpProgress(
-            uiTr(QStringLiteral("qt.progressDownloadingRoute"))
-                .arg(uiTr(QStringLiteral("qt.routeBackup"))));
-        SyncHttpResult er =
-            tryDownload(QString::fromUtf8(mirrorUrl));
-        if (er.status >= 200 && er.status < 300 && !er.body.isEmpty()) {
-          recordEnzonicLocalBytes(er.body.size());  // 实际流量已发生
-          r = er;
-          lastDownloadRoute_ = QStringLiteral("enzonic");
-          normalize(r);
-        } else if (retryable(er)) {
-          r = er;
-        }
-        // 镜像 404 等非可重试失败（如该版未同步镜像）：保留 GitHub
-        // 失败结果，继续普鲁文腿，不整单放弃。
+        ok = attemptLeg(QStringLiteral("enzonic"),
+                        uiTr(QStringLiteral("qt.routeBackup")), mirrorUrl,
+                        mirrorUrl.endsWith(QStringLiteral("/download"))
+                            ? mirrorUrl + QLatin1Char('/') +
+                                  QString::fromLatin1(
+                                      QUrl::toPercentEncoding(assetName)) +
+                                  QStringLiteral(".sha256")
+                            : appendShaSuffix(mirrorUrl));
+        if (lastAttemptBytes > 0)
+          recordEnzonicLocalBytes(lastAttemptBytes);  // 流量已发生
       }
     }
   }
-  if (retryable(r)) {
-    // 普鲁文腿：分享 id 经配置（setter/env/QSettings），默认未配置跳过；
-    // Qt 包不与 Electron 包混放同一分享，故不写死 Electron 分享 id。
+  if (!ok && !state->cancelled) {
+    // 普鲁文腿：分享 id 经配置（setter/env/QSettings），默认未配置
+    // 跳过；Qt 包不与 Electron 包混放同一分享，故不写死分享 id。
     lyriccore::PluwenConfig pcfg;
     pcfg.base = pluwenBase_.trimmed().isEmpty()
                     ? pcfg.base
@@ -1110,7 +1235,8 @@ bool MainWindow::downloadUpdateFile(const QString& url,
     pcfg.shareId = pluwenShareId_.trimmed().toStdString();
     if (pcfg.shareId.empty()) {
       pcfg.shareId = qEnvironmentVariable("LYRICTOOL_PLUWEN_SHARE_ID")
-                         .trimmed().toStdString();
+                         .trimmed()
+                         .toStdString();
       const QString envBase =
           qEnvironmentVariable("LYRICTOOL_PLUWEN_BASE").trimmed();
       if (!envBase.isEmpty()) pcfg.base = envBase.toStdString();
@@ -1120,94 +1246,110 @@ bool MainWindow::downloadUpdateFile(const QString& url,
                        QStringLiteral("/settings.ini"),
                    QSettings::IniFormat);
       pcfg.shareId = st.value(QStringLiteral("tqQtPluwenShareId"))
-                         .toString().trimmed().toStdString();
+                         .toString()
+                         .trimmed()
+                         .toStdString();
       const QString cfgBase =
           st.value(QStringLiteral("tqQtPluwenBase")).toString().trimmed();
       if (!cfgBase.isEmpty()) pcfg.base = cfgBase.toStdString();
     }
     if (!pcfg.shareId.empty()) {
-      SyncHttpResult tr = syncHttp(
+      const SyncHttpResult tr = syncHttp(
           QStringLiteral("POST"),
           QString::fromUtf8(lyriccore::pluwenTokenUrl(pcfg)),
           QByteArrayLiteral("{\"password\":\"\"}"));
       const std::string token =
           lyriccore::parsePluwenToken(tr.body.toStdString());
-      if (!token.empty()) {
+      if (!token.empty() && !state->cancelled) {
         const std::map<QString, QString> cookie{
             {QStringLiteral("Cookie"),
              QString::fromUtf8(
                  lyriccore::pluwenCookieHeader(pcfg, token))}};
-        SyncHttpResult sr = syncHttp(
+        const SyncHttpResult sr = syncHttp(
             QStringLiteral("GET"),
             QString::fromUtf8(lyriccore::pluwenShareUrl(pcfg)),
             QByteArray(), QString(), cookie);
         const std::string fileId = lyriccore::parsePluwenFileId(
             sr.body.toStdString(), assetName.toStdString());
         if (!fileId.empty()) {
-          SyncHttpResult pr = tryDownload(
+          const std::string shaFileId = lyriccore::parsePluwenFileId(
+              sr.body.toStdString(),
+              (assetName + QStringLiteral(".sha256")).toStdString());
+          ok = attemptLeg(
+              QStringLiteral("pluwen"), uiTr(QStringLiteral("qt.pluwenName")),
               QString::fromUtf8(lyriccore::pluwenFileUrl(pcfg, fileId)),
+              shaFileId.empty()
+                  ? QString()
+                  : QString::fromUtf8(
+                        lyriccore::pluwenFileUrl(pcfg, shaFileId)),
               cookie);
-          if (pr.status >= 200 && pr.status < 300 && !pr.body.isEmpty()) {
-            r = pr;
-            lastDownloadRoute_ = QStringLiteral("pluwen");
-            normalize(r);
-          } else if (retryable(pr)) {
-            r = pr;
-          }
         }
       }
     }
   }
-  if (retryable(r)) {
-    // 备用线路注入点：env/QSettings tqQtUpdateBackupDownload 模板（%1=原地址）
-    QString templ = qEnvironmentVariable("LYRICTOOL_UPDATE_BACKUP_DOWNLOAD")
-                        .trimmed();
-    if (templ.isEmpty()) {
-      QSettings st(settingsDirOf(settingsDir_) +
-                       QStringLiteral("/settings.ini"),
-                   QSettings::IniFormat);
-      templ = st.value(QStringLiteral("tqQtUpdateBackupDownload"))
-                  .toString()
-                  .trimmed();
-    }
-    if (!templ.isEmpty()) {
-      SyncHttpResult br = tryDownload(templ.arg(
-          QString::fromUtf8(QUrl::toPercentEncoding(url))));
-      if (br.status >= 200 && br.status < 300 && !br.body.isEmpty()) {
-        r = br;
-        lastDownloadRoute_ = QStringLiteral("backup");
-        normalize(r);
-      } else {
-        r = br;
-      }
+  if (!ok && !state->cancelled && !backupTempl.isEmpty())
+    ok = attemptLeg(QStringLiteral("backup"),
+                    uiTr(QStringLiteral("qt.routeBackup")),
+                    backupUrlFor(url), backupUrlFor(sha256Url));
+  if (!ok && !state->cancelled && !stashBody.isEmpty()) {
+    // 收尾再试一次原校验地址（瞬时失败），取到即可核已下到的包。
+    tryFetchSha(sha256Url);
+    if (!expectedSha.isEmpty() && bodyVerified(stashBody)) {
+      r = SyncHttpResult{200, stashBody, false, false};
+      lastDownloadRoute_ = stashRoute;
+      ok = true;
+    } else if (!expectedSha.isEmpty()) {
+      shaMismatchSeen = true;
     }
   }
-  updateOpProgress(uiTr(QStringLiteral("qt.progressVerifying")), 95, 100);
-  if (r.networkError || r.timeout || r.status < 200 || r.status >= 300 ||
-      r.body.isEmpty()) {
-    showStatus(shaMismatchSeen
-                   ? QStringLiteral("更新包校验不通过（sha256 不一致），"
-                                    "各线路均未通过，已丢弃。")
-                   : QStringLiteral("更新下载失败（HTTP %1）。")
-                         .arg(r.status));
+  if (state->cancelled || token->isCancelled()) {
+    showStatus(QStringLiteral("更新下载已取消，未保存更新包。"));
+    guard.cancelled = true;
     return false;
   }
-  if (shaFetchFailed) {
-    showStatus(QStringLiteral("校验文件下载失败，未保存更新包。"));
+  // 校验阶段无真实分母：忙碌动画，不报假 95%（审计 L1）。
+  updateOpProgress(uiTr(QStringLiteral("qt.progressVerifying")));
+  if (!ok) {
+    if (!stashBody.isEmpty() && shaExpected && expectedSha.isEmpty())
+      showStatus(QStringLiteral(
+          "更新包已下载，但各线路校验文件（sha256）均取不到，"
+          "未保存未校验的更新包。"));
+    else if (shaMismatchSeen)
+      showStatus(QStringLiteral(
+          "更新包校验不通过（sha256 不一致），各线路均未通过，已丢弃。"));
+    else
+      showStatus(
+          QStringLiteral("更新下载失败（HTTP %1）。").arg(r.status));
     return false;
   }
+  // 先写 .part 再改名：写失败不留半截包冒充完整安装包。
   QDir().mkpath(QFileInfo(destPath).absolutePath());
-  QFile f(destPath);
-  if (!f.open(QIODevice::WriteOnly) || f.write(r.body) != r.body.size()) {
+  const QString partPath = destPath + QStringLiteral(".part");
+  {
+    QFile f(partPath);
+    if (!f.open(QIODevice::WriteOnly) || f.write(r.body) != r.body.size()) {
+      f.close();
+      QFile::remove(partPath);
+      showStatus(QStringLiteral("更新包无法写入：%1").arg(destPath));
+      return false;
+    }
+    f.close();
+  }
+  if (QFile::exists(destPath)) QFile::remove(destPath);
+  if (!QFile::rename(partPath, destPath)) {
+    QFile::remove(partPath);
     showStatus(QStringLiteral("更新包无法写入：%1").arg(destPath));
     return false;
   }
-  f.close();
   lastDownloadedUpdate_ = destPath;
-  showStatus(QStringLiteral("更新已下载并校验通过（%1 线路）：%2")
-                 .arg(lastDownloadRoute_, destPath) +
-             (usageNote.isEmpty() ? QString()
-                                  : QStringLiteral(" ") + usageNote));
+  showStatus(
+      (shaExpected
+           ? QStringLiteral("更新已下载并校验通过（%1 线路）：%2")
+           : QStringLiteral(
+                 "更新已下载（%1 线路，发布未提供校验文件，未校验）：%2"))
+          .arg(lastDownloadRoute_, destPath) +
+      (usageNote.isEmpty() ? QString()
+                           : QStringLiteral(" ") + usageNote));
   guard.ok = true;
   return true;
 }
@@ -1249,6 +1391,13 @@ QStringList MainWindow::feedbackReceipts() const {
   return st.value(QStringLiteral("tqQtFeedbackReceipts")).toStringList();
 }
 bool MainWindow::refreshFeedbackIssues() {
+  if (feedbackListInFlight_) return false;
+  feedbackListInFlight_ = true;
+  struct InFlightReset { bool* f; ~InFlightReset() { *f = false; } }
+      inFlight{&feedbackListInFlight_};
+  OpProgressGuard guard{this, false, QString()};
+  guard.token =
+      beginOpProgress(uiTr(QStringLiteral("qt.progressFeedbackList")));
   const QString base = stripSlash(
       updateDirectBase_.trimmed().isEmpty()
           ? QStringLiteral("https://api.github.com")
@@ -1257,16 +1406,27 @@ bool MainWindow::refreshFeedbackIssues() {
                        QString::fromUtf8(lyriccore::defaultUpdateRepo()) +
                        QStringLiteral("/issues?state=all&per_page=30");
   SyncHttpResult r = syncHttp(QStringLiteral("GET"), base + path, QByteArray());
+  if (r.cancelled || guard.token->isCancelled()) {
+    showStatus(uiTr(QStringLiteral("qt.progressCancelled")));
+    guard.cancelled = true;
+    return false;
+  }
   const bool retryable = r.networkError || r.timeout || r.status >= 500;
   const QString backup = stripSlash(updateBackupBase_.trimmed().isEmpty()
                                         ? updateBackupApiBase()
                                         : updateBackupBase_.trimmed());
   if (retryable && !backup.isEmpty() && r.status != 401 && r.status != 403)
     r = syncHttp(QStringLiteral("GET"), backup + path, QByteArray());
+  if (r.cancelled || guard.token->isCancelled()) {
+    showStatus(uiTr(QStringLiteral("qt.progressCancelled")));
+    guard.cancelled = true;
+    return false;
+  }
   if (r.status < 200 || r.status >= 300) {
     showStatus(QStringLiteral("反馈列表读取失败（HTTP %1）。").arg(r.status));
     return false;
   }
+  guard.ok = true;
   feedbackIssues_ = lyriccore::parseFeedbackIssues(r.body.toStdString());
   feedbackIssues_.erase(
       std::remove_if(feedbackIssues_.begin(), feedbackIssues_.end(),
@@ -1279,7 +1439,7 @@ bool MainWindow::refreshFeedbackIssues() {
 QDialog* MainWindow::createFeedbackListDialog() {
   auto* dialog = new QDialog(this);
   dialog->setObjectName(QStringLiteral("feedbackListDialog"));
-  dialog->setWindowTitle(QStringLiteral("我的反馈 / 回执"));
+  dialog->setWindowTitle(uiTr(QStringLiteral("qt.feedbackListTitle")));
   dialog->setModal(true);
   auto* layout = new QVBoxLayout(dialog);
   auto* list = new QListWidget(dialog);
@@ -1287,24 +1447,36 @@ QDialog* MainWindow::createFeedbackListDialog() {
   auto fill = [this, list] {
     list->clear();
     for (const QString& r : feedbackReceipts())
-      list->addItem(QStringLiteral("本地回执 · ") + r);
+      list->addItem(dynTr(QStringLiteral("本地回执 · ") + r));
     for (const auto& f : feedbackIssues_)
       list->addItem(QStringLiteral("#%1 [%2] %3")
                         .arg(f.number)
                         .arg(QString::fromUtf8(f.state),
                              QString::fromUtf8(f.title)));
     if (list->count() == 0)
-      list->addItem(QStringLiteral("暂无反馈记录。点「刷新」查询 Issues 状态。"));
+      list->addItem(uiTr(QStringLiteral("qt.feedbackListEmpty")));
   };
   fill();
   layout->addWidget(list);
   auto* row = new QHBoxLayout();
-  auto* refreshBtn = new QPushButton(QStringLiteral("刷新状态"), dialog);
+  auto* refreshBtn = new QPushButton(uiTr(QStringLiteral("qt.feedbackRefreshBtn")), dialog);
   refreshBtn->setObjectName(QStringLiteral("feedbackRefreshBtn"));
-  connect(refreshBtn, &QPushButton::clicked, this, [this, fill] {
-    refreshFeedbackIssues();
-    fill();
-  });
+  auto* opCancelBtn = new QPushButton(
+      uiTr(QStringLiteral("button.cancel")), dialog);
+  opCancelBtn->setObjectName(QStringLiteral("feedbackListCancelBtn"));
+  opCancelBtn->setVisible(false);
+  connect(opCancelBtn, &QPushButton::clicked, this,
+          [this] { requestOpCancel(); });
+  connect(refreshBtn, &QPushButton::clicked, this,
+          [this, fill, refreshBtn, opCancelBtn] {
+            if (feedbackListInFlight_) return;
+            refreshBtn->setEnabled(false);
+            opCancelBtn->setVisible(true);
+            refreshFeedbackIssues();
+            refreshBtn->setEnabled(true);
+            opCancelBtn->setVisible(false);
+            fill();
+          });
   connect(list, &QListWidget::itemDoubleClicked, this,
           [this, list](QListWidgetItem* item) {
             const int i = list->row(item) - feedbackReceipts().size();
@@ -1313,8 +1485,12 @@ QDialog* MainWindow::createFeedbackListDialog() {
                   feedbackIssues_[(size_t)i].htmlUrl)));
           });
   row->addWidget(refreshBtn);
-  auto* closeBtn = new QPushButton(QStringLiteral("关闭"), dialog);
-  connect(closeBtn, &QPushButton::clicked, dialog, &QDialog::accept);
+  row->addWidget(opCancelBtn);
+  auto* closeBtn = new QPushButton(uiTr(QStringLiteral("qt.closeBtn")), dialog);
+  closeBtn->setObjectName(QStringLiteral("dialogClose"));  // ❓残留补测：与其它对话框关闭钮统一命名接入
+  connect(closeBtn, &QPushButton::clicked, dialog, [this, dialog] {
+    if (!feedbackListInFlight_) dialog->accept();
+  });
   row->addWidget(closeBtn);
   layout->addLayout(row);
   dialog->resize(560, 420);
@@ -1645,6 +1821,11 @@ lyriccore::OcrResult MainWindow::cloudOcrTransport(
   }
   SyncHttpResult http = syncHttp(QStringLiteral("POST"), endpoint, body,
                                  bearer, headers);
+  if (http.cancelled) {
+    // 用户取消：不走备用端点；上层导入按令牌丢弃结果。
+    r.error = "云端识别已取消。";
+    return r;
+  }
   const bool retryable =
       http.networkError || http.timeout || http.status >= 500;
   const QString backup =
@@ -1652,6 +1833,10 @@ lyriccore::OcrResult MainWindow::cloudOcrTransport(
   if (retryable && !backup.isEmpty() && http.status != 401 &&
       http.status != 403)
     http = syncHttp(QStringLiteral("POST"), backup, body, bearer, headers);
+  if (http.cancelled) {
+    r.error = "云端识别已取消。";
+    return r;
+  }
   if (http.status == 401 || http.status == 403) {
     r.error = "云端识别密钥无效或无权限（HTTP " +
               std::to_string(http.status) +
@@ -1716,8 +1901,18 @@ MainWindow::CloudOcrTestResult MainWindow::testCloudOcrConnection(
   }
   QElapsedTimer timer;
   timer.start();
+  OpProgressGuard guard{this, false, QString()};
+  guard.token =
+      beginOpProgress(uiTr(QStringLiteral("qt.progressCloudOcrTest")));
   const SyncHttpResult http =
       syncHttp(QStringLiteral("POST"), url, body, bearer, headers);
+  if (http.cancelled || guard.token->isCancelled()) {
+    guard.cancelled = true;
+    result.latencyMs = timer.elapsed();
+    result.message = uiTr(QStringLiteral("qt.progressCancelled"));
+    result.quota = render("qt.ocrTestQuotaUnknown", {});
+    return result;
+  }
   result.latencyMs = timer.elapsed();
   result.httpStatus = http.status;
   // 额度信息：响应头限流余量优先，其次 body usage/quota 字段；
@@ -1783,6 +1978,7 @@ MainWindow::CloudOcrTestResult MainWindow::testCloudOcrConnection(
     result.message =
         render("qt.ocrTestHttp", {QString::number(http.status), detail});
   }
+  guard.ok = result.ok;
   return result;
 }
 lyriccore::OcrEngineConfig MainWindow::loadOcrEngineConfig() {
@@ -1806,6 +2002,10 @@ lyriccore::OcrEngineConfig MainWindow::loadOcrEngineConfig() {
   cfg.cloud.apiKey =
       readCloudKey(settingsDir_, provider).toStdString();
   cfg.cloud.languages = cfg.languages;
+  // 批3B F22：识别认下载目录——先把随包包合并进可写目录，再把
+  // 该目录传 core 作 --tessdata-dir（下载包与随包包同目录共存）。
+  prepareOcrTessdataDir();
+  cfg.tessdataDir = ocrTessdataDir().toUtf8().toStdString();
   cfg.cloudTransport = [this](const std::string& imagePath,
                               const lyriccore::CloudOcrConfig& c) {
     return cloudOcrTransport(imagePath, c);
@@ -1816,10 +2016,10 @@ QString MainWindow::pdfRendererStatusText() const {
   const auto r = lyriccore::resolvePdfRenderer(
       QCoreApplication::applicationDirPath().toUtf8().toStdString());
   if (!r.usable) return QString::fromUtf8(r.notice);
-  return (r.source == lyriccore::OcrEngineSource::Bundled
-              ? QStringLiteral("扫描 PDF 渲染工具已随包：")
-              : QStringLiteral("扫描 PDF 渲染工具（系统 PATH）：")) +
-         QString::fromUtf8(r.exePath);
+  return uiTr(r.source == lyriccore::OcrEngineSource::Bundled
+                  ? QStringLiteral("qt.pdfRendererBundled")
+                  : QStringLiteral("qt.pdfRendererPath"))
+      .arg(QString::fromUtf8(r.exePath));
 }
 QDialog* MainWindow::createOcrEngineDialog() {
   auto* dialog = new QDialog(this);
@@ -1935,21 +2135,39 @@ QDialog* MainWindow::createOcrEngineDialog() {
   auto* testBtn = new QPushButton(uiTr(QStringLiteral("qt.ocrCloudTestBtn")),
                                   dialog);
   testBtn->setObjectName(QStringLiteral("ocrCloudTestBtn"));
+  auto* opCancelBtn = new QPushButton(
+      uiTr(QStringLiteral("button.cancel")), dialog);
+  opCancelBtn->setObjectName(QStringLiteral("ocrCloudTestCancelBtn"));
+  opCancelBtn->setVisible(false);
+  connect(opCancelBtn, &QPushButton::clicked, this,
+          [this] { requestOpCancel(); });
   connect(testBtn, &QPushButton::clicked, this,
-          [this, providerCombo, cloudEndpointEdit, cloudModelEdit,
-           cloudKeyEdit, testStatus, testBtn] {
+          [this, dialog, providerCombo, cloudEndpointEdit, cloudModelEdit,
+           cloudKeyEdit, testStatus, testBtn, opCancelBtn] {
             testBtn->setEnabled(false);
+            opCancelBtn->setVisible(true);
+            // 测试期间禁用保存/清密钥/关闭，防关窗后回填悬空控件。
+            QList<QPushButton*> others;
+            for (const char* name :
+                 {"ocrEngineSaveBtn", "ocrCloudClearKeyBtn"})
+              if (auto* b = dialog->findChild<QPushButton*>(
+                      QLatin1String(name))) {
+                others << b;
+                b->setEnabled(false);
+              }
             testStatus->setText(
                 uiTr(QStringLiteral("qt.ocrCloudTestRunning")));
-            testStatus->repaint();
             const CloudOcrTestResult r = testCloudOcrConnection(
                 providerCombo->currentData().toString(),
                 cloudEndpointEdit->text(), cloudModelEdit->text(),
                 cloudKeyEdit->text());
             testStatus->setText(r.message);
             testBtn->setEnabled(true);
+            opCancelBtn->setVisible(false);
+            for (auto* b : others) b->setEnabled(true);
           });
   row->addWidget(testBtn);
+  row->addWidget(opCancelBtn);
   auto* saveBtn = new QPushButton(uiTr(QStringLiteral("qt.ocrSaveBtn")),
                                   dialog);
   saveBtn->setObjectName(QStringLiteral("ocrEngineSaveBtn"));
@@ -1986,6 +2204,7 @@ QDialog* MainWindow::createOcrEngineDialog() {
   row->addWidget(clearKeyBtn);
   auto* closeBtn = new QPushButton(uiTr(QStringLiteral("qt.closeBtn")),
                                    dialog);
+  closeBtn->setObjectName(QStringLiteral("dialogClose"));  // ❓残留补测：与其它对话框关闭钮统一命名接入
   connect(closeBtn, &QPushButton::clicked, dialog, &QDialog::reject);
   row->addWidget(closeBtn);
   layout->addLayout(row);
@@ -1994,23 +2213,65 @@ QDialog* MainWindow::createOcrEngineDialog() {
 }
 
 // ---- OCR 语言包 ----
-QString MainWindow::ocrTessdataDir() const {
+// 批3B（审计 F22）：下载目录恒为可写设置目录 ocr-tessdata，绝不
+// 写随包目录（Win Program Files/Mac .app 内通常只读，旧实现优先
+// 随包目录致下载失败或装了识别不认）。识别前 prepare 把随包包
+// 合并进可写目录，tesseract --tessdata-dir 只认这一个目录。
+QStringList MainWindow::ocrBundledTessdataDirs() const {
   const QString appDir = QCoreApplication::applicationDirPath();
-  const QStringList candidates = {
-      appDir + QStringLiteral("/ocr/tessdata"),
-      appDir + QStringLiteral("/../Resources/ocr/tessdata"),
-      settingsDirOf(settingsDir_) + QStringLiteral("/ocr-tessdata")};
-  for (const QString& c : candidates)
-    if (QDir(c).exists()) return QDir::cleanPath(c);
-  return candidates.last();  // 可写兜底（下载包落这里）
+  return {QDir::cleanPath(appDir + QStringLiteral("/ocr/tessdata")),
+          QDir::cleanPath(appDir +
+                          QStringLiteral("/../Resources/ocr/tessdata"))};
+}
+QString MainWindow::ocrTessdataDir() const {
+  return QDir::cleanPath(settingsDirOf(settingsDir_) +
+                         QStringLiteral("/ocr-tessdata"));
+}
+bool MainWindow::prepareOcrTessdataDir() const {
+  const QString dir = ocrTessdataDir();
+  if (!QDir().mkpath(dir)) return false;
+  bool ok = true;
+  for (const QString& bundled : ocrBundledTessdataDirs()) {
+    QDir src(bundled);
+    if (!src.exists()) continue;
+    for (const QFileInfo& fi :
+         src.entryInfoList({QStringLiteral("*.traineddata")},
+                           QDir::Files)) {
+      const QString dst = dir + QLatin1Char('/') + fi.fileName();
+      if (QFileInfo(dst).size() > 0) continue;  // 已有（下载版优先）
+      // 先拷临时名再改名，半截文件不冒充已安装包。
+      const QString tmp = dst + QStringLiteral(".part");
+      QFile::remove(tmp);
+      if (!QFile::copy(fi.absoluteFilePath(), tmp) ||
+          !QFile::rename(tmp, dst)) {
+        QFile::remove(tmp);
+        ok = false;
+      }
+    }
+  }
+  return ok;
 }
 bool MainWindow::ocrPackInstalled(const QString& code) const {
-  const QString path =
-      ocrTessdataDir() + QLatin1Char('/') + code +
-      QStringLiteral(".traineddata");
-  return QFileInfo(path).size() > 0;
+  // 真实状态：可写下载目录或任一随包目录有非空包文件才算已安装
+  // （旧实现只看 ocrTessdataDir 首选目录，随包有包也可能报未装，
+  // 下载到兜底目录却报已装但识别不认——两头都不实）。
+  QStringList dirs = ocrBundledTessdataDirs();
+  dirs << ocrTessdataDir();
+  for (const QString& d : dirs)
+    if (QFileInfo(d + QLatin1Char('/') + code +
+                  QStringLiteral(".traineddata")).size() > 0)
+      return true;
+  return false;
 }
 bool MainWindow::downloadOcrPack(const QString& code) {
+  // 包名白名单（29 包清单）：防 code 含路径分隔符写出下载目录。
+  bool known = false;
+  for (const auto& pack : lyriccore::ocrLanguagePacks())
+    if (code == QString::fromUtf8(pack.code)) known = true;
+  if (!known) {
+    showStatus(QStringLiteral("未知 OCR 语言包：%1").arg(code));
+    return false;
+  }
   QString url;
   if (!ocrPackBaseUrl_.trimmed().isEmpty())
     url = stripSlash(ocrPackBaseUrl_.trimmed()) + QLatin1Char('/') + code +
@@ -2022,34 +2283,62 @@ bool MainWindow::downloadOcrPack(const QString& code) {
     showStatus(QStringLiteral("未知 OCR 语言包：%1").arg(code));
     return false;
   }
+  if (ocrPackInFlight_) return false;
+  ocrPackInFlight_ = true;
+  struct InFlightReset { bool* f; ~InFlightReset() { *f = false; } }
+      inFlight{&ocrPackInFlight_};
+  OpProgressGuard guard{this, false, QString()};
+  guard.token = beginOpProgress(
+      uiTr(QStringLiteral("qt.progressOcrPack")).arg(code));
   SyncHttpResult r = syncHttp(QStringLiteral("GET"), url, QByteArray());
+  if (r.cancelled || guard.token->isCancelled()) {
+    showStatus(uiTr(QStringLiteral("qt.progressCancelled")));
+    guard.cancelled = true;
+    return false;
+  }
   if (r.networkError || r.timeout || r.status < 200 || r.status >= 300 ||
       r.body.size() < 1024) {
-    showStatus(QStringLiteral("OCR 语言包下载失败（HTTP %1）。").arg(r.status));
+    showStatus(QStringLiteral("OCR 语言包下载失败（HTTP %1，%2 字节）。")
+                   .arg(r.status)
+                   .arg(r.body.size()));
     return false;
   }
-  const QString dir = ocrTessdataDir();
-  QDir().mkpath(dir);
-  QFile f(dir + QLatin1Char('/') + code + QStringLiteral(".traineddata"));
-  if (!f.open(QIODevice::WriteOnly) || f.write(r.body) != r.body.size()) {
-    showStatus(QStringLiteral("OCR 语言包无法写入。"));
+  const QString dir = ocrTessdataDir();  // 恒可写目录
+  if (!QDir().mkpath(dir)) {
+    showStatus(QStringLiteral("OCR 语言包无法写入：%1").arg(dir));
     return false;
   }
-  f.close();
+  const QString dst = dir + QLatin1Char('/') + code +
+                      QStringLiteral(".traineddata");
+  const QString tmp = dst + QStringLiteral(".part");
+  {
+    QFile f(tmp);
+    if (!f.open(QIODevice::WriteOnly) || f.write(r.body) != r.body.size()) {
+      f.close();
+      QFile::remove(tmp);
+      showStatus(QStringLiteral("OCR 语言包无法写入：%1").arg(dir));
+      return false;
+    }
+    f.close();
+  }
+  QFile::remove(dst);
+  if (!QFile::rename(tmp, dst) || !ocrPackInstalled(code)) {
+    QFile::remove(tmp);
+    showStatus(QStringLiteral("OCR 语言包无法写入：%1").arg(dir));
+    return false;
+  }
+  prepareOcrTessdataDir();  // 随包包合并进来，识别同目录可用
   showStatus(QStringLiteral("OCR 语言包已安装：%1").arg(code));
+  guard.ok = true;
   return true;
 }
 QDialog* MainWindow::createOcrPacksDialog() {
   auto* dialog = new QDialog(this);
   dialog->setObjectName(QStringLiteral("ocrPacksDialog"));
-  dialog->setWindowTitle(QStringLiteral("OCR 语言包"));
+  dialog->setWindowTitle(uiTr(QStringLiteral("qt.ocrPacksTitle")));
   dialog->setModal(true);
   auto* layout = new QVBoxLayout(dialog);
-  auto* note = new QLabel(
-      QStringLiteral(
-          "随包：简体中文+英文。其余 27 包为可选下载包（共 29 包，钉版 tessdata_fast），"
-          "下载后自动可用。Mac 版 gif 图片会先转码再识别。"),
-      dialog);
+  auto* note = new QLabel(uiTr(QStringLiteral("qt.ocrPacksNote")), dialog);
   note->setWordWrap(true);
   layout->addWidget(note);
   auto* list = new QListWidget(dialog);
@@ -2058,13 +2347,27 @@ QDialog* MainWindow::createOcrPacksDialog() {
     list->clear();
     for (const auto& pack : lyriccore::ocrLanguagePacks()) {
       const bool installed = ocrPackInstalled(QString::fromUtf8(pack.code));
+      static const QHash<QString, QString> kNativeNames = {
+          {"chi_sim", "简体中文"}, {"eng", "English"},
+          {"chi_tra", "繁體中文"}, {"jpn", "日本語"}, {"kor", "한국어"},
+          {"ara", "العربية"}, {"ces", "Čeština"}, {"dan", "Dansk"},
+          {"deu", "Deutsch"}, {"ell", "Ελληνικά"}, {"fin", "Suomi"},
+          {"fra", "Français"}, {"heb", "עברית"}, {"hin", "हिन्दी"},
+          {"hun", "Magyar"}, {"ind", "Bahasa Indonesia"},
+          {"ita", "Italiano"}, {"msa", "Bahasa Melayu"},
+          {"nld", "Nederlands"}, {"nor", "Norsk"}, {"pol", "Polski"},
+          {"por", "Português"}, {"rus", "Русский"}, {"spa", "Español"},
+          {"swe", "Svenska"}, {"tha", "ไทย"}, {"tur", "Türkçe"},
+          {"ukr", "Українська"}, {"vie", "Tiếng Việt"}};
       auto* item = new QListWidgetItem(
           QStringLiteral("%1（%2）· %3")
-              .arg(QString::fromUtf8(pack.nameZh),
+              .arg(kNativeNames.value(QString::fromUtf8(pack.code),
+                                      QString::fromUtf8(pack.nameZh)),
                    QString::fromUtf8(pack.code),
-                   pack.bundled ? QStringLiteral("随包")
-                                : installed ? QStringLiteral("已安装")
-                                            : QStringLiteral("未安装，可下载")),
+                   installed ? (pack.bundled
+                                    ? uiTr(QStringLiteral("qt.ocrPackInstalledBundled"))
+                                    : uiTr(QStringLiteral("qt.ocrPackInstalledTag")))
+                             : uiTr(QStringLiteral("qt.ocrPackNotInstalled"))),
           list);
       item->setData(Qt::UserRole, QString::fromUtf8(pack.code));
     }
@@ -2072,16 +2375,32 @@ QDialog* MainWindow::createOcrPacksDialog() {
   fill();
   layout->addWidget(list);
   auto* row = new QHBoxLayout();
-  auto* dlBtn = new QPushButton(QStringLiteral("下载所选语言包"), dialog);
+  auto* dlBtn = new QPushButton(uiTr(QStringLiteral("qt.ocrPackDownloadBtn")), dialog);
   dlBtn->setObjectName(QStringLiteral("ocrPackDownloadBtn"));
-  connect(dlBtn, &QPushButton::clicked, this, [this, list, fill] {
-    if (auto* item = list->currentItem())
-      downloadOcrPack(item->data(Qt::UserRole).toString());
-    fill();
-  });
+  auto* opCancelBtn = new QPushButton(
+      uiTr(QStringLiteral("button.cancel")), dialog);
+  opCancelBtn->setObjectName(QStringLiteral("ocrPackCancelBtn"));
+  opCancelBtn->setVisible(false);
+  connect(opCancelBtn, &QPushButton::clicked, this,
+          [this] { requestOpCancel(); });
+  connect(dlBtn, &QPushButton::clicked, this,
+          [this, list, fill, dlBtn, opCancelBtn] {
+            if (ocrPackInFlight_) return;
+            dlBtn->setEnabled(false);
+            opCancelBtn->setVisible(true);
+            if (auto* item = list->currentItem())
+              downloadOcrPack(item->data(Qt::UserRole).toString());
+            dlBtn->setEnabled(true);
+            opCancelBtn->setVisible(false);
+            fill();
+          });
   row->addWidget(dlBtn);
-  auto* closeBtn = new QPushButton(QStringLiteral("关闭"), dialog);
-  connect(closeBtn, &QPushButton::clicked, dialog, &QDialog::accept);
+  row->addWidget(opCancelBtn);
+  auto* closeBtn = new QPushButton(uiTr(QStringLiteral("qt.closeBtn")), dialog);
+  closeBtn->setObjectName(QStringLiteral("dialogClose"));  // ❓残留补测：与其它对话框关闭钮统一命名接入
+  connect(closeBtn, &QPushButton::clicked, dialog, [this, dialog] {
+    if (!ocrPackInFlight_) dialog->accept();
+  });
   row->addWidget(closeBtn);
   layout->addLayout(row);
   dialog->resize(520, 440);

@@ -1,6 +1,8 @@
 #include "i18n_bind.hpp"
+#include <QHash>
 #include <QRegularExpression>
 #include <array>
+#include <vector>
 namespace qti18n {
 namespace {
 struct Entry { const char* key; std::array<const char*, 5> texts; };
@@ -16,12 +18,8 @@ const Entry kEntries[] = {
     {"qt.pinyinPerChar", {"逐字拼音", "逐字拼音", "Pinyin per character", "1文字ごとのピンイン", "글자별 병음"}},
     {"qt.pinyinTone", {"拼音带音调", "拼音帶聲調", "Pinyin with tones", "声調付きピンイン", "성조 포함 병음"}},
     {"qt.titleFollow", {"歌名页跟随整首最长行规则", "歌名頁跟隨整首最長行規則", "Title slide follows longest-line rule", "タイトルは最長行ルールに従う", "제목 슬라이드 최장 행 규칙 따르기"}},
-    {"qt.maxCharsPrefix", {"每页最多字数 ", "每頁最多字數 ", "Max characters per page ", "1ページ最大文字数 ", "페이지당 최대 글자 수 "}},
-    {"qt.maxLinesPrefix", {"每页最多行数 ", "每頁最多行數 ", "Max lines per page ", "1ページ最大行数 ", "페이지당 최대 행 수 "}},
     {"qt.fontSystem", {"字体（系统枚举）", "字體（系統列舉）", "Font (system list)", "フォント（システム一覧）", "글꼴 (시스템 목록)"}},
-    {"qt.zhSizePrefix", {"歌词字号（720 高基准）", "歌詞字號（720 高基準）", "Lyric size (720p baseline)", "歌詞サイズ（720基準）", "가사 크기 (720 기준)"}},
     {"qt.textColorPh", {"文字颜色 #rrggbb", "文字顏色 #rrggbb", "Text color #rrggbb", "文字色 #rrggbb", "글자 색상 #rrggbb"}},
-    {"qt.lineHeightPrefix", {"行距倍数 ", "行距倍數 ", "Line spacing × ", "行間倍率 ", "줄 간격 배율 "}},
     {"qt.sectionNamePh", {"段落名", "段落名", "Section name", "段落名", "단락 이름"}},
     {"qt.rename", {"改名", "更名", "Rename", "名前を変更", "이름 바꾸기"}},
     {"qt.moveUp", {"上移", "上移", "Move up", "上へ", "위로"}},
@@ -77,7 +75,6 @@ const Entry kEntries[] = {
     {"qt.fontHintWarn", {"不在 Windows/WPS 自带清单内：教会电脑未装此字体时会 fallback，建议改用清单内字体。", "不在 Windows/WPS 自帶清單內：教會電腦未裝此字體時會 fallback，建議改用清單內字體。", "Not in the Windows/WPS bundled list: it will fall back if the church PC lacks this font; prefer a listed font.", "Windows/WPS 標準一覧外：教会PCに無い場合は代替されます。一覧内のフォント推奨。", "Windows/WPS 기본 목록에 없습니다. 교회 PC에 없으면 대체되므로 목록 내 글꼴을 권장합니다."}},
     {"qt.noSectionName", {"（无段落名）", "（無段落名）", "(no section name)", "（段落名なし）", "(단락 이름 없음)"}},
     {"qt.sectionLines", {" · %1 行", " · %1 行", " · %1 lines", " · %1 行", " · %1행"}},
-    {"qt.pending", {"（待实现）", "（待實現）", " (coming soon)", "（未実装）", " (준비 중)"}},
     {"qt.importLyricsFile", {"导入歌词文件", "匯入歌詞檔案", "Import lyric file", "歌詞ファイルをインポート", "가사 파일 가져오기"}},
     {"qt.filterLyrics", {"歌词/字幕/歌谱 (*.txt *.md *.lrc *.srt *.vtt *.ass *.pdf *.png *.jpg *.jpeg);;所有文件 (*)", "歌詞/字幕/歌譜 (*.txt *.md *.lrc *.srt *.vtt *.ass *.pdf *.png *.jpg *.jpeg);;所有檔案 (*)", "Lyrics/subtitles/sheets (*.txt *.md *.lrc *.srt *.vtt *.ass *.pdf *.png *.jpg *.jpeg);;All files (*)", "歌詞/字幕/楽譜 (*.txt *.md *.lrc *.srt *.vtt *.ass *.pdf *.png *.jpg *.jpeg);;すべてのファイル (*)", "가사/자막/악보 (*.txt *.md *.lrc *.srt *.vtt *.ass *.pdf *.png *.jpg *.jpeg);;모든 파일 (*)"}},
     {"qt.filterText", {"文本 (*.txt)", "文字 (*.txt)", "Text (*.txt)", "テキスト (*.txt)", "텍스트 (*.txt)"}},
@@ -108,7 +105,6 @@ const Entry kEntries[] = {
     {"qt.selectTheme", {"请先选择主题", "請先選擇主題", "Select a theme first", "先にテーマを選択してください", "먼저 테마를 선택하세요"}},
     {"qt.noPages", {"尚无分页内容", "尚無分頁內容", "No paginated content yet", "ページ分割済み内容がまだありません", "아직 페이지 내용이 없습니다"}},
     {"qt.targetDirMissing", {"目标目录不存在", "目標目錄不存在", "Target directory does not exist", "対象フォルダが存在しません", "대상 폴더가 없습니다"}},
-    {"qt.translateDone", {"翻译完成", "翻譯完成", "Translation done", "翻訳完了", "번역 완료"}},
     {"qt.translateNoKey", {"翻译未配置密钥，已走无密钥机翻或保留原文", "翻譯未設定金鑰，已走無金鑰機翻或保留原文", "No translation key configured; keyless machine translation used or original kept", "翻訳キー未設定。キー不要の機械翻訳を使用、または原文保持", "번역 키가 없어 키 없는 기계 번역을 사용하거나 원문 유지"}},
     {"qt.noLyricsTranslate", {"尚无歌词可翻译", "尚無歌詞可翻譯", "No lyrics to translate yet", "翻訳する歌詞がまだありません", "아직 번역할 가사가 없습니다"}},
     {"qt.searchRestricted", {"搜索受限：部分引擎被限流/验证码拦截，结果可能不全，可稍后再试或换备用线路。", "搜尋受限：部分引擎被限流/驗證碼攔截，結果可能不全，可稍後再試或換備用線路。", "Search restricted: some engines are rate-limited or captcha-blocked; results may be incomplete. Retry later or use the backup route.", "検索制限：一部エンジンがレート制限/認証で遮断され結果が不完全な場合があります。後で再試行するか予備回線を使ってください。", "검색 제한: 일부 엔진이 속도 제한/캡차로 차단되어 결과가 불완전할 수 있습니다. 나중에 다시 시도하거나 예비 회선을 사용하세요."}},
@@ -122,6 +118,18 @@ const Entry kEntries[] = {
     {"qt.searchRecommendNone", {"暂无共识推荐（多来源未成共识时不硬推；高亮行 = 仅推荐来源有此行，待核对）", "暫無共識推薦（多來源未成共識時不硬推；高亮行 = 僅推薦來源有此行，待核對）", "No consensus recommendation yet (not forced when sources disagree; highlighted lines appear only in the recommended source)", "コンセンサス推奨はまだありません（不一致時は無理に推奨しません。ハイライト行は推奨出典のみ）", "아직 합의 추천 없음 (출처가 일치하지 않으면 강제 추천하지 않음; 강조 행은 추천 출처에만 있음)"}},
     {"qt.searchNeedsFetch", {"该候选只有标题/片段、正文未抓取，未填入；可先看片段或换一条有正文的候选。", "該候選只有標題/片段、正文未抓取，未填入；可先看片段或換一條有正文的候選。", "This candidate has only a title/snippet and no fetched text, so nothing was filled in.", "この候補はタイトル/抜粋のみで本文未取得のため入力していません。", "이 후보는 제목/발췌만 있고 본문이 없어 채우지 않았습니다."}},
     {"qt.searchApplied", {"已填入输入框，请核对后再清理分页。", "已填入輸入框，請核對後再清理分頁。", "Filled into the input box; please check before cleaning/paginating.", "入力欄に入れました。確認してから整理・分割してください。", "입력란에 채웠습니다. 확인 후 정리/나누기를 하세요."}},
+    {"qt.progressCancelling", {"正在取消…", "正在取消…", "Cancelling…", "キャンセル中…", "취소 중…"}},
+    {"qt.progressCancelled", {"已取消。", "已取消。", "Cancelled.", "キャンセルしました。", "취소되었습니다."}},
+    {"qt.translateLegAi", {"正在翻译（AI 直连）…", "正在翻譯（AI 直連）…", "Translating (AI direct)…", "翻訳中（AI直接）…", "번역 중 (AI 직접)…"}},
+    {"qt.translateLegAiBackup", {"直连不通，改走备用线路翻译…", "直連不通，改走備用線路翻譯…", "Direct route failed; translating via backup route…", "直接接続できないため予備回線で翻訳中…", "직접 연결 실패, 예비 경로로 번역 중…"}},
+    {"qt.translateLegMachine", {"正在机翻（直连）…", "正在機翻（直連）…", "Machine translating (direct)…", "機械翻訳中（直接）…", "기계 번역 중 (직접)…"}},
+    {"qt.translateLegMachineBackup", {"机翻直连不通，改走备用机翻…", "機翻直連不通，改走備用機翻…", "Machine translation direct failed; trying backup…", "機械翻訳の直接接続に失敗、予備を試行中…", "기계 번역 직접 연결 실패, 예비 시도 중…"}},
+    {"qt.progressSyncSong", {"正在同步第 %1/%2 首：%3", "正在同步第 %1/%2 首：%3", "Syncing song %1/%2: %3", "%1/%2 曲目を同期中: %3", "%1/%2번째 곡 동기화 중: %3"}},
+    {"qt.feedbackSubmitting", {"正在提交反馈…", "正在提交回饋…", "Submitting feedback…", "フィードバックを送信中…", "피드백 제출 중…"}},
+    {"qt.progressOcrPack", {"正在下载 OCR 语言包 %1…", "正在下載 OCR 語言包 %1…", "Downloading OCR language pack %1…", "OCR言語パック %1 をダウンロード中…", "OCR 언어 팩 %1 다운로드 중…"}},
+    {"qt.progressFeedbackList", {"正在刷新反馈列表…", "正在重新整理回饋列表…", "Refreshing feedback list…", "フィードバック一覧を更新中…", "피드백 목록 새로고침 중…"}},
+    {"qt.progressUsage", {"正在查询备用线路用量…", "正在查詢備用線路用量…", "Checking backup route usage…", "予備回線の使用量を確認中…", "예비 경로 사용량 확인 중…"}},
+    {"qt.progressCloudOcrTest", {"正在测试云端识别连接…", "正在測試雲端識別連線…", "Testing cloud OCR connection…", "クラウドOCR接続をテスト中…", "클라우드 OCR 연결 테스트 중…"}},
     {"qt.progressElapsed", {"用时 %1 秒", "用時 %1 秒", "elapsed %1s", "経過 %1 秒", "경과 %1초"}},
     {"qt.progressQueryingEngine", {"正在查询 %3（第 %1/%2 个来源）…", "正在查詢 %3（第 %1/%2 個來源）…", "Querying %3 (source %1/%2)…", "%3 を検索中（%1/%2 件目）…", "%3 조회 중 (%1/%2번째 출처)…"}},
     {"qt.progressEngineOk", {"%1 已回 %2 条相关结果", "%1 已回 %2 條相關結果", "%1 returned %2 relevant results", "%1 から関連結果 %2 件", "%1에서 관련 결과 %2개"}},
@@ -209,7 +217,7 @@ const Entry kEntries[] = {
     {"qt.pageByLabel", {"按什么拆页", "按什麼拆頁", "Split by", "分割基準", "나누기 기준"}},
     {"qt.paginateModeLabel", {"段落衔接", "段落銜接", "Section flow", "セクションの接続", "섹션 연결"}},
     {"qt.splitModeNote", {"按段落分页：每段从新页开始；连续排满：段落接续填满页面。只按行数时忽略字数上限，只按字数时忽略行数上限。", "按段落分頁：每段從新頁開始；連續排滿：段落接續填滿頁面。只按行數時忽略字數上限，只按字數時忽略行數上限。", "By section: each section starts a new page; continuous: sections fill pages. Lines-only ignores the character limit and vice versa.", "セクション別：各セクションは新しいページから。連続：ページを埋めます。行数のみは文字数上限を、文字数のみは行数上限を無視します。", "섹션별: 각 섹션이 새 페이지에서 시작; 연속: 페이지를 채웁니다. 줄 수만은 글자 제한을, 글자만은 줄 제한을 무시합니다."}},
-    {"qt.splitZhRef", {"歌词字号：%1（720 高基准，在字体页设置，此处只引用）", "歌詞字號：%1（720 高基準，在字體頁設定，此處只引用）", "Lyric size: %1 (720p baseline, set on the Font page; referenced here only)", "歌詞サイズ：%1（720基準、フォントページで設定、ここでは参照のみ）", "가사 크기: %1 (720 기준, 글꼴 페이지에서 설정; 여기서는 참조만)"}},
+    {"qt.splitZhRef", {"%1（720 高基准，在字体页设置，此处只引用）", "%1（720 高基準，在字體頁設定，此處只引用）", "%1 (720p baseline, set on the Font page; referenced here only)", "%1（720基準、フォントページで設定、ここでは参照のみ）", "%1 (720 기준, 글꼴 페이지에서 설정; 여기서는 참조만)"}},
     {"qt.splitZhJump", {"去字体页调整字号", "去字體頁調整字號", "Adjust size on Font page", "フォントページでサイズ調整", "글꼴 페이지에서 크기 조정"}},
     {"qt.splitPreviewEmpty", {"尚未导入歌词。当前设置：每页最多 %1 字、%2 行；导入后这里实时显示分页结果。", "尚未匯入歌詞。目前設定：每頁最多 %1 字、%2 行；匯入後這裡即時顯示分頁結果。", "No lyrics imported yet. Current: max %1 characters, %2 lines per page; paging results will appear here live.", "歌詞未読み込み。現在：1ページ最大 %1 文字、%2 行。読み込み後ここに分割結果を表示します。", "아직 가사가 없습니다. 현재: 페이지당 최대 %1자, %2줄; 가져오면 여기에 실시간 표시됩니다."}},
     {"qt.splitPreviewCount", {"共 %1 页（每页最多 %2 字、%3 行）", "共 %1 頁（每頁最多 %2 字、%3 行）", "%1 pages total (max %2 characters, %3 lines per page)", "全 %1 ページ（1ページ最大 %2 文字、%3 行）", "총 %1페이지 (페이지당 최대 %2자, %3줄)"}},
@@ -247,6 +255,10 @@ const Entry kEntries[] = {
     {"qt.routeDirect", {"直连", "直連", "direct", "直接", "직접"}},
     {"qt.routeBackup", {"备用", "備用", "backup", "予備", "예비"}},
     {"qt.charScaleLabel", {"字号倍率", "字號倍率", "Size scale", "サイズ倍率", "크기 배율"}},
+    {"qt.labelLangLabel", {"段落标签语言", "段落標籤語言", "Section label language", "セクションラベル言語", "섹션 라벨 언어"}},
+    {"qt.labelLangFollow", {"跟随界面", "跟隨介面", "Follow interface", "インターフェースに従う", "인터페이스 따름"}},
+    {"qt.labelBgLabel", {"标签背景色", "標籤背景色", "Label background", "ラベル背景色", "라벨 배경색"}},
+    {"qt.labelTextLabel", {"标签文字色", "標籤文字色", "Label text color", "ラベル文字色", "라벨 텍스트 색상"}},
     {"qt.searchRunning", {"全网搜索中…（直连优先，备用线路兜底）", "全網搜尋中…（直連優先，備用線路兜底）", "Searching the web… (direct first, backup route as fallback)", "ウェブ検索中…（直接接続優先、予備回線で補完）", "웹 검색 중… (직접 연결 우선, 예비 회선 보완)"}},
     {"qt.ocrAvailable", {"OCR 识别组件可用（随包优先）", "OCR 識別元件可用（隨包優先）", "OCR component available (bundled first)", "OCR コンポーネント利用可能（同梱優先）", "OCR 구성 요소 사용 가능 (번들 우선)"}},
     {"qt.selectLibrarySong", {"请先选择歌库中的歌", "請先選擇歌庫中的歌", "Select a song in the library first", "先にライブラリの曲を選択してください", "먼저 라이브러리 곡을 선택하세요"}},
@@ -270,8 +282,6 @@ const Entry kEntries[] = {
     {"qt.lineFormatApplied", {"逐句格式已应用", "逐句格式已套用", "Per-line format applied", "行単位の書式を適用しました", "행별 서식 적용됨"}},
     {"qt.lineFormatFailed", {"逐句格式应用失败（段/行无效）", "逐句格式套用失敗（段/行無效）", "Per-line format failed (invalid section/line)", "行単位の書式に失敗（段落/行が無効）", "행별 서식 실패 (단락/행 무효)"}},
     {"qt.appliedTheme", {"已应用主题 %1", "已套用主題 %1", "Theme applied: %1", "テーマを適用：%1", "테마 적용: %1"}},
-    {"qt.updateCheck", {"更新检查：%1", "更新檢查：%1", "Update check: %1", "アップデート確認：%1", "업데이트 확인: %1"}},
-    {"qt.updateLatest", {"已是最新或未配置线路", "已是最新或未設定線路", "Up to date or route not configured", "最新版、または回線未設定", "최신 버전이거나 회선 미설정"}},
     {"qt.updateChecking", {"正在检查更新…", "正在檢查更新…", "Checking for updates…", "アップデートを確認中…", "업데이트 확인 중…"}},
     {"qt.updateAvailable", {"发现新版本 %1：%2", "發現新版本 %1：%2", "New version %1 available: %2", "新しいバージョン %1 があります：%2", "새 버전 %1 사용 가능: %2"}},
     {"qt.updateLatestVersion", {"已是最新版本（%1）", "已是最新版本（%1）", "Up to date (%1)", "最新版です（%1）", "최신 버전입니다 (%1)"}},
@@ -297,7 +307,6 @@ const Entry kEntries[] = {
     {"qt.feedbackInvalid", {"请填写标题和详细描述（联系方式如填须为邮箱）。", "請填寫標題和詳細描述（聯絡方式如填須為信箱）。", "Please fill in the title and details (contact, if given, must be an email).", "タイトルと詳細を入力してください（連絡先はメール形式）。", "제목과 자세한 내용을 입력하세요 (연락처는 이메일 형식)."}},
     {"qt.feedbackOpened", {"已在浏览器打开反馈页面，请确认后提交。", "已在瀏覽器開啟回饋頁面，請確認後提交。", "Feedback page opened in your browser; please confirm and submit.", "ブラウザでフィードバックページを開きました。確認して送信してください。", "브라우저에서 의견 페이지가 열렸습니다. 확인 후 제출하세요."}},
     {"qt.feedbackOpenFailed", {"无法打开浏览器，请稍后再试。", "無法開啟瀏覽器，請稍後再試。", "Could not open the browser; please try again later.", "ブラウザを開けませんでした。後で再試行してください。", "브라우저를 열 수 없습니다. 나중에 다시 시도하세요."}},
-    {"qt.feedbackReady", {"意见反馈入口已就绪（骨架，未发送）", "意見回饋入口已就緒（骨架，未傳送）", "Feedback entry ready (skeleton, not sent)", "フィードバック入口準備完了（骨格、未送信）", "의견 보내기 입구 준비됨 (골격, 미전송)"}},
     {"qt.previewFitOk", {"整块入画布 ✓（块高 %1 / 可用 %2）", "整塊入畫布 ✓（塊高 %1 / 可用 %2）", "Block fits canvas ✓ (height %1 / available %2)", "ブロックがキャンバス内 ✓（高さ %1 / 利用可能 %2）", "블록이 캔버스 안에 들어감 ✓ (높이 %1 / 사용 가능 %2)"}},
     {"qt.previewFitShrink", {"整块超出画布，已自动缩字号到 %1", "整塊超出畫布，已自動縮字號到 %1", "Block exceeds canvas; font auto-shrunk to %1", "ブロックがキャンバス超過、フォントを %1 に自動縮小", "블록이 캔버스 초과, 글자 크기 %1로 자동 축소"}},
     {"qt.canvasWizardTitle", {"首次使用：设置画布屏幕", "首次使用：設定畫布螢幕", "First use: set the canvas screen", "初回使用：キャンバス画面を設定", "첫 사용: 캔버스 화면 설정"}},
@@ -411,12 +420,530 @@ const Entry kEntries[] = {
     {"qt.ocrSavedStatus", {"OCR 引擎设置已保存。", "OCR 引擎設定已儲存。", "OCR engine settings saved.", "OCRエンジン設定を保存しました。", "OCR 엔진 설정을 저장했습니다."}},
     {"qt.ocrKeyClearedStatus", {"云端密钥已清除。", "雲端金鑰已清除。", "Cloud key cleared.", "クラウドキーを消去しました。", "클라우드 키를 지웠습니다."}},
 
+    // ---- 批2收口：深色档名 + B/C 新增标签/动态文案五语 ----
+    {"uiTheme.dark-glass", {"深色液态玻璃", "深色液態玻璃", "Dark Liquid Glass", "ダークリキッドグラス", "다크 리퀴드 글라스"}},
+    {"qt.songInfoGroup", {"歌曲信息", "歌曲資訊", "Song info", "曲情報", "곡 정보"}},
+    {"qt.importSegPaste", {"粘贴歌词文本", "貼上歌詞文字", "Paste lyric text", "歌詞テキストを貼り付け", "가사 텍스트 붙여넣기"}},
+    {"qt.importSegSheet", {"歌谱图片 / PDF", "歌譜圖片 / PDF", "Sheet image / PDF", "楽譜画像 / PDF", "악보 이미지 / PDF"}},
+    {"qt.importPasteHint", {"把现成的歌词粘贴到下面，一行一句，段落间空一行，段落名单独一行；字幕文件打开或粘贴后点「清理并分页预览」，自动去时间轴、整理段落。", "把現成的歌詞貼上到下面，一行一句，段落間空一行，段落名單獨一行；字幕檔案開啟或貼上後點「清理並分頁預覽」，自動去時間軸、整理段落。", "Paste ready lyrics below, one line each, a blank line between sections, section names on their own line. For subtitle files, open or paste then Clean & paginate to strip timestamps and organize sections.", "歌詞を下に貼り付け（1行1フレーズ、段落間は空行、段落名は独立行）。字幕ファイルは開く/貼り付け後に「整理してページ分割」でタイムスタンプ除去と段落整理。", "가사를 아래에 붙여넣으세요(한 줄에 한 구절, 단락 사이 빈 줄, 단락 이름은 별도 줄). 자막 파일은 열거나 붙여넣은 뒤 정리 후 페이지 나누기를 누르면 시간축 제거와 단락 정리가 됩니다."}},
+    {"qt.importSheetHint", {"只有谱面时用这一段：选择歌谱图片或 PDF，或把文件直接拖进窗口。识别只取歌词、不要谱面；扫描型 PDF 自动转识别。识别结果填入第一段，请到「校对」页对照原谱检查。", "只有譜面時用這一段：選擇歌譜圖片或 PDF，或把檔案直接拖進視窗。識別只取歌詞、不要譜面；掃描型 PDF 自動轉識別。識別結果填入第一段，請到「校對」頁對照原譜檢查。", "For sheet music only: choose a sheet image or PDF, or drag the file into the window. OCR keeps lyrics only; scanned PDFs are recognized automatically. Results go to the first tab; check them against the sheet on Proofread.", "楽譜だけの場合はこちら：楽譜画像/PDFを選ぶかウィンドウへドラッグ。OCRは歌詞のみ抽出、スキャンPDFも自動認識。結果は1つ目のタブへ入り、校正ページで原譜と照合してください。", "악보만 있을 때 사용: 악보 이미지/PDF를 선택하거나 창으로 끌어오세요. OCR은 가사만 추출하고 스캔 PDF도 자동 인식합니다. 결과는 첫 탭에 들어가니 교정 페이지에서 원본과 대조하세요."}},
+    {"qt.importSheetFile", {"选择歌谱图片 / PDF", "選擇歌譜圖片 / PDF", "Choose sheet image / PDF", "楽譜画像 / PDF を選択", "악보 이미지 / PDF 선택"}},
+    {"qt.importSheetNote", {"支持图片（png/jpg/gif/bmp/webp）、PDF 与字幕/文本文件；识别引擎可在「帮助 → OCR 识别」里切换快速/增强/云端。", "支援圖片（png/jpg/gif/bmp/webp）、PDF 與字幕/文字檔案；識別引擎可在「幫助 → OCR 識別」裡切換快速/增強/雲端。", "Images (png/jpg/gif/bmp/webp), PDF and subtitle/text files are supported. Switch fast/enhanced/cloud OCR under Help → OCR.", "画像（png/jpg/gif/bmp/webp）・PDF・字幕/テキスト対応。OCRエンジンは「ヘルプ → OCR」で高速/拡張/クラウド切替。", "이미지(png/jpg/gif/bmp/webp), PDF, 자막/텍스트 파일 지원. OCR 엔진은 도움말 → OCR에서 빠른/향상/클라우드 전환."}},
+    {"qt.importSheetDropZone", {"把歌谱图片 / PDF 拖进窗口即可识别", "把歌譜圖片 / PDF 拖進視窗即可識別", "Drag a sheet image / PDF into the window to recognize", "楽譜画像 / PDF をウィンドウへドラッグして認識", "악보 이미지 / PDF를 창으로 끌어오면 인식합니다"}},
+    {"qt.importSearchHint", {"按上面的歌名/歌手全网搜索；结果比对后给出共识推荐，只推荐不覆盖，点选填入后请核对再清理分页。", "按上面的歌名/歌手全網搜尋；結果比對後給出共識推薦，只推薦不覆蓋，點選填入後請核對再清理分頁。", "Search the web by the title/artist above. Results are compared for a consensus recommendation (never overwrites); check after filling in, then clean & paginate.", "上の曲名/歌手名でウェブ検索。結果を比較して合意推奨を提示（上書きなし）。入力後は確認してから整理・分割。", "위 제목/가수로 웹 검색합니다. 결과를 비교해 합의 추천을 제시하며(덮어쓰지 않음), 채운 뒤 확인하고 정리/나누기를 하세요."}},
+    {"qt.importBottomGroup", {"分页选项与导出", "分頁選項與匯出", "Pagination options & export", "ページ分割オプションと書き出し", "페이지 옵션 및 내보내기"}},
+    {"qt.importOptLabel", {"分页选项", "分頁選項", "Pagination options", "ページ分割オプション", "페이지 옵션"}},
+    {"qt.proofLyricGroup", {"歌词校对", "歌詞校對", "Lyric proofreading", "歌詞校正", "가사 교정"}},
+    {"qt.proofLyricHint", {"对照原谱校对：一行一句，空行分段，段落名单独一行。这里与导入页是同一份歌词，改哪边都同步；清理/整理后结果直接显示在这里。", "對照原譜校對：一行一句，空行分段，段落名單獨一行。這裡與匯入頁是同一份歌詞，改哪邊都同步；清理/整理後結果直接顯示在這裡。", "Proofread against the sheet: one line each, blank line between sections, section names on their own line. This is the same lyrics as Import (edits sync both ways); cleanup results appear here.", "原譜と照合して校正：1行1フレーズ、空行で段落分け、段落名は独立行。インポート画面と同一歌詞で双方向同期、整理結果もここに表示。", "원본 악보와 대조해 교정: 한 줄에 한 구절, 빈 줄로 단락 구분, 단락 이름은 별도 줄. 가져오기 페이지와 같은 가사로 양방향 동기화되며 정리 결과도 여기 표시됩니다."}},
+    {"qt.proofLyricPh", {"歌词会显示在这里，可直接修改…", "歌詞會顯示在這裡，可直接修改…", "Lyrics appear here; edit directly…", "歌詞がここに表示され、直接編集できます…", "가사가 여기에 표시되며 바로 수정할 수 있습니다…"}},
+    {"qt.proofLyricStats", {"共 %1 行 · %2 字", "共 %1 行 · %2 字", "%1 lines · %2 characters", "全 %1 行 · %2 文字", "총 %1행 · %2자"}},
+    {"qt.proofCleanGroup", {"清理结构", "清理結構", "Clean up structure", "構造の整理", "구조 정리"}},
+    {"qt.proofOptLabel", {"清理开关", "清理開關", "Cleanup options", "整理オプション", "정리 옵션"}},
+    {"qt.proofEntryLabel", {"整理入口", "整理入口", "Organize actions", "整理アクション", "정리 실행"}},
+    {"qt.proofConvLabel", {"简繁与检查", "簡繁與檢查", "Simplified/Traditional & checks", "簡繁変換とチェック", "간체/번체 및 검사"}},
+    {"qt.ocrPaddleSelected", {"增强识别（PaddleOCR）已选；", "增強識別（PaddleOCR）已選；", "Enhanced OCR (PaddleOCR) selected; ", "拡張OCR（PaddleOCR）選択中；", "향상 OCR(PaddleOCR) 선택됨; "}},
+    {"qt.ocrUnavailableNotice", {"识别组件加载失败，请重试，或在第 2 步粘贴歌词。（未找到可用的 OCR 识别引擎 tesseract 及中文语言包 chi_sim；也可改用文本/字幕文件导入，或手动粘贴歌词。）",
+      "識別元件載入失敗，請重試，或在第 2 步貼上歌詞。（未找到可用的 OCR 識別引擎 tesseract 及中文語言包 chi_sim；也可改用文字/字幕檔案匯入，或手動貼上歌詞。）",
+      "Recognition component failed to load. Please retry, or paste lyrics in step 2. (No usable OCR engine tesseract with the chi_sim pack was found; import a text/subtitle file or paste lyrics manually instead.)",
+      "認識コンポーネントの読み込みに失敗しました。再試行するか、第2歩で歌詞を貼り付けてください。（chi_sim 付き tesseract が見つかりません。テキスト/字幕ファイルの読み込みか手動貼り付けも可。）",
+      "인식 구성 요소 로드에 실패했습니다. 다시 시도하거나 2단계에서 가사를 붙여넣으세요. (chi_sim 팩이 있는 tesseract를 찾지 못했습니다. 텍스트/자막 파일을 가져오거나 수동으로 붙여넣을 수도 있습니다.)"}},
+    {"qt.ocrCloudSelected", {"云端识别已选；", "雲端識別已選；", "Cloud OCR selected; ", "クラウドOCR選択中；", "클라우드 OCR 선택됨; "}},
+    {"qt.fontSearchLabel", {"搜索字体", "搜尋字體", "Search fonts", "フォント検索", "글꼴 검색"}},
+    {"qt.fontHintLabel", {"字体提示", "字體提示", "Font note", "フォントのヒント", "글꼴 안내"}},
+    {"qt.textColorHexLabel", {"色值", "色值", "Hex value", "色コード", "색상 값"}},
+    {"qt.boldItalicLabel", {"粗体 / 斜体", "粗體 / 斜體", "Bold / Italic", "太字 / 斜体", "굵게 / 기울임"}},
+    {"qt.fontCount", {"共 %1 个系统字体，当前显示 %2 个；★ 为 Windows/WPS 自带清单内字体。", "共 %1 個系統字體，目前顯示 %2 個；★ 為 Windows/WPS 自帶清單內字體。", "%1 system fonts, showing %2; ★ = in the Windows/WPS bundled list.", "システムフォント %1 件、表示中 %2 件。★ は Windows/WPS 標準一覧内。", "시스템 글꼴 %1개, 현재 %2개 표시. ★는 Windows/WPS 기본 목록 내 글꼴."}},
+    {"qt.fontSearchPh", {"搜索字体（中文名/英文名）· 共 %1 个系统字体", "搜尋字體（中文名/英文名）· 共 %1 個系統字體", "Search fonts (Chinese/English name) · %1 system fonts", "フォント検索（中国語名/英語名）· 全 %1 件", "글꼴 검색(중국어/영어 이름) · 시스템 글꼴 %1개"}},
+    {"qt.fontRecommendedTip", {"%1（Windows/WPS 自带清单内）", "%1（Windows/WPS 自帶清單內）", "%1 (in the Windows/WPS bundled list)", "%1（Windows/WPS 標準一覧内）", "%1(Windows/WPS 기본 목록 내)"}},
+    {"qt.fontCurrentPlaceholder", {"%1（当前字体，%2）", "%1（目前字體，%2）", "%1 (current font, %2)", "%1（現在のフォント、%2）", "%1(현재 글꼴, %2)"}},
+    {"qt.fontNotInstalled", {"本机未装", "本機未裝", "not installed here", "このPCに未導入", "이 기기에 없음"}},
+    {"qt.fontFilteredOut", {"已被搜索过滤", "已被搜尋過濾", "filtered out by search", "検索で除外中", "검색으로 걸러짐"}},
+    {"qt.fontPreviewCaptionFmt", {"字体：%1（%2）· 字号 %3（720 高基准）· 颜色 %4 · 行距 %5%6", "字體：%1（%2）· 字號 %3（720 高基準）· 顏色 %4 · 行距 %5%6", "Font: %1 (%2) · size %3 (720p baseline) · color %4 · line spacing %5%6", "フォント：%1（%2）· サイズ %3（720基準）· 色 %4 · 行間 %5%6", "글꼴: %1(%2) · 크기 %3(720 기준) · 색상 %4 · 줄 간격 %5%6"}},
+    {"qt.fontColorInvalidNote", {"（色值无效，预览暂用白色）", "（色值無效，預覽暫用白色）", " (invalid color; preview uses white)", "（色コード無効、プレビューは白）", "(색상 값 무효, 미리보기는 흰색)"}},
+    {"qt.themeStateFmt", {"%1：%2 · 字体 %3%4", "%1：%2 · 字體 %3%4", "%1: %2 · Font %3%4", "%1：%2 · フォント %3%4", "%1: %2 · 글꼴 %3%4"}},
+    {"qt.themeStateApplied", {"已应用主题", "已套用主題", "Applied theme", "適用中テーマ", "적용된 테마"}},
+    {"qt.themeStatePreviewing", {"预览中（双击或点「应用所选主题」生效）", "預覽中（雙擊或點「套用所選主題」生效）", "Previewing (double-click or Apply selected theme)", "プレビュー中（ダブルクリックか「選択テーマを適用」）", "미리보기 중(더블클릭 또는 선택한 테마 적용)"}},
+    {"qt.themeFontNotInstalled", {"（本机未装此字体，导出后由 ProPresenter 替换）", "（本機未裝此字體，匯出後由 ProPresenter 替換）", " (font not installed here; ProPresenter will substitute after export)", "（このフォントは未導入、書き出し後はProPresenterが代替）", "(이 글꼴이 없어 내보낸 뒤 ProPresenter가 대체합니다)"}},
+    {"qt.splitCapacityNote", {"整行装页不拆行：一行放不下就整行移到下一页。字数与行数上限默认同时生效，可在下方「分页方式」改为只按其一。", "整行裝頁不拆行：一行放不下就整行移到下一頁。字數與行數上限預設同時生效，可在下方「分頁方式」改為只按其一。", "Whole lines stay intact: a line that does not fit moves to the next page. Character and line limits both apply by default; switch to one only under Pagination mode below.", "行は割らず、入らない行は次ページへ。文字数と行数の上限は既定で両方有効。下の「分割方式」で片方のみにも変更可。", "행을 쪼개지 않습니다: 들어가지 않는 행은 다음 페이지로 이동합니다. 글자 수와 행 수 제한이 기본으로 함께 적용되며 아래 나누기 방식에서 하나만 적용할 수 있습니다."}},
+    {"qt.sectionLabelTagLabel", {"段落标签", "段落標籤", "Section label", "セクションラベル", "단락 라벨"}},
+    {"qt.splitLabelTagNote", {"段落名只在同段落首现页标一次（非连续复现会再标），作分组标签不上屏；输出标签语言与背景/文字色在「段落」页设置。", "段落名只在同段落首現頁標一次（非連續復現會再標），作分組標籤不上屏；輸出標籤語言與背景/文字色在「段落」頁設定。", "A section name is labeled once, on its first page (again if it recurs non-consecutively), as a group tag that is not shown on screen. Label language and colors are set on Sections.", "段落名は同段落の初出ページに1回だけ表示（非連続の再出時は再表示）。グループタグで画面には出ません。ラベル言語と色は段落ページで設定。", "단락 이름은 같은 단락의 첫 페이지에 한 번만 표시됩니다(비연속 재등장 시 다시 표시). 그룹 태그라 화면에 나오지 않으며 라벨 언어와 색상은 단락 페이지에서 설정합니다."}},
+    {"qt.paraManageGroup", {"段落管理", "段落管理", "Section management", "段落管理", "단락 관리"}},
+    {"qt.sectionListLabel", {"段落列表", "段落列表", "Section list", "段落リスト", "단락 목록"}},
+    {"qt.paraCharFormatGroup", {"逐句 / 逐字格式", "逐句 / 逐字格式", "Per-line / per-character format", "行単位 / 文字単位の書式", "행별 / 글자별 서식"}},
+    {"qt.charFormatFontLabel", {"逐字字体", "逐字字體", "Per-character font", "文字単位フォント", "글자별 글꼴"}},
+    {"qt.labelPreviewLabel", {"标签预览", "標籤預覽", "Label preview", "ラベルプレビュー", "라벨 미리보기"}},
+    {"qt.labelOnceNote", {"同段落连续多页只在首现页标一次；非连续复现（如副歌再现）会再标。标签作分组标记，不上屏歌词。", "同段落連續多頁只在首現頁標一次；非連續復現（如副歌再現）會再標。標籤作分組標記，不上屏歌詞。", "Consecutive pages of one section are labeled once, on the first page; a non-consecutive reprise is labeled again. Labels are group markers, not shown as lyrics.", "同段落の連続ページは初出ページに1回だけ。非連続の再出（副歌再現など）は再表示。ラベルはグループ標識で歌詞には出ません。", "같은 단락의 연속 페이지는 첫 페이지에 한 번만 표시되고 비연속 재등장(후렴 재현 등)은 다시 표시됩니다. 라벨은 그룹 표시이며 가사로 나오지 않습니다."}},
+    {"qt.nextLineGroup", {"下一句提示", "下一句提示", "Next-line hint", "次の行ヒント", "다음 행 안내"}},
+    {"qt.sectionLabelNoRepeat", {" · 标签不重复（同段续标首现）", " · 標籤不重複（同段續標首現）", " · label not repeated (first page only)", " · ラベル再表示なし（初出のみ）", " · 라벨 반복 없음(첫 페이지만)"}},
+    // ---- 批3-E 顶栏网络测试（直连四引擎+备用线路分阶段）----
+    {"qt.ctxZoom", {"放大查看", "放大查看", "Zoom view", "拡大表示", "확대 보기"}},
+    {"qt.ctxPresentFrom", {"从此页演示", "從此頁演示", "Present from this page", "このページから表示", "이 페이지부터 발표"}},
+    {"qt.ctxPageTheme", {"本页主题", "本頁主題", "Page theme", "ページのテーマ", "페이지 테마"}},
+    {"qt.ctxFollowSong", {"跟随全歌", "跟隨全歌", "Follow whole song", "全体に従う", "전체 곡 따르기"}},
+    {"qt.ctxCategorizeTo", {"归类到", "歸類到", "Categorize to", "分類先", "분류로 이동"}},
+    {"qt.ctxUncategorize", {"取消归类", "取消歸類", "Remove category", "分類解除", "분류 해제"}},
+    {"qt.ctxMoveUp", {"上移", "上移", "Move up", "上へ", "위로"}},
+    {"qt.ctxMoveDown", {"下移", "下移", "Move down", "下へ", "아래로"}},
+    {"qt.ctxAddSubCategory", {"新增子分类", "新增子分類", "Add subcategory", "サブカテゴリ追加", "하위 분류 추가"}},
+    {"qt.ctxRenameCategory", {"分类改名", "分類改名", "Rename category", "カテゴリ名変更", "분류 이름 변경"}},
+    {"qt.ctxDeleteCategory", {"删除分类", "刪除分類", "Delete category", "カテゴリ削除", "분류 삭제"}},
+    {"qt.ctxApplyTemplate", {"应用模板", "套用範本", "Apply template", "テンプレート適用", "템플릿 적용"}},
+    {"qt.ctxDeleteTemplate", {"删除模板", "刪除範本", "Delete template", "テンプレート削除", "템플릿 삭제"}},
+    {"qt.emptySemantic", {"没有发现疑似错字。", "沒有發現疑似錯字。", "No suspected typos found.", "誤字候補はありません。", "오타 의심이 없습니다."}},
+    {"qt.emptyPresets", {"暂无预设：命名后点「保存当前为预设」。", "暫無預設：命名後點「保存目前為預設」。", "No presets yet: name one and save current settings.", "プリセットがありません。名前を付けて保存してください。", "프리셋이 없습니다. 이름을 붙여 현재 설정을 저장하세요."}},
+    {"qt.viewSourceNone", {"请先选中一条搜索结果再查看来源。", "請先選中一條搜尋結果再查看來源。", "Select a search result first.", "検索結果を選択してください。", "검색 결과를 먼저 선택하세요."}},
+    {"qt.viewSourceNoUrl", {"所选结果没有来源链接。", "所選結果沒有來源連結。", "The selected result has no source link.", "選択した結果に出典リンクがありません。", "선택한 결과에 출처 링크가 없습니다."}},
+    {"qt.dropHint", {"松开导入歌词文件（文本/字幕/图片/PDF/歌库 json）", "放開匯入歌詞檔案（文字/字幕/圖片/PDF/歌庫 json）", "Release to import lyrics (text/subtitles/images/PDF/library json)", "離して歌詞を読み込み（テキスト/字幕/画像/PDF/ライブラリ json）", "놓으면 가사 가져오기(텍스트/자막/이미지/PDF/라이브러리 json)"}},
+    {"qt.menuNewClear", {"新建清空", "新建清空", "New (clear)", "新規クリア", "새로 만들기(지우기)"}},
+    {"qt.menuToSimp", {"转简体", "轉簡體", "To Simplified", "簡体字へ", "간체로"}},
+    {"qt.menuToTrad", {"转繁体", "轉繁體", "To Traditional", "繁体字へ", "번체로"}},
+    {"qt.menuPinyinToggle", {"拼音行", "拼音行", "Pinyin lines", "ピンイン行", "병음 행"}},
+    {"qt.menuToneToggle", {"拼音带音调", "拼音帶聲調", "Pinyin tones", "ピンイン声調", "병음 성조"}},
+    {"qt.menuEnglishToggle", {"译文行", "譯文行", "Translation lines", "訳文行", "번역 행"}},
+    {"qt.menuTranslatePage", {"翻译·拼音页", "翻譯·拼音頁", "Translate · Pinyin page", "翻訳・ピンイン画面", "번역·병음 페이지"}},
+    {"qt.menuPrevPage", {"上一页", "上一頁", "Previous page", "前のページ", "이전 페이지"}},
+    {"qt.menuNextPage", {"下一页", "下一頁", "Next page", "次のページ", "다음 페이지"}},
+    {"qt.confirmTitle", {"请确认", "請確認", "Please confirm", "確認", "확인"}},
+    {"qt.confirmDeleteSong", {"删除所选歌「%1」？删除后不能撤销。", "刪除所選歌「%1」？刪除後不能復原。", "Delete selected song “%1”? This cannot be undone.", "選択した曲「%1」を削除しますか？元に戻せません。", "선택한 곡 “%1”을(를) 삭제할까요? 되돌릴 수 없습니다."}},
+    {"qt.confirmDeleteCategory", {"删除分类「%1」？分类下有歌时会拒绝删除。", "刪除分類「%1」？分類下有歌時會拒絕刪除。", "Delete category “%1”? Deletion is refused if it still has songs.", "カテゴリ「%1」を削除しますか？曲がある場合は拒否されます。", "분류 “%1”을(를) 삭제할까요? 곡이 있으면 거부됩니다."}},
+    {"qt.confirmRemoveSection", {"删除段落「%1」？该段歌词会一并删除，不能撤销。", "刪除段落「%1」？該段歌詞會一併刪除，不能復原。", "Delete section “%1” and its lyrics? This cannot be undone.", "段落「%1」と歌詞を削除しますか？元に戻せません。", "단락 “%1”과 가사를 삭제할까요? 되돌릴 수 없습니다."}},
+    {"qt.confirmDeleteTemplate", {"删除模板「%1」？删除后不能撤销。", "刪除範本「%1」？刪除後不能復原。", "Delete template “%1”? This cannot be undone.", "テンプレート「%1」を削除しますか？元に戻せません。", "템플릿 “%1”을(를) 삭제할까요? 되돌릴 수 없습니다."}},
+    {"qt.confirmClearInput", {"清空当前歌名/歌手/歌词与分页结果？", "清空目前歌名/歌手/歌詞與分頁結果？", "Clear title/artist/lyrics and paged result?", "曲名/歌手/歌詞と分割結果をクリアしますか？", "제목/가수/가사와 페이지 결과를 지울까요?"}},
+    {"qt.confirmOverwriteInput", {"当前输入非空，继续会覆盖歌名/歌手/歌词。继续吗？", "目前輸入非空，繼續會覆蓋歌名/歌手/歌詞。繼續嗎？", "Current input is not empty and will be overwritten. Continue?", "現在の入力が上書きされます。続けますか？", "현재 입력이 덮어써집니다. 계속할까요?"}},
+    {"qt.confirmAcceptAll", {"接受全部 %1 处疑似错字修正？", "接受全部 %1 處疑似錯字修正？", "Accept all %1 suspected-typo fixes?", "誤字修正 %1 件をすべて適用しますか？", "오타 수정 %1건을 모두 적용할까요?"}},
+    {"qt.confirmDeletePreset", {"删除预设「%1」？删除后不能撤销。", "刪除預設「%1」？刪除後不能復原。", "Delete preset “%1”? This cannot be undone.", "プリセット「%1」を削除しますか？元に戻せません。", "프리셋 “%1”을(를) 삭제할까요? 되돌릴 수 없습니다."}},
+    {"qt.emptyLibrary", {"歌库为空：先在导入页填歌词，再点「保存到歌库」。", "歌庫為空：先在匯入頁填歌詞，再點「保存到歌庫」。", "Library is empty: enter lyrics on Import, then Save to library.", "ライブラリは空です。インポートで歌詞を入れ、ライブラリに保存してください。", "라이브러리가 비어 있습니다. 가져오기에서 가사를 넣고 라이브러리에 저장하세요."}},
+    {"qt.emptyLibrarySearch", {"没有匹配的歌：换个关键词或清除分类筛选。", "沒有符合的歌：換個關鍵詞或清除分類篩選。", "No matching songs: try another keyword or clear the category filter.", "一致する曲がありません。キーワードを変えるか分類フィルタを解除してください。", "일치하는 곡이 없습니다. 키워드를 바꾸거나 분류 필터를 지우세요."}},
+    {"qt.emptySearchResults", {"尚未搜索或没有结果：在上方输入歌名后点「全网搜索」。", "尚未搜尋或沒有結果：在上方輸入歌名後點「全網搜尋」。", "No search yet or no results: enter a title above and search.", "未検索または結果なし。曲名を入れて検索してください。", "아직 검색하지 않았거나 결과가 없습니다. 제목을 넣고 검색하세요."}},
+    {"qt.emptySections", {"暂无段落：先清理分页，或点「新增段落」。", "暫無段落：先清理分頁，或點「新增段落」。", "No sections yet: clean & paginate first, or add a section.", "段落がありません。整理して分割するか、段落を追加してください。", "단락이 없습니다. 정리 후 나누거나 단락을 추가하세요."}},
+    {"qt.emptyTemplates", {"暂无模板：调好样式后命名并保存模板。", "暫無範本：調好樣式後命名並保存範本。", "No templates yet: set a style, name it and save.", "テンプレートがありません。スタイルを決めて名前を付けて保存してください。", "템플릿이 없습니다. 스타일을 정하고 이름을 붙여 저장하세요."}},
+    {"qt.emptyPreview", {"暂无分页：导入歌词并清理分页后，这里逐页预览。", "暫無分頁：匯入歌詞並清理分頁後，這裡逐頁預覽。", "No pages yet: import lyrics and paginate to preview page by page.", "ページがありません。歌詞を読み込み分割するとここで確認できます。", "페이지가 없습니다. 가사를 가져와 나누면 여기서 미리 볼 수 있습니다."}},
+    {"qt.findNotFound", {"未找到「%1」。", "未找到「%1」。", "Not found: “%1”.", "「%1」が見つかりません。", "“%1”을(를) 찾을 수 없습니다."}},
+    {"qt.dropUnsupported", {"拖入的文件都不支持：只接受歌词文本/字幕/图片/PDF/歌库 json。", "拖入的檔案都不支援：只接受歌詞文字/字幕/圖片/PDF/歌庫 json。", "None of the dropped files are supported: lyrics text/subtitles/images/PDF/library json only.", "対応していないファイルです：歌詞テキスト/字幕/画像/PDF/ライブラリ json のみ。", "지원되지 않는 파일입니다: 가사 텍스트/자막/이미지/PDF/라이브러리 json만 가능합니다."}},
+    {"qt.dropManyConfirm", {"将依次导入 %1 个文件，最后一个留在输入框，当前输入会被覆盖。继续吗？", "將依序匯入 %1 個檔案，最後一個留在輸入框，目前輸入會被覆蓋。繼續嗎？", "Import %1 files in order; the last stays in the editor and current input is overwritten. Continue?", "%1 件を順に読み込み、最後が編集欄に残り現在の入力は上書きされます。続けますか？", "파일 %1개를 차례로 가져오며 마지막이 편집기에 남고 현재 입력은 덮어써집니다. 계속할까요?"}},
+    {"qt.netTestBtn", {"网络测试", "網路測試", "Network test", "ネットワークテスト", "네트워크 테스트"}},
+    {"qt.netTestTitle", {"网络连接测试", "網路連線測試", "Network connection test", "ネットワーク接続テスト", "네트워크 연결 테스트"}},
+    {"qt.netTestIntro", {"依次真实测试四引擎直连与备用线路（固定测试词，不发送你的歌词）。每阶段显示结果、用时与失败原因，可随时取消；单阶段超时 10 秒。", "依序真實測試四引擎直連與備用線路（固定測試詞，不傳送你的歌詞）。每階段顯示結果、用時與失敗原因，可隨時取消；單階段逾時 10 秒。", "Tests the four search engines directly, then the backup route, with a fixed test query (your lyrics are never sent). Each stage shows its result, elapsed time and failure reason; cancel anytime. Per-stage timeout: 10s.", "4エンジンへの直接接続と予備回線を固定のテスト語で順に実測します（歌詞は送信しません）。各段階の結果・経過・失敗理由を表示し、いつでも取消可。1段階のタイムアウトは10秒。", "네 검색 엔진 직접 연결과 예비 회선을 고정 테스트어로 차례로 실제 테스트합니다(가사는 보내지 않음). 단계별 결과·소요 시간·실패 이유를 표시하며 언제든 취소할 수 있습니다. 단계당 제한 시간 10초."}},
+    {"qt.netTestIdle", {"尚未测试，点「开始测试」。", "尚未測試，點「開始測試」。", "Not tested yet. Press Start test.", "未テストです。「テスト開始」を押してください。", "아직 테스트하지 않았습니다. '테스트 시작'을 누르세요."}},
+    {"qt.netTestStart", {"开始测试", "開始測試", "Start test", "テスト開始", "테스트 시작"}},
+    {"qt.netTestCancel", {"取消测试", "取消測試", "Cancel test", "テストを取消", "테스트 취소"}},
+    {"qt.netTestStageRunning", {"正在测试 %1（第 %2/%3 阶段）· 已用 %4 秒", "正在測試 %1（第 %2/%3 階段）· 已用 %4 秒", "Testing %1 (stage %2/%3) · %4s elapsed", "%1 をテスト中（%2/%3 段階）· 経過 %4 秒", "%1 테스트 중(%2/%3 단계) · %4초 경과"}},
+    {"qt.netTestDirectStage", {"直连 · %1", "直連 · %1", "Direct · %1", "直接接続 · %1", "직접 연결 · %1"}},
+    {"qt.netTestBackupStage", {"备用线路", "備用線路", "Backup route", "予備回線", "예비 회선"}},
+    {"qt.netTestOk", {"✓ %1：可用（HTTP %2，%3 条结果）· 用时 %4 秒", "✓ %1：可用（HTTP %2，%3 條結果）· 用時 %4 秒", "✓ %1: OK (HTTP %2, %3 results) · %4s", "✓ %1：利用可（HTTP %2、%3 件）· %4 秒", "✓ %1: 사용 가능(HTTP %2, 결과 %3개) · %4초"}},
+    {"qt.netTestReachable", {"✓ %1：线路可达（HTTP %2，备用线路确认引擎可用，未回结果链接）· 用时 %3 秒", "✓ %1：線路可達（HTTP %2，備用線路確認引擎可用，未回結果連結）· 用時 %3 秒", "✓ %1: route reachable (HTTP %2; backup route confirms the engine works, no result links returned) · %3s", "✓ %1：回線到達可（HTTP %2、予備回線がエンジン利用可を確認、結果リンクなし）· %3 秒", "✓ %1: 회선 도달 가능(HTTP %2, 예비 회선이 엔진 사용 가능 확인, 결과 링크 없음) · %3초"}},
+    {"qt.netTestRestricted", {"⚠ %1：受限（验证码/限流，HTTP %2）· 用时 %3 秒", "⚠ %1：受限（驗證碼/限流，HTTP %2）· 用時 %3 秒", "⚠ %1: restricted (captcha/rate limit, HTTP %2) · %3s", "⚠ %1：制限中（認証/レート制限、HTTP %2）· %3 秒", "⚠ %1: 제한됨(캡차/속도 제한, HTTP %2) · %3초"}},
+    {"qt.netTestEmpty", {"⚠ %1：已连通但无结果（HTTP %2）· 用时 %3 秒", "⚠ %1：已連通但無結果（HTTP %2）· 用時 %3 秒", "⚠ %1: connected but no results (HTTP %2) · %3s", "⚠ %1：接続できたが結果なし（HTTP %2）· %3 秒", "⚠ %1: 연결됐지만 결과 없음(HTTP %2) · %3초"}},
+    {"qt.netTestHttpFail", {"✗ %1：失败（HTTP %2）· 用时 %3 秒", "✗ %1：失敗（HTTP %2）· 用時 %3 秒", "✗ %1: failed (HTTP %2) · %3s", "✗ %1：失敗（HTTP %2）· %3 秒", "✗ %1: 실패(HTTP %2) · %3초"}},
+    {"qt.netTestNetworkFail", {"✗ %1：网络不通（%2）· 用时 %3 秒", "✗ %1：網路不通（%2）· 用時 %3 秒", "✗ %1: network unreachable (%2) · %3s", "✗ %1：ネットワーク不通（%2）· %3 秒", "✗ %1: 네트워크 연결 불가(%2) · %3초"}},
+    {"qt.netTestTimeout", {"✗ %1：超时（%2 秒无响应）· 用时 %3 秒", "✗ %1：逾時（%2 秒無回應）· 用時 %3 秒", "✗ %1: timed out (no response in %2s) · %3s", "✗ %1：タイムアウト（%2 秒応答なし）· %3 秒", "✗ %1: 시간 초과(%2초 무응답) · %3초"}},
+    {"qt.netTestBackupOff", {"— 备用线路：未配置（已关闭），跳过", "— 備用線路：未設定（已關閉），略過", "— Backup route: not configured (off), skipped", "— 予備回線：未設定（オフ）、スキップ", "— 예비 회선: 설정 없음(꺼짐), 건너뜀"}},
+    {"qt.netTestCancelled", {"已取消：剩余阶段未测试。", "已取消：剩餘階段未測試。", "Cancelled: remaining stages were not tested.", "取消しました：残りの段階は未テストです。", "취소됨: 남은 단계는 테스트하지 않았습니다."}},
+    {"qt.netTestSummary", {"测试完成：%1/%2 阶段可用 · 总用时 %3 秒", "測試完成：%1/%2 階段可用 · 總用時 %3 秒", "Done: %1/%2 stages OK · %3s total", "完了：%1/%2 段階が利用可 · 合計 %3 秒", "완료: %1/%2 단계 사용 가능 · 총 %3초"}},
+    {"qt.netTestBusy", {"已有操作正在进行，请等它完成后再测试。", "已有操作正在進行，請等它完成後再測試。", "Another operation is running; test again when it finishes.", "別の操作が実行中です。完了後にテストしてください。", "다른 작업이 진행 중입니다. 끝난 뒤 테스트하세요."}},
+    {"qt.netTestFailReason", {"✗ %1：失败（%2）· 用时 %3 秒", "✗ %1：失敗（%2）· 用時 %3 秒", "✗ %1: failed (%2) · %3s", "✗ %1：失敗（%2）· %3 秒", "✗ %1: 실패(%2) · %3초"}},
+    {"qt.netTestBackupBadResp", {"备用线路响应无法解析", "備用線路回應無法解析", "backup route response could not be parsed", "予備回線の応答を解析できません", "예비 회선 응답을 해석할 수 없음"}},
+    {"qt.netTestBackupNotConfirmed", {"备用线路未确认该引擎可用", "備用線路未確認該引擎可用", "backup route did not confirm the engine works", "予備回線がエンジン利用可を確認できませんでした", "예비 회선이 엔진 사용 가능을 확인하지 못함"}},
+    {"qt.sectionLabelTag", {" · 标签 %1", " · 標籤 %1", " · label %1", " · ラベル %1", " · 라벨 %1"}},
+    // ---- 批4-B 040 对话框/状态五语 ----
+    {"qt.advTitle", {"高级设置（描边/阴影/渐变/形状/转场…）", "進階設定（描邊/陰影/漸層/形狀/轉場…）", "Advanced settings (stroke / shadow / gradient / shapes / transitions…)", "詳細設定（縁取り/影/グラデーション/図形/トランジション…）", "고급 설정(외곽선/그림자/그라데이션/도형/전환…)"}},
+    {"qt.advStrokeOn", {"启用描边", "啟用描邊", "Enable stroke", "縁取りを有効化", "외곽선 사용"}},
+    {"qt.advShadowOn", {"启用阴影", "啟用陰影", "Enable shadow", "影を有効化", "그림자 사용"}},
+    {"qt.advGradOn", {"文字渐变", "文字漸層", "Text gradient", "文字グラデーション", "글자 그라데이션"}},
+    {"qt.advStrokeColor", {"描边颜色 #rrggbb", "描邊顏色 #rrggbb", "Stroke color #rrggbb", "縁取り色 #rrggbb", "외곽선 색상 #rrggbb"}},
+    {"qt.advShadowOffset", {"阴影偏移/半径", "陰影偏移/半徑", "Shadow offset / radius", "影のオフセット/半径", "그림자 오프셋/반경"}},
+    {"qt.advShadowOpacity", {"阴影不透明度/颜色", "陰影不透明度/顏色", "Shadow opacity / color", "影の不透明度/色", "그림자 불투명도/색상"}},
+    {"qt.advGradColors", {"渐变起色/止色", "漸層起色/止色", "Gradient start / end color", "グラデーション開始色/終了色", "그라데이션 시작/끝 색상"}},
+    {"qt.advTransformNone", {"不转换", "不轉換", "No transform", "変換なし", "변환 없음"}},
+    {"qt.advTransformUpper", {"全大写", "全大寫", "UPPERCASE", "すべて大文字", "모두 대문자"}},
+    {"qt.advTransformLower", {"全小写", "全小寫", "lowercase", "すべて小文字", "모두 소문자"}},
+    {"qt.advTransformTitle", {"首字母大写", "首字母大寫", "Capitalize Each Word", "各単語の先頭を大文字", "각 단어 첫 글자 대문자"}},
+    {"qt.advCharSpacing", {"字距", "字距", "Character spacing", "文字間隔", "자간"}},
+    {"qt.advParaSpacing", {"段距（行间额外）", "段距（行間額外）", "Paragraph spacing (extra between lines)", "段落間隔（行間の追加）", "단락 간격(행 사이 추가)"}},
+    {"qt.advMarginLT", {"边距 左/上", "邊距 左/上", "Margins left / top", "余白 左/上", "여백 왼쪽/위"}},
+    {"qt.advMarginRB", {"边距 右/下", "邊距 右/下", "Margins right / bottom", "余白 右/下", "여백 오른쪽/아래"}},
+    {"qt.advTransform", {"大小写转换", "大小寫轉換", "Case transform", "大文字/小文字変換", "대소문자 변환"}},
+    {"qt.advTitleSeparate", {"歌名页单独字体/颜色", "歌名頁單獨字體/顏色", "Separate title font / color", "タイトル専用フォント/色", "제목 전용 글꼴/색상"}},
+    {"qt.advTitleBold", {"歌名粗体", "歌名粗體", "Title bold", "タイトル太字", "제목 굵게"}},
+    {"qt.advTitleItalic", {"歌名斜体", "歌名斜體", "Title italic", "タイトル斜体", "제목 기울임"}},
+    {"qt.advTitleFontColor", {"歌名字体/颜色", "歌名字體/顏色", "Title font / color", "タイトルフォント/色", "제목 글꼴/색상"}},
+    {"qt.advShapeNone", {"无形状", "無形狀", "No shape", "図形なし", "도형 없음"}},
+    {"qt.advShapeRect", {"矩形", "矩形", "Rectangle", "長方形", "직사각형"}},
+    {"qt.advShapeRound", {"圆角矩形", "圓角矩形", "Rounded rectangle", "角丸長方形", "둥근 직사각형"}},
+    {"qt.advShapeEllipse", {"椭圆", "橢圓", "Ellipse", "楕円", "타원"}},
+    {"qt.advShapeTriangle", {"三角形", "三角形", "Triangle", "三角形", "삼각형"}},
+    {"qt.advShapeRTriangle", {"直角三角形", "直角三角形", "Right triangle", "直角三角形", "직각삼각형"}},
+    {"qt.advShapeDiamond", {"菱形", "菱形", "Diamond", "ひし形", "마름모"}},
+    {"qt.advShapeStar", {"星形", "星形", "Star", "星形", "별 모양"}},
+    {"qt.advShapePolygon", {"多边形", "多邊形", "Polygon", "多角形", "다각형"}},
+    {"qt.advShapeArrow", {"箭头", "箭頭", "Arrow", "矢印", "화살표"}},
+    {"qt.advShapeStrokeOn", {"形状描边", "形狀描邊", "Shape stroke", "図形の縁取り", "도형 외곽선"}},
+    {"qt.advLineSolid", {"实线", "實線", "Solid line", "実線", "실선"}},
+    {"qt.advLineSquareDash", {"方虚线", "方虛線", "Square dash", "角形破線", "사각 점선"}},
+    {"qt.advLineShortDash", {"短虚线", "短虛線", "Short dash", "短い破線", "짧은 점선"}},
+    {"qt.advLineLongDash", {"长虚线", "長虛線", "Long dash", "長い破線", "긴 점선"}},
+    {"qt.advShapePosText", {"贴合文本块", "貼合文字區塊", "Fit text block", "テキストブロックに合わせる", "텍스트 블록에 맞춤"}},
+    {"qt.advShapePosFull", {"全屏", "全螢幕", "Full screen", "全画面", "전체 화면"}},
+    {"qt.advShapePosBottom", {"底部条", "底部條", "Bottom bar", "下部バー", "하단 바"}},
+    {"qt.advShapePosTop", {"顶部条", "頂部條", "Top bar", "上部バー", "상단 바"}},
+    {"qt.advRevealPage", {"整页显示", "整頁顯示", "Show whole page", "ページ全体を表示", "페이지 전체 표시"}},
+    {"qt.advRevealLine", {"逐行显示", "逐行顯示", "Reveal line by line", "1行ずつ表示", "행별 표시"}},
+    {"qt.advRevealWord", {"逐词滚动", "逐詞捲動", "Word-by-word scroll", "単語ごとにスクロール", "단어별 스크롤"}},
+    {"qt.advNextLine", {"页底显示下一句", "頁底顯示下一句", "Show next line at page bottom", "ページ下部に次の行を表示", "페이지 하단에 다음 행 표시"}},
+    {"qt.advShapeKind", {"背景形状", "背景形狀", "Background shape", "背景図形", "배경 도형"}},
+    {"qt.advShapeFill", {"形状填充色/不透明度", "形狀填色/不透明度", "Shape fill color / opacity", "図形の塗り色/不透明度", "도형 채우기 색상/불투명도"}},
+    {"qt.advShapeStroke", {"形状描边色/线型", "形狀描邊色/線型", "Shape stroke color / line style", "図形の縁取り色/線種", "도형 외곽선 색상/선 종류"}},
+    {"qt.advShapePos", {"形状位置", "形狀位置", "Shape position", "図形の位置", "도형 위치"}},
+    {"qt.advLabelColors", {"段落名颜色（每行 主歌=#ff0000）", "段落名顏色（每行 主歌=#ff0000）", "Section label colors (one per line, e.g. Verse=#ff0000)", "段落名の色（1行に1つ、例：主歌=#ff0000）", "단락 이름 색상(한 줄에 하나, 예: 주 찬양=#ff0000)"}},
+    {"qt.advLabelKeys", {"段落名快捷键（每行 主歌=A）", "段落名快捷鍵（每行 主歌=A）", "Section hotkeys (one per line, e.g. Verse=A)", "段落名ショートカット（1行に1つ、例：主歌=A）", "단락 단축키(한 줄에 하나, 예: 주 찬양=A)"}},
+    {"qt.advTransitionNone", {"无转场", "無轉場", "No transition", "トランジションなし", "전환 없음"}},
+    {"qt.advTransition", {"歌名页转场/时长(秒)", "歌名頁轉場/時長(秒)", "Title transition / duration (s)", "タイトルトランジション/長さ(秒)", "제목 전환/길이(초)"}},
+    {"qt.advTitleMedia", {"歌名页媒体路径（视频/音频）", "歌名頁媒體路徑（影片/音訊）", "Title media path (video / audio)", "タイトルメディアのパス（動画/音声）", "제목 미디어 경로(동영상/오디오)"}},
+    {"qt.advScrollerOn", {"滚动文本", "捲動文字", "Scrolling text", "スクロールテキスト", "스크롤 텍스트"}},
+    {"qt.advArrangementOn", {"写出编排（Arrangement）", "寫出編排（Arrangement）", "Write arrangement", "アレンジメントを書き出す", "편곡(Arrangement) 쓰기"}},
+    {"qt.advArrangements", {"编排（每行 名称=分组1,分组2）", "編排（每行 名稱=分組1,分組2）", "Arrangements (one per line: Name=Group1,Group2)", "アレンジメント（1行に 名前=グループ1,グループ2）", "편곡(한 줄에 이름=그룹1,그룹2)"}},
+    {"qt.advArrangementsPh", {"留空=默认 Master 全分组；例：主日=歌名,主歌一,副歌", "留空=預設 Master 全分組；例：主日=歌名,主歌一,副歌", "Empty = default Master with all groups; e.g. Sunday=Title,Verse 1,Chorus", "空欄=既定 Master（全グループ）；例：日曜=タイトル,1番,サビ", "비우면 기본 Master 전체 그룹; 예: 주일=제목,1절,후렴"}},
+    {"qt.advSelectedArrangement", {"选中的编排名", "選中的編排名", "Selected arrangement name", "選択中のアレンジメント名", "선택된 편곡 이름"}},
+    {"qt.advTimelineOn", {"写出时间线（Timeline）", "寫出時間線（Timeline）", "Write timeline", "タイムラインを書き出す", "타임라인 쓰기"}},
+    {"qt.advTimelineLoop", {"时间线循环", "時間線循環", "Timeline loop", "タイムラインループ", "타임라인 반복"}},
+    {"qt.advTimelineTimecode", {"启用时间码", "啟用時間碼", "Enable timecode", "タイムコード有効", "타임코드 사용"}},
+    {"qt.advTimelineOffset", {"时间码偏移（秒）", "時間碼偏移（秒）", "Timecode offset (s)", "タイムコードオフセット（秒）", "타임코드 오프셋(초)"}},
+    {"qt.advTimelineCues", {"触发点（每行 秒,页序,名称）", "觸發點（每行 秒,頁序,名稱）", "Cues (one per line: seconds,page,name)", "キュー（1行に 秒,ページ,名前）", "큐(한 줄에 초,페이지,이름)"}},
+    {"qt.advTimelineCuesPh", {"例：0,1,歌名页；12.5,2,主歌一（页序从1数，含歌名页）", "例：0,1,歌名頁；12.5,2,主歌一（頁序從1數，含歌名頁）", "e.g. 0,1,Title; 12.5,2,Verse 1 (pages count from 1, title included)", "例：0,1,タイトル；12.5,2,1番（ページは1から、タイトル含む）", "예: 0,1,제목; 12.5,2,1절 (페이지는 1부터, 제목 포함)"}},
+    {"qt.advCcliAuthor", {"CCLI 作者/艺人", "CCLI 作者/藝人", "CCLI author / artist", "CCLI 作者/アーティスト", "CCLI 작자/아티스트"}},
+    {"qt.advCcliTitle", {"CCLI 歌名/出版方", "CCLI 歌名/出版方", "CCLI title / publisher", "CCLI 曲名/出版社", "CCLI 곡명/출판사"}},
+    {"qt.advCcliYear", {"CCLI 年份/编号", "CCLI 年份/編號", "CCLI year / number", "CCLI 年/番号", "CCLI 연도/번호"}},
+    {"qt.advSave", {"保存高级设置", "儲存進階設定", "Save advanced settings", "詳細設定を保存", "고급 설정 저장"}},
+    {"qt.advSaved", {"高级设置已保存，导出与预览已按新设置。", "進階設定已儲存，匯出與預覽已按新設定。", "Advanced settings saved; exports and preview now use them.", "詳細設定を保存しました。書き出しとプレビューに反映済みです。", "고급 설정을 저장했습니다. 내보내기와 미리보기에 적용됐습니다."}},
+    {"qt.proNoLyricPage", {"这个 .pro 里没有读到歌词页。", "這個 .pro 裡沒有讀到歌詞頁。", "No lyric slides were read from this .pro file.", "この .pro から歌詞スライドを読み取れませんでした。", "이 .pro에서 가사 슬라이드를 읽지 못했습니다."}},
+    {"qt.proImported", {"已导入 .pro（%1 页），请核对后清理并分页。", "已匯入 .pro（%1 頁），請核對後清理並分頁。", "Imported .pro (%1 pages). Check it, then clean and paginate.", ".pro を読み込みました（%1 ページ）。確認して整理・ページ分割してください。", ".pro를 가져왔습니다(%1페이지). 확인 후 정리하고 페이지를 나누세요."}},
+    {"qt.themeFileNoStyle", {"这个主题文件里没有读到文字样式。", "這個主題檔案裡沒有讀到文字樣式。", "No text styles were read from this theme file.", "このテーマファイルから文字スタイルを読み取れませんでした。", "이 테마 파일에서 글자 스타일을 읽지 못했습니다."}},
+    {"qt.themeImported", {"已导入主题样式 %1 个，可在样式页选用。", "已匯入主題樣式 %1 個，可在樣式頁選用。", "Imported %1 theme styles; pick one on the Style page.", "テーマスタイルを %1 件読み込みました。スタイルページで選べます。", "테마 스타일 %1개를 가져왔습니다. 스타일 페이지에서 고르세요."}},
+    {"qt.proGenFailed2", {".pro 生成失败。", ".pro 產生失敗。", "Failed to generate .pro.", ".pro の生成に失敗しました。", ".pro 생성에 실패했습니다."}},
+    {"qt.cannotWritePath", {"无法写入：%1", "無法寫入：%1", "Cannot write: %1", "書き込めません：%1", "쓸 수 없습니다: %1"}},
+    {"qt.probundleExported", {"已导出 .probundle：%1", "已匯出 .probundle：%1", "Exported .probundle: %1", ".probundle を書き出しました：%1", ".probundle을 내보냈습니다: %1"}},
+    {"qt.probundleExportedBgBig", {"已导出 .probundle：%1（背景视频超过 100MB，未装入包内，.pro 内仍保留引用）", "已匯出 .probundle：%1（背景影片超過 100MB，未裝入包內，.pro 內仍保留引用）", "Exported .probundle: %1 (background video over 100MB was not packed; the .pro still references it)", ".probundle を書き出しました：%1（背景動画が100MB超のため未同梱。.pro 内の参照は保持）", ".probundle을 내보냈습니다: %1(배경 동영상이 100MB를 넘어 포함되지 않았고 .pro 참조는 유지됨)"}},
+    {"qt.semanticNone", {"语义检查完成：没有发现疑似错字。", "語義檢查完成：沒有發現疑似錯字。", "Semantic check done: no suspected typos found.", "意味チェック完了：疑わしい誤字は見つかりませんでした。", "의미 검사 완료: 의심되는 오타가 없습니다."}},
+    {"qt.semanticFound", {"语义检查发现 %1 处疑似错字，只作建议、不会自动改。", "語義檢查發現 %1 處疑似錯字，只作建議、不會自動改。", "Semantic check found %1 suspected typos. Suggestions only; nothing is changed automatically.", "意味チェックで疑わしい誤字が %1 件見つかりました。提案のみで自動変更はしません。", "의미 검사에서 의심 오타 %1건을 찾았습니다. 제안만 하며 자동 변경하지 않습니다."}},
+    {"qt.semanticTitle", {"疑似错字建议（只建议，不自动改）", "疑似錯字建議（只建議，不自動改）", "Suspected typo suggestions (advice only, no auto-fix)", "疑わしい誤字の提案（提案のみ、自動修正なし）", "의심 오타 제안(제안만, 자동 수정 없음)"}},
+    {"qt.semanticLine", {"第%1行：「%2」→「%3」%4", "第%1行：「%2」→「%3」%4", "Line %1: “%2” → “%3”%4", "%1 行目：「%2」→「%3」%4", "%1행: “%2” → “%3”%4"}},
+    {"qt.acceptSelected", {"接受所选", "接受所選", "Accept selected", "選択を受け入れる", "선택 수락"}},
+    {"qt.ignoreSelected", {"忽略所选", "忽略所選", "Ignore selected", "選択を無視", "선택 무시"}},
+    {"qt.acceptAllBtn", {"全部接受", "全部接受", "Accept all", "すべて受け入れる", "모두 수락"}},
+    {"qt.presetSaved", {"设置预设已保存：%1", "設定預設已儲存：%1", "Settings preset saved: %1", "設定プリセットを保存しました：%1", "설정 프리셋을 저장했습니다: %1"}},
+    {"qt.presetApplied", {"已应用设置预设：%1", "已套用設定預設：%1", "Settings preset applied: %1", "設定プリセットを適用しました：%1", "설정 프리셋을 적용했습니다: %1"}},
+    {"qt.presetTitle", {"设置预设", "設定預設", "Settings presets", "設定プリセット", "설정 프리셋"}},
+    {"qt.presetNewSongTag", {"（新歌默认）", "（新歌預設）", " (new-song default)", "（新曲の既定）", " (새 곡 기본값)"}},
+    {"qt.presetNamePh", {"预设名", "預設名", "Preset name", "プリセット名", "프리셋 이름"}},
+    {"qt.presetSaveBtn", {"保存当前为预设", "儲存目前為預設", "Save current as preset", "現在をプリセットとして保存", "현재를 프리셋으로 저장"}},
+    {"qt.presetApplyBtn", {"应用所选", "套用所選", "Apply selected", "選択を適用", "선택 적용"}},
+    {"qt.presetDeleteBtn", {"删除所选", "刪除所選", "Delete selected", "選択を削除", "선택 삭제"}},
+    {"qt.presetNewSongBtn", {"设为新歌默认", "設為新歌預設", "Set as new-song default", "新曲の既定にする", "새 곡 기본값으로 설정"}},
+    {"qt.presetNote", {"新歌默认：载入示例/新建时沿用所选预设；未设则用当前设置。", "新歌預設：載入範例/新建時沿用所選預設；未設則用目前設定。", "New-song default: loading the demo or starting new reuses the chosen preset; unset means current settings.", "新曲の既定：デモ読み込み/新規作成時に選択プリセットを使用。未設定なら現在の設定。", "새 곡 기본값: 예시 불러오기/새로 만들 때 선택한 프리셋 사용. 미설정 시 현재 설정 사용."}},
+    {"qt.bgVideoFormat", {"背景视频只支持 MP4/MOV。", "背景影片只支援 MP4/MOV。", "Background video supports MP4/MOV only.", "背景動画は MP4/MOV のみ対応です。", "배경 동영상은 MP4/MOV만 지원합니다."}},
+    {"qt.bgVideoMissing", {"背景视频文件不存在：%1", "背景影片檔案不存在：%1", "Background video file does not exist: %1", "背景動画ファイルがありません：%1", "배경 동영상 파일이 없습니다: %1"}},
+    {"qt.bgVideoLoadedBig", {"背景视频已载入预览（超过 100MB，导出 .probundle 时不装入）。", "背景影片已載入預覽（超過 100MB，匯出 .probundle 時不裝入）。", "Background video loaded into preview (over 100MB; not packed into .probundle).", "背景動画をプレビューに読み込みました（100MB超のため .probundle には未同梱）。", "배경 동영상을 미리보기에 불러왔습니다(100MB 초과라 .probundle에 포함되지 않음)."}},
+    {"qt.bgVideoLoaded", {"背景视频已载入预览，导出 .pro/.probundle 时随包。", "背景影片已載入預覽，匯出 .pro/.probundle 時隨包。", "Background video loaded into preview; it is packed when exporting .pro/.probundle.", "背景動画をプレビューに読み込みました。.pro/.probundle 書き出し時に同梱されます。", "배경 동영상을 미리보기에 불러왔습니다. .pro/.probundle 내보낼 때 포함됩니다."}},
+    {"qt.presentTitle", {"演示", "演示", "Present", "プレゼン", "발표"}},
+    {"qt.presentScreenTitle", {"演示（输出屏幕）", "演示（輸出螢幕）", "Present (output screen)", "プレゼン（出力画面）", "발표(출력 화면)"}},
+    {"qt.presentNote", {"选择输出屏幕后全屏演示：→/空格/点击下一页，← 上一页，Esc 退出；操作端点选页面同步。", "選擇輸出螢幕後全螢幕演示：→/空格/點擊下一頁，← 上一頁，Esc 退出；操作端點選頁面同步。", "Pick an output screen for full-screen presenting: → / Space / click for next page, ← for previous, Esc to exit; selecting a page on the control side stays in sync.", "出力画面を選んで全画面プレゼン：→/スペース/クリックで次ページ、←で前ページ、Escで終了。操作側のページ選択と同期します。", "출력 화면을 골라 전체 화면 발표: →/스페이스/클릭 다음 페이지, ← 이전 페이지, Esc 종료. 조작 쪽 페이지 선택과 동기화됩니다."}},
+    {"qt.presentStart", {"开始演示", "開始演示", "Start presenting", "プレゼン開始", "발표 시작"}},
+    {"qt.a11yMainWindow", {"Pro Pages tool 主窗口", "Pro Pages tool 主視窗", "Pro Pages tool main window", "Pro Pages tool メインウィンドウ", "Pro Pages tool 주 창"}},
+    {"qt.a11yLyricInput", {"歌词输入框", "歌詞輸入框", "Lyrics input", "歌詞入力欄", "가사 입력 상자"}},
+    {"qt.a11yLyricInputDesc", {"粘贴或输入歌词，段落名单独一行", "貼上或輸入歌詞，段落名單獨一行", "Paste or type lyrics; put each section name on its own line", "歌詞を貼り付け/入力。段落名は1行に1つ", "가사를 붙여넣거나 입력하세요. 단락 이름은 한 줄에 하나씩"}},
+    {"qt.a11yPageList", {"分页列表", "分頁列表", "Page list", "ページ一覧", "페이지 목록"}},
+    {"qt.a11yLibraryList", {"歌库歌曲列表", "歌庫歌曲列表", "Library song list", "ライブラリ曲一覧", "라이브러리 곡 목록"}},
+    {"qt.a11yThemeList", {"主题列表", "主題列表", "Theme list", "テーマ一覧", "테마 목록"}},
+    {"qt.a11yCategoryTree", {"分类树", "分類樹", "Category tree", "カテゴリツリー", "분류 트리"}},
+    {"qt.a11yPreviewCanvas", {"分页预览画布", "分頁預覽畫布", "Page preview canvas", "ページプレビューキャンバス", "페이지 미리보기 캔버스"}},
+    // ---- 批4-B services030 状态模板+对话框五语 ----
+    {"qt.ghOwnerRepoInvalid", {"GitHub 用户名/仓库名不合法。", "GitHub 使用者名稱/倉庫名不合法。", "GitHub username / repository name is invalid.", "GitHub ユーザー名/リポジトリ名が不正です。", "GitHub 사용자 이름/저장소 이름이 올바르지 않습니다."}},
+    {"qt.ghPatStoreFailed", {"PAT 未能存入安全存储，未保存（未写明文）。", "PAT 未能存入安全儲存，未儲存（未寫明文）。", "PAT could not be stored securely; not saved (no plaintext written).", "PAT を安全な保管先に保存できず、保存していません（平文も書いていません）。", "PAT를 보안 저장소에 저장하지 못해 저장하지 않았습니다(평문도 쓰지 않음)."}},
+    {"qt.ghSettingsSaved", {"GitHub 同步设置已保存（只同步歌库）。", "GitHub 同步設定已儲存（只同步歌庫）。", "GitHub sync settings saved (library only).", "GitHub 同期設定を保存しました（ライブラリのみ）。", "GitHub 동기화 설정을 저장했습니다(라이브러리만)."}},
+    {"qt.ghPatCleared", {"GitHub PAT 已清除。", "GitHub PAT 已清除。", "GitHub PAT cleared.", "GitHub PAT を消去しました。", "GitHub PAT를 지웠습니다."}},
+    {"qt.ghFillFirst", {"请先填写 GitHub 用户名、仓库名和 PAT。", "請先填寫 GitHub 使用者名稱、倉庫名和 PAT。", "Fill in the GitHub username, repository name and PAT first.", "まず GitHub ユーザー名、リポジトリ名、PAT を入力してください。", "먼저 GitHub 사용자 이름, 저장소 이름, PAT를 입력하세요."}},
+    {"qt.ghRepoCreated", {"私有仓库已创建：%1/%2", "私有倉庫已建立：%1/%2", "Private repository created: %1/%2", "プライベートリポジトリを作成しました：%1/%2", "비공개 저장소를 만들었습니다: %1/%2"}},
+    {"qt.ghRepoExists", {"仓库已存在，可直接同步：%1/%2", "倉庫已存在，可直接同步：%1/%2", "Repository already exists; ready to sync: %1/%2", "リポジトリは既にあります。同期できます：%1/%2", "저장소가 이미 있어 바로 동기화할 수 있습니다: %1/%2"}},
+    {"qt.ghCreateFailed", {"建仓失败（HTTP %1）。", "建倉失敗（HTTP %1）。", "Failed to create repository (HTTP %1).", "リポジトリ作成に失敗しました（HTTP %1）。", "저장소 만들기에 실패했습니다(HTTP %1)."}},
+    {"qt.ghIndexReadFailed", {"读取远端索引失败（HTTP %1）。", "讀取遠端索引失敗（HTTP %1）。", "Failed to read the remote index (HTTP %1).", "リモート索引の読み取りに失敗しました（HTTP %1）。", "원격 인덱스를 읽지 못했습니다(HTTP %1)."}},
+    {"qt.ghPushCancelledPartial", {"同步推送已取消：已推 %1/%2 首，索引未更新，下次推送会补齐。", "同步推送已取消：已推 %1/%2 首，索引未更新，下次推送會補齊。", "Sync push cancelled: %1/%2 songs pushed, index not updated; the next push will complete it.", "同期プッシュを取消しました：%1/%2 曲送信済み、索引未更新。次回プッシュで補完します。", "동기화 푸시를 취소했습니다: %1/%2곡 전송됨, 인덱스 미업데이트. 다음 푸시에서 보완합니다."}},
+    {"qt.ghPushSongFailed", {"推送歌曲失败（HTTP %1）：%2（已推 %3/%4 首，索引未更新）", "推送歌曲失敗（HTTP %1）：%2（已推 %3/%4 首，索引未更新）", "Failed to push a song (HTTP %1): %2 (%3/%4 pushed, index not updated)", "曲のプッシュに失敗しました（HTTP %1）：%2（%3/%4 送信済み、索引未更新）", "곡 푸시에 실패했습니다(HTTP %1): %2(%3/%4 전송됨, 인덱스 미업데이트)"}},
+    {"qt.ghPushCancelled", {"同步推送已取消：已推 %1/%2 首，索引未更新。", "同步推送已取消：已推 %1/%2 首，索引未更新。", "Sync push cancelled: %1/%2 songs pushed, index not updated.", "同期プッシュを取消しました：%1/%2 曲送信済み、索引未更新。", "동기화 푸시를 취소했습니다: %1/%2곡 전송됨, 인덱스 미업데이트."}},
+    {"qt.ghPushIndexFailed", {"推送索引失败（HTTP %1，已推 %2 首）。", "推送索引失敗（HTTP %1，已推 %2 首）。", "Failed to push the index (HTTP %1, %2 songs pushed).", "索引のプッシュに失敗しました（HTTP %1、%2 曲送信済み）。", "인덱스 푸시에 실패했습니다(HTTP %1, %2곡 전송됨)."}},
+    {"qt.ghPushDone", {"同步推送完成：%1 首%2。", "同步推送完成：%1 首%2。", "Sync push done: %1 songs%2.", "同期プッシュ完了：%1 曲%2。", "동기화 푸시 완료: %1곡%2."}},
+    {"qt.ghPushSkippedEmpty", {"，空歌词跳过 %1 首", "，空歌詞略過 %1 首", ", %1 empty-lyric songs skipped", "、空の歌詞 %1 曲をスキップ", ", 빈 가사 %1곡 건너뜀"}},
+    {"qt.ghNoIndexYet", {"仓库里还没有歌库索引，先推送一次。", "倉庫裡還沒有歌庫索引，先推送一次。", "No library index in the repository yet; push once first.", "リポジトリにライブラリ索引がまだありません。先に1回プッシュしてください。", "저장소에 라이브러리 인덱스가 아직 없습니다. 먼저 한 번 푸시하세요."}},
+    {"qt.ghPullCancelledPartial", {"同步拉取已取消：已查 %1/%2 首，未合并，本地歌库未改动。", "同步拉取已取消：已查 %1/%2 首，未合併，本機歌庫未改動。", "Sync pull cancelled: %1/%2 checked, not merged; local library unchanged.", "同期プルを取消しました：%1/%2 確認済み、未マージ。ローカルライブラリは変更なし。", "동기화 풀을 취소했습니다: %1/%2 확인됨, 병합 안 함. 로컬 라이브러리 변경 없음."}},
+    {"qt.ghPullCancelled", {"同步拉取已取消：未合并，本地歌库未改动。", "同步拉取已取消：未合併，本機歌庫未改動。", "Sync pull cancelled: not merged; local library unchanged.", "同期プルを取消しました：未マージ。ローカルライブラリは変更なし。", "동기화 풀을 취소했습니다: 병합 안 함. 로컬 라이브러리 변경 없음."}},
+    {"qt.ghPullDone", {"同步拉取完成：新增 %1、冲突保留双方 %2、未变 %3%4。", "同步拉取完成：新增 %1、衝突保留雙方 %2、未變 %3%4。", "Sync pull done: %1 added, %2 conflicts kept both, %3 unchanged%4.", "同期プル完了：追加 %1、競合で両方保持 %2、変更なし %3%4。", "동기화 풀 완료: 추가 %1, 충돌 양쪽 유지 %2, 변경 없음 %3%4."}},
+    {"qt.ghPullFailedPart", {"，%1 首拉取失败（%2）", "，%1 首拉取失敗（%2）", ", %1 failed to pull (%2)", "、%1 曲のプル失敗（%2）", ", %1곡 풀 실패(%2)"}},
+    {"qt.updateDownloadCancelled", {"更新下载已取消，未保存更新包。", "更新下載已取消，未儲存更新包。", "Update download cancelled; package not saved.", "アップデートのダウンロードを取消しました。パッケージは保存していません。", "업데이트 다운로드를 취소했습니다. 패키지를 저장하지 않았습니다."}},
+    {"qt.updateShaMissing", {"更新包已下载，但各线路校验文件（sha256）均取不到，未保存未校验的更新包。", "更新包已下載，但各線路校驗檔案（sha256）均取不到，未儲存未校驗的更新包。", "Update package downloaded, but no route could provide the checksum file (sha256); the unverified package was not saved.", "アップデートをダウンロードしましたが、どの回線からもチェックサム（sha256）を取得できず、未検証パッケージは保存していません。", "업데이트 패키지를 받았지만 어떤 회선에서도 체크섬 파일(sha256)을 가져오지 못해 검증 안 된 패키지를 저장하지 않았습니다."}},
+    {"qt.updateShaMismatch", {"更新包校验不通过（sha256 不一致），各线路均未通过，已丢弃。", "更新包校驗不通過（sha256 不一致），各線路均未通過，已丟棄。", "Update package failed verification (sha256 mismatch) on every route; discarded.", "アップデートの検証に失敗しました（sha256 不一致）。全回線で不一致のため破棄しました。", "업데이트 패키지 검증에 실패했습니다(sha256 불일치). 모든 회선에서 실패해 버렸습니다."}},
+    {"qt.updateDownloadHttpFail", {"更新下载失败（HTTP %1）。", "更新下載失敗（HTTP %1）。", "Update download failed (HTTP %1).", "アップデートのダウンロードに失敗しました（HTTP %1）。", "업데이트 다운로드에 실패했습니다(HTTP %1)."}},
+    {"qt.updateCannotWrite", {"更新包无法写入：%1", "更新包無法寫入：%1", "Cannot write update package: %1", "アップデートを書き込めません：%1", "업데이트 패키지를 쓸 수 없습니다: %1"}},
+    {"qt.updateDownloadedVerified", {"更新已下载并校验通过（%1 线路）：%2", "更新已下載並校驗通過（%1 線路）：%2", "Update downloaded and verified (%1 route): %2", "アップデートをダウンロードし検証済み（%1 回線）：%2", "업데이트를 받고 검증했습니다(%1 회선): %2"}},
+    {"qt.updateDownloadedUnverified", {"更新已下载（%1 线路，发布未提供校验文件，未校验）：%2", "更新已下載（%1 線路，發布未提供校驗檔案，未校驗）：%2", "Update downloaded (%1 route; release provides no checksum, unverified): %2", "アップデートをダウンロードしました（%1 回線、リリースにチェックサムなし、未検証）：%2", "업데이트를 받았습니다(%1 회선, 릴리스에 체크섬 없음, 미검증): %2"}},
+    {"qt.updateCheckFirst", {"先检查更新，有新版时再下载。", "先檢查更新，有新版時再下載。", "Check for updates first; download when a new version is available.", "先にアップデートを確認し、新版があるときにダウンロードしてください。", "먼저 업데이트를 확인하고 새 버전이 있을 때 다운로드하세요."}},
+    {"qt.feedbackListHttpFail", {"反馈列表读取失败（HTTP %1）。", "回饋列表讀取失敗（HTTP %1）。", "Failed to read the feedback list (HTTP %1).", "フィードバック一覧の読み取りに失敗しました（HTTP %1）。", "의견 목록을 읽지 못했습니다(HTTP %1)."}},
+    {"qt.cloudOcrCannotReadImage", {"无法读取图片文件：%1", "無法讀取圖片檔案：%1", "Cannot read image file: %1", "画像ファイルを読めません：%1", "이미지 파일을 읽을 수 없습니다: %1"}},
+    {"qt.cloudOcrCancelled", {"云端识别已取消。", "雲端辨識已取消。", "Cloud recognition cancelled.", "クラウド認識を取消しました。", "클라우드 인식을 취소했습니다."}},
+    {"qt.cloudOcrKeyBad", {"云端识别密钥无效或无权限（HTTP %1），已改用本地快速识别。", "雲端辨識金鑰無效或無權限（HTTP %1），已改用本機快速辨識。", "Cloud recognition key is invalid or unauthorized (HTTP %1); switched to local fast recognition.", "クラウド認識キーが無効または権限なし（HTTP %1）。ローカル高速認識に切り替えました。", "클라우드 인식 키가 유효하지 않거나 권한이 없습니다(HTTP %1). 로컬 빠른 인식으로 전환했습니다."}},
+    {"qt.cloudOcrHttpFail", {"云端识别请求失败（HTTP %1），已改用本地快速识别。", "雲端辨識請求失敗（HTTP %1），已改用本機快速辨識。", "Cloud recognition request failed (HTTP %1); switched to local fast recognition.", "クラウド認識リクエストに失敗しました（HTTP %1）。ローカル高速認識に切り替えました。", "클라우드 인식 요청에 실패했습니다(HTTP %1). 로컬 빠른 인식으로 전환했습니다."}},
+    {"qt.cloudOcrNoLyrics", {"云端识别没有返回歌词，已改用本地快速识别。", "雲端辨識沒有返回歌詞，已改用本機快速辨識。", "Cloud recognition returned no lyrics; switched to local fast recognition.", "クラウド認識が歌詞を返しませんでした。ローカル高速認識に切り替えました。", "클라우드 인식이 가사를 반환하지 않았습니다. 로컬 빠른 인식으로 전환했습니다."}},
+    {"qt.pdfRendererBundled", {"扫描 PDF 渲染工具已随包：%1", "掃描 PDF 渲染工具已隨包：%1", "Scanned-PDF renderer bundled: %1", "スキャンPDFレンダラー同梱：%1", "스캔 PDF 렌더러 포함됨: %1"}},
+    {"qt.pdfRendererPath", {"扫描 PDF 渲染工具（系统 PATH）：%1", "掃描 PDF 渲染工具（系統 PATH）：%1", "Scanned-PDF renderer (system PATH): %1", "スキャンPDFレンダラー（システムPATH）：%1", "스캔 PDF 렌더러(시스템 PATH): %1"}},
+    {"qt.ocrPackUnknown", {"未知 OCR 语言包：%1", "未知 OCR 語言包：%1", "Unknown OCR language pack: %1", "不明なOCR言語パック：%1", "알 수 없는 OCR 언어 팩: %1"}},
+    {"qt.ocrPackDownloadFail", {"OCR 语言包下载失败（HTTP %1，%2 字节）。", "OCR 語言包下載失敗（HTTP %1，%2 位元組）。", "OCR language pack download failed (HTTP %1, %2 bytes).", "OCR言語パックのダウンロードに失敗しました（HTTP %1、%2 バイト）。", "OCR 언어 팩 다운로드에 실패했습니다(HTTP %1, %2바이트)."}},
+    {"qt.ocrPackCannotWrite", {"OCR 语言包无法写入：%1", "OCR 語言包無法寫入：%1", "Cannot write OCR language pack: %1", "OCR言語パックを書き込めません：%1", "OCR 언어 팩을 쓸 수 없습니다: %1"}},
+    {"qt.ocrPackInstalled", {"OCR 语言包已安装：%1", "OCR 語言包已安裝：%1", "OCR language pack installed: %1", "OCR言語パックをインストールしました：%1", "OCR 언어 팩을 설치했습니다: %1"}},
+    {"qt.ghSyncTitle", {"GitHub 歌库同步（只歌库）", "GitHub 歌庫同步（只歌庫）", "GitHub library sync (library only)", "GitHub ライブラリ同期（ライブラリのみ）", "GitHub 라이브러리 동기화(라이브러리만)"}},
+    {"qt.ghSyncNote", {"手动同步：先建私有仓库，再推送/拉取。只同步歌库（歌曲+分类），不碰设置；删除不同步，冲突保留双方。PAT 只存本机、不回显。", "手動同步：先建私有倉庫，再推送/拉取。只同步歌庫（歌曲+分類），不碰設定；刪除不同步，衝突保留雙方。PAT 只存本機、不回顯。", "Manual sync: create a private repository first, then push/pull. Only the library (songs + categories) syncs, never settings; deletions do not sync and conflicts keep both. The PAT stays on this device and is never shown back.", "手動同期：先にプライベートリポジトリを作成し、プッシュ/プルします。同期はライブラリ（曲+カテゴリ）のみで設定は対象外。削除は同期せず、競合は両方保持。PAT はこの端末のみに保存し再表示しません。", "수동 동기화: 먼저 비공개 저장소를 만들고 푸시/풀하세요. 라이브러리(곡+분류)만 동기화하고 설정은 건드리지 않습니다. 삭제는 동기화되지 않고 충돌은 양쪽을 유지합니다. PAT는 이 기기에만 저장되며 다시 표시되지 않습니다."}},
+    {"qt.ghOwnerPh", {"GitHub 用户名", "GitHub 使用者名稱", "GitHub username", "GitHub ユーザー名", "GitHub 사용자 이름"}},
+    {"qt.ghRepoPh", {"仓库名（私有）", "倉庫名（私有）", "Repository name (private)", "リポジトリ名（プライベート）", "저장소 이름(비공개)"}},
+    {"qt.ghPatPh", {"PAT（contents 读写）", "PAT（contents 讀寫）", "PAT (contents read/write)", "PAT（contents 読み書き）", "PAT(contents 읽기/쓰기)"}},
+    {"qt.ghPatSavedPh", {"PAT 已保存，留空不改", "PAT 已儲存，留空不改", "PAT saved; leave empty to keep", "PAT 保存済み。空欄なら変更なし", "PAT 저장됨. 비우면 변경 없음"}},
+    {"qt.ghCreateRepoBtn", {"建仓", "建倉", "Create repo", "リポジトリ作成", "저장소 만들기"}},
+    {"qt.ghPushBtn", {"推送", "推送", "Push", "プッシュ", "푸시"}},
+    {"qt.ghPullBtn", {"拉取", "拉取", "Pull", "プル", "풀"}},
+    {"qt.ghClearPatBtn", {"清除 PAT", "清除 PAT", "Clear PAT", "PAT を消去", "PAT 지우기"}},
+    {"qt.feedbackListTitle", {"我的反馈 / 回执", "我的回饋 / 回執", "My feedback / receipts", "私のフィードバック / 受付", "내 의견 / 접수증"}},
+    {"qt.feedbackReceiptLine", {"本地回执 · %1 · 待提交（浏览器确认后生效）", "本機回執 · %1 · 待提交（瀏覽器確認後生效）", "Local receipt · %1 · pending (takes effect after browser confirmation)", "ローカル受付 · %1 · 未送信（ブラウザ確認後に有効）", "로컬 접수증 · %1 · 제출 대기(브라우저 확인 후 유효)"}},
+    {"qt.feedbackListEmpty", {"暂无反馈记录。点「刷新」查询 Issues 状态。", "暫無回饋記錄。點「重新整理」查詢 Issues 狀態。", "No feedback records yet. Press Refresh to check Issues status.", "フィードバック記録はまだありません。「更新」で Issues の状態を確認してください。", "아직 의견 기록이 없습니다. '새로고침'으로 Issues 상태를 확인하세요."}},
+    {"qt.feedbackRefreshBtn", {"刷新状态", "重新整理狀態", "Refresh status", "状態を更新", "상태 새로고침"}},
+    {"qt.ocrPacksTitle", {"OCR 语言包", "OCR 語言包", "OCR language packs", "OCR 言語パック", "OCR 언어 팩"}},
+    {"qt.ocrPacksNote", {"随包：简体中文+英文。其余 27 包为可选下载包（共 29 包，钉版 tessdata_fast），下载后自动可用。Mac 版 gif 图片会先转码再识别。", "隨包：簡體中文+英文。其餘 27 包為可選下載包（共 29 包，釘版 tessdata_fast），下載後自動可用。Mac 版 gif 圖片會先轉碼再辨識。", "Bundled: Simplified Chinese + English. The other 27 packs are optional downloads (29 total, pinned tessdata_fast) and work automatically once downloaded. On Mac, gif images are transcoded before recognition.", "同梱：簡体字中国語+英語。残り27パックは任意ダウンロード（全29、tessdata_fast 固定版）で、ダウンロード後は自動で使えます。Mac 版では gif 画像を変換してから認識します。", "포함: 간체 중국어+영어. 나머지 27개 팩은 선택 다운로드(총 29개, tessdata_fast 고정 버전)이며 받으면 자동으로 사용할 수 있습니다. Mac에서는 gif 이미지를 변환한 뒤 인식합니다."}},
+    {"qt.ocrPackInstalledBundled", {"已安装（随包）", "已安裝（隨包）", "Installed (bundled)", "インストール済み（同梱）", "설치됨(포함)"}},
+    {"qt.ocrPackInstalledTag", {"已安装", "已安裝", "Installed", "インストール済み", "설치됨"}},
+    {"qt.ocrPackNotInstalled", {"未安装，可下载", "未安裝，可下載", "Not installed; downloadable", "未インストール、ダウンロード可", "미설치, 다운로드 가능"}},
+    {"qt.ocrPackDownloadBtn", {"下载所选语言包", "下載所選語言包", "Download selected pack", "選択パックをダウンロード", "선택한 팩 다운로드"}},
+    {"qt.pluwenName", {"普鲁文", "普魯文", "Pluwen", "Pluwen", "Pluwen"}},
+    // ---- 批4-B import 搜索/共识/登录/OCR 五语 ----
+    {"qt.searchStatusFolded", {"…前 %1 条来源状态已折叠", "…前 %1 條來源狀態已折疊", "…%1 earlier source statuses folded", "…以前の %1 件の経路状態を折りたたみました", "…이전 출처 상태 %1개를 접었습니다"}},
+    {"qt.searchJunkFiltered", {"已过滤垃圾结果 %1 条（搜索引擎首页/词典/百科/合集页等）", "已過濾垃圾結果 %1 條（搜尋引擎首頁/詞典/百科/合集頁等）", "Filtered %1 junk results (search homepages / dictionaries / encyclopedias / collection pages, etc.)", "ゴミ結果 %1 件を除外しました（検索トップ/辞書/百科/まとめページなど）", "쓰레기 결과 %1개를 걸렀습니다(검색 홈페이지/사전/백과/모음 페이지 등)"}},
+    {"qt.searchFetchCancelledKeep", {"自动抓正文已取消，保留已到结果", "自動抓正文已取消，保留已到結果", "Auto body-fetch cancelled; results already received are kept.", "本文の自動取得を取消しました。到着済み結果は保持します。", "본문 자동 가져오기를 취소했습니다. 이미 받은 결과는 유지합니다."}},
+    {"qt.searchCancelledKeep", {"已取消，保留已到结果", "已取消，保留已到結果", "Cancelled; results already received are kept.", "取消しました。到着済み結果は保持します。", "취소했습니다. 이미 받은 결과는 유지합니다."}},
+    {"qt.engineCancelledLine", {"%1 已取消", "%1 已取消", "%1 cancelled", "%1 を取消しました", "%1 취소됨"}},
+    {"qt.engineNextStep", {"；下一步靠其它引擎/变体", "；下一步靠其他引擎/變體", "; next, relying on other engines / variants", "；次は他のエンジン/バリエーションに頼ります", "; 다음은 다른 엔진/변형에 의존합니다"}},
+    {"qt.engineAllJunk", {"（回来的全是垃圾结果）", "（回來的全是垃圾結果）", " (everything returned was junk)", "（返ってきたのはすべてゴミ結果）", "(돌아온 것이 모두 쓰레기 결과)"}},
+    {"qt.engineRoutesTried", {"，共试 %1 条线路", "，共試 %1 條線路", ", %1 routes tried in total", "、合計 %1 回線を試行", ", 총 %1개 회선 시도"}},
+    {"qt.engineJunkFilteredPart", {"，已过滤垃圾/不相关 %1 条", "，已過濾垃圾/不相關 %1 條", ", %1 junk/irrelevant filtered", "、ゴミ/無関係 %1 件を除外", ", 쓰레기/무관 %1개 제외"}},
+    {"qt.engineVariantRound", {"（变体第 %1 轮）", "（變體第 %1 輪）", " (variant round %1)", "（バリエーション第 %1 ラウンド）", "(변형 %1라운드)"}},
+    {"qt.busyWaitRetry", {"已有操作正在进行，请等它完成后再试。", "已有操作正在進行，請等它完成後再試。", "Another operation is running; try again when it finishes.", "別の操作が実行中です。完了後に再試行してください。", "다른 작업이 진행 중입니다. 끝난 뒤 다시 시도하세요."}},
+    {"qt.garbleLineFmt", {"原行：%1｜删掉：%2｜结果：%3", "原行：%1｜刪掉：%2｜結果：%3", "Original: %1 | Removed: %2 | Result: %3", "元の行：%1｜削除：%2｜結果：%3", "원래 행: %1 | 삭제: %2 | 결과: %3"}},
+    {"qt.pdfScanNoOcr", {"这是扫描型 PDF（无文本层），渲染工具可用但 OCR 引擎不可用：%1", "這是掃描型 PDF（無文字層），渲染工具可用但 OCR 引擎不可用：%1", "This is a scanned PDF (no text layer). The renderer works but the OCR engine is unavailable: %1", "スキャン型PDFです（テキスト層なし）。レンダラーは使えますがOCRエンジンが使えません：%1", "스캔형 PDF입니다(텍스트 층 없음). 렌더러는 되지만 OCR 엔진을 쓸 수 없습니다: %1"}},
+    {"qt.pdfScanTempFail", {"扫描型 PDF 渲染临时目录创建失败，请重试或把页面导出为图片后导入。", "掃描型 PDF 渲染暫存目錄建立失敗，請重試或把頁面匯出為圖片後匯入。", "Failed to create the temp folder for scanned-PDF rendering. Retry, or export pages as images and import those.", "スキャンPDFレンダリング用一時フォルダの作成に失敗しました。再試行するか、ページを画像で書き出して読み込んでください。", "스캔 PDF 렌더링 임시 폴더를 만들지 못했습니다. 다시 시도하거나 페이지를 이미지로 내보내 가져오세요."}},
+    {"qt.pdfScanRenderFail", {"扫描型 PDF 渲染失败（pdftoppm 退出码 %1），请把页面导出为图片后导入。", "掃描型 PDF 渲染失敗（pdftoppm 結束碼 %1），請把頁面匯出為圖片後匯入。", "Scanned-PDF rendering failed (pdftoppm exit code %1). Export pages as images and import those.", "スキャンPDFのレンダリングに失敗しました（pdftoppm 終了コード %1）。ページを画像で書き出して読み込んでください。", "스캔 PDF 렌더링에 실패했습니다(pdftoppm 종료 코드 %1). 페이지를 이미지로 내보내 가져오세요."}},
+    {"qt.pdfPageOcrSkipped", {"第 %1 页没识别出来，已跳过。", "第 %1 頁沒辨識出來，已略過。", "Page %1 was not recognized and was skipped.", "%1 ページ目は認識できずスキップしました。", "%1페이지를 인식하지 못해 건너뛰었습니다."}},
+    {"qt.pdfScanOcrDone", {"扫描型 PDF 已自动转 OCR 识别，请人工校对。", "掃描型 PDF 已自動轉 OCR 辨識，請人工校對。", "Scanned PDF was automatically sent to OCR; please proofread manually.", "スキャンPDFを自動でOCR認識しました。手作業で校正してください。", "스캔 PDF를 자동으로 OCR 인식했습니다. 직접 교정하세요."}},
+    {"qt.pdfScanOcrEmpty", {"扫描型 PDF 已渲染但没识别出文字。换更清晰的谱面，或在第 2 步粘贴歌词。", "掃描型 PDF 已渲染但沒辨識出文字。換更清晰的譜面，或在第 2 步貼上歌詞。", "The scanned PDF rendered but no text was recognized. Use a clearer score, or paste lyrics in step 2.", "スキャンPDFをレンダリングしましたが文字を認識できませんでした。より鮮明な楽譜を使うか、第2歩で歌詞を貼り付けてください。", "스캔 PDF를 렌더링했지만 글자를 인식하지 못했습니다. 더 선명한 악보를 쓰거나 2단계에서 가사를 붙여넣으세요."}},
+    {"qt.searchNextResearch", {"下一步：可重新搜索", "下一步：可重新搜尋", "Next: you can search again", "次：再検索できます", "다음: 다시 검색할 수 있습니다"}},
+    {"qt.searchPauseStage", {"当前阶段（额外来源/抓正文）不能暂停，可点停止，已到结果会保留", "目前階段（額外來源/抓正文）不能暫停，可點停止，已到結果會保留", "This stage (extra sources / body fetch) cannot pause; you can stop, and results already received are kept.", "この段階（追加経路/本文取得）は一時停止できません。停止は可能で、到着済み結果は保持されます。", "이 단계(추가 출처/본문 가져오기)는 일시정지할 수 없습니다. 중지는 가능하며 이미 받은 결과는 유지됩니다."}},
+    {"qt.excludedNoText", {"无正文，待抓取", "無正文，待抓取", "No body text yet; to fetch", "本文なし、取得待ち", "본문 없음, 가져오기 대기"}},
+    {"qt.excludedShort", {"正文过短，未入共识", "正文過短，未入共識", "Body too short; excluded from consensus", "本文が短すぎて合意対象外", "본문이 너무 짧아 합의에서 제외"}},
+    {"qt.excludedCap", {"超出比对上限，未入共识", "超出比對上限，未入共識", "Over the comparison cap; excluded from consensus", "比較上限超過で合意対象外", "비교 상한 초과로 합의에서 제외"}},
+    {"qt.candidateHasBody", {"（已有正文）", "（已有正文）", " (body fetched)", "（本文取得済み）", "(본문 있음)"}},
+    {"qt.consensusRepresentative", {" · 代表：%1 · %2", " · 代表：%1 · %2", " · Representative: %1 · %2", " · 代表：%1 · %2", " · 대표: %1 · %2"}},
+    {"qt.consensusTradConverted", {" · 推荐文本含繁转简，原文见候选正文", " · 推薦文字含繁轉簡，原文見候選正文", " · Recommended text includes Traditional→Simplified conversion; see candidate body for the original", " · 推奨テキストに繁体→簡体変換を含みます。原文は候補本文参照", " · 추천 텍스트에 번체→간체 변환 포함. 원문은 후보 본문 참조"}},
+    {"qt.consensusOtherRep", {"（另一组代表：%1）", "（另一組代表：%1）", " (other group representative: %1)", "（別グループ代表：%1）", "(다른 그룹 대표: %1)"}},
+    {"qt.consensusIdenticalCopies", {" · 含相同文本转载，独立来源数可能虚高", " · 含相同文字轉載，獨立來源數可能虛高", " · Includes identical reposts; independent-source count may be inflated", " · 同一テキストの転載を含み、独立経路数が水増しされている可能性", " · 동일 텍스트 재게재 포함, 독립 출처 수가 부풀려졌을 수 있음"}},
+    {"qt.excludedNoTextCount", {"%1 条无正文", "%1 條無正文", "%1 without body", "本文なし %1 件", "본문 없음 %1개"}},
+    {"qt.excludedShortCount", {"%1 条正文过短", "%1 條正文過短", "%1 with body too short", "本文が短い %1 件", "본문이 짧은 것 %1개"}},
+    {"qt.excludedCapCount", {"%1 条超比对上限", "%1 條超比對上限", "%1 over comparison cap", "比較上限超過 %1 件", "비교 상한 초과 %1개"}},
+    {"qt.excludedPrefix", {" · 未入共识：", " · 未入共識：", " · Excluded from consensus: ", " · 合意対象外：", " · 합의 제외: "}},
+    {"qt.consensusYellowNote", {" · 黄底行仅代表来源有，待核对", " · 黃底行僅代表來源有，待核對", " · Yellow rows appear in the representative source only; please verify", " · 黄色の行は代表経路のみにあり、要確認", " · 노란 행은 대표 출처에만 있어 확인 필요"}},
+    {"qt.consensusCrossLang", {" · 跨语言疑似同一首 %1 对（只关联不合并）", " · 跨語言疑似同一首 %1 對（只關聯不合併）", " · %1 cross-language pairs may be the same song (linked, not merged)", " · 言語をまたぐ同一曲の疑い %1 組（関連付けのみ、統合なし）", " · 언어 간 같은 곡으로 의심되는 쌍 %1개(연결만, 병합 안 함)"}},
+    {"qt.consensusNoConsensusDetail", {"（入池比对 %1 个来源，有正文 %2 条；可点选候选查看，或换歌名写法重搜）", "（入池比對 %1 個來源，有正文 %2 條；可點選候選查看，或換歌名寫法重搜）", " (%1 sources in the comparison pool, %2 with body; open a candidate, or search again with a different title spelling)", "（比較プール %1 経路、本文あり %2 件。候補を開くか、曲名表記を変えて再検索）", "(비교 풀 출처 %1개, 본문 있는 것 %2개. 후보를 열거나 곡명 표기를 바꿔 다시 검색)"}},
+    {"qt.consensusPendingDetail", {"（%1 条候选无正文，点选可抓正文后再比对）", "（%1 條候選無正文，點選可抓正文後再比對）", " (%1 candidates have no body; select one to fetch its body, then compare)", "（本文なし候補 %1 件。選択して本文取得後に比較）", "(본문 없는 후보 %1개. 선택해 본문을 가져온 뒤 비교)"}},
+    {"qt.loginFetchTitle", {"登录后抓取歌词", "登入後抓取歌詞", "Fetch lyrics after login", "ログイン後に歌詞を取得", "로그인 후 가사 가져오기"}},
+    {"qt.loginThisSource", {"这个来源", "這個來源", "this source", "この経路", "이 출처"}},
+    {"qt.loginFetchNote", {"直连与备用线路都已试过，%1 仍需要登录才给正文。\n1）点「打开系统浏览器登录」，在浏览器里登录（密码只进浏览器，本工具不碰、不存）。\n2）登录后把该站的 Cookie 头粘贴到下面（浏览器开发者工具 Network 里任一请求的 Cookie 行），点「粘贴会话并重试抓取」。\nCookie 只存内存、关程序即失效，不落盘、不进日志。没有该站账号就不用登，登了也抓不到。", "直連與備用線路都已試過，%1 仍需要登入才給正文。\n1）點「開啟系統瀏覽器登入」，在瀏覽器裡登入（密碼只進瀏覽器，本工具不碰、不存）。\n2）登入後把該站的 Cookie 標頭貼到下面（瀏覽器開發者工具 Network 裡任一請求的 Cookie 行），點「貼上工作階段並重試抓取」。\nCookie 只存記憶體、關程式即失效，不落盤、不進記錄。沒有該站帳號就不用登，登了也抓不到。", "Both the direct and backup routes were tried, and %1 still requires login for the body text.\n1) Press “Open system browser to log in” and log in there (your password only goes to the browser; this tool never touches or stores it).\n2) After logging in, paste that site's Cookie header below (the Cookie line of any request in the browser devtools Network tab), then press “Paste session and retry fetch”.\nThe cookie lives in memory only, expires when the app closes, and is never written to disk or logs. Without an account on that site, logging in will not help.", "直接接続と予備回線の両方を試しましたが、%1 は本文表示にログインが必要です。\n1）「システムブラウザでログイン」を押し、ブラウザでログインしてください（パスワードはブラウザのみに入り、本ツールは触れも保存も しません）。\n2）ログイン後、そのサイトの Cookie ヘッダーを下に貼り付け（ブラウザ開発者ツール Network の任意リクエストの Cookie 行）、「セッションを貼り付けて再取得」を押してください。\nCookie はメモリのみに保持し、終了で失効、ディスクやログには書きません。そのサイトのアカウントがなければログインしても取得できません。", "직접 연결과 예비 회선을 모두 시도했지만 %1은 본문을 보려면 로그인이 필요합니다.\n1) '시스템 브라우저로 로그인'을 눌러 브라우저에서 로그인하세요(비밀번호는 브라우저에만 들어가며 이 도구는 건드리거나 저장하지 않습니다).\n2) 로그인 후 해당 사이트의 Cookie 헤더를 아래에 붙여넣고(브라우저 개발자 도구 Network의 아무 요청 Cookie 줄) '세션 붙여넣고 다시 가져오기'를 누르세요.\n쿠키는 메모리에만 보관되고 앱을 닫으면 만료되며 디스크나 로그에 쓰지 않습니다. 그 사이트 계정이 없으면 로그인해도 가져올 수 없습니다."}},
+    {"qt.loginOpenBrowser", {"打开系统浏览器登录", "開啟系統瀏覽器登入", "Open system browser to log in", "システムブラウザでログイン", "시스템 브라우저로 로그인"}},
+    {"qt.loginCookiePh", {"粘贴 Cookie 头（name=value; ...）", "貼上 Cookie 標頭（name=value; ...）", "Paste Cookie header (name=value; ...)", "Cookie ヘッダーを貼り付け（name=value; ...）", "Cookie 헤더 붙여넣기(name=value; ...)"}},
+    {"qt.loginRetryFetch", {"粘贴会话并重试抓取", "貼上工作階段並重試抓取", "Paste session and retry fetch", "セッションを貼り付けて再取得", "세션 붙여넣고 다시 가져오기"}},
+    {"qt.loginSkip", {"跳过这一步", "略過這一步", "Skip this step", "この手順をスキップ", "이 단계 건너뛰기"}},
+    {"qt.loginStillNoBody", {"仍抓不到正文，已如实保留原状态。", "仍抓不到正文，已如實保留原狀態。", "Still could not fetch the body; the original state is kept as-is.", "まだ本文を取得できず、元の状態をそのまま保持しています。", "여전히 본문을 가져오지 못해 원래 상태를 그대로 유지합니다."}},
+    {"qt.loginCookieBadFormat", {"Cookie 格式不对（应为 name=value; ...），未保存。", "Cookie 格式不對（應為 name=value; ...），未儲存。", "Cookie format is wrong (expected name=value; ...); not saved.", "Cookie の形式が違います（name=value; ... のはず）。保存していません。", "Cookie 형식이 잘못됐습니다(name=value; ... 형식). 저장하지 않았습니다."}},
+    {"qt.searchLoginFetchBtn", {"登录后抓取", "登入後抓取", "Fetch after login", "ログイン後に取得", "로그인 후 가져오기"}},
+    // ---- 批4-B 页内控件/状态五语 ----
+    {"qt.libCategorizeBtn", {"归类到所选分类", "歸類到所選分類", "Categorize into selected category", "選択カテゴリに分類", "선택한 분류로 분류"}},
+    {"qt.libGithubSyncBtn", {"GitHub 同步", "GitHub 同步", "GitHub sync", "GitHub 同期", "GitHub 동기화"}},
+    {"qt.libCentralBtn", {"中央共享歌库", "中央共享歌庫", "Central shared library", "中央共有ライブラリ", "중앙 공유 라이브러리"}},
+    {"qt.libCategoryHasSongs", {"这个分类（或子分类）下还有歌曲，先把歌曲移走再删分类。", "這個分類（或子分類）下還有歌曲，先把歌曲移走再刪分類。", "This category (or a subcategory) still has songs. Move them out before deleting the category.", "このカテゴリ（またはサブカテゴリ）にまだ曲があります。曲を移動してから削除してください。", "이 분류(또는 하위 분류)에 아직 곡이 있습니다. 곡을 옮긴 뒤 분류를 삭제하세요."}},
+    {"qt.libFolderExportBusy", {"文件夹导出正在进行，请等它完成或取消后再试。", "資料夾匯出正在進行，請等它完成或取消後再試。", "Folder export is running; wait for it to finish or cancel it first.", "フォルダ書き出しが実行中です。完了を待つか取消してください。", "폴더 내보내기가 진행 중입니다. 끝나기를 기다리거나 취소하세요."}},
+    {"qt.libFolderExportDirtyFail", {"当前歌词已修改但清理分页失败，文件夹导出已中止，未导出旧内容。", "目前歌詞已修改但清理分頁失敗，資料夾匯出已中止，未匯出舊內容。", "Lyrics were edited but clean/paginate failed, so folder export was aborted and no stale content was exported.", "歌詞は編集されましたが整理/ページ分割に失敗したため、フォルダ書き出しを中止し、古い内容は書き出していません。", "가사가 수정됐지만 정리/페이지 나누기에 실패해 폴더 내보내기를 중단했고 오래된 내용은 내보내지 않았습니다."}},
+    {"qt.libFolderExportCancelled", {"文件夹导出已取消：已写出 %1/%2 个文件，未导出其余 %3 个。", "資料夾匯出已取消：已寫出 %1/%2 個檔案，未匯出其餘 %3 個。", "Folder export cancelled: %1/%2 files written, remaining %3 not exported.", "フォルダ書き出しを取消しました：%1/%2 ファイル書き出し済み、残り %3 は未書き出し。", "폴더 내보내기를 취소했습니다: %1/%2개 파일 작성됨, 나머지 %3개는 내보내지 않음."}},
+    {"qt.libFolderExportedFail", {"已导出到文件夹（%1 个文件），失败 %2 个：%3", "已匯出到資料夾（%1 個檔案），失敗 %2 個：%3", "Exported to folder (%1 files), %2 failed: %3", "フォルダへ書き出しました（%1 ファイル）、失敗 %2：%3", "폴더로 내보냈습니다(%1개 파일), 실패 %2개: %3"}},
+    {"qt.centralConsentSaveFail", {"同意状态保存失败，请检查设置目录后重试。", "同意狀態儲存失敗，請檢查設定目錄後重試。", "Failed to save the consent state. Check the settings folder and retry.", "同意状態の保存に失敗しました。設定フォルダを確認して再試行してください。", "동의 상태 저장에 실패했습니다. 설정 폴더를 확인하고 다시 시도하세요."}},
+    {"qt.centralNeedQuery", {"请先输入歌名或歌手再搜索中央库。", "請先輸入歌名或歌手再搜尋中央庫。", "Enter a title or artist before searching the central library.", "中央ライブラリ検索の前に曲名か歌手を入力してください。", "중앙 라이브러리를 검색하기 전에 곡명이나 가수를 입력하세요."}},
+    {"qt.centralLoadNoBody", {"载入失败：取不到这首歌的歌词正文。", "載入失敗：取不到這首歌的歌詞正文。", "Load failed: could not get this song's lyric body.", "読み込み失敗：この曲の歌詞本文を取得できません。", "불러오기 실패: 이 곡의 가사 본문을 가져올 수 없습니다."}},
+    {"qt.centralLoadEmpty", {"中央库这条记录歌词为空，未载入。", "中央庫這條記錄歌詞為空，未載入。", "This central-library record has empty lyrics; not loaded.", "中央ライブラリのこの記録は歌詞が空のため読み込んでいません。", "중앙 라이브러리의 이 기록은 가사가 비어 있어 불러오지 않았습니다."}},
+    {"qt.centralSyncCheckingDup", {"同步状态：上传前查重中…", "同步狀態：上傳前查重中…", "Sync status: checking for duplicates before upload…", "同期状態：アップロード前の重複確認中…", "동기화 상태: 업로드 전 중복 확인 중…"}},
+    {"qt.centralSyncDupCheckFail", {"同步状态：查重失败，未上传。先确认网络/中央库可用再重试，避免重复提交。", "同步狀態：查重失敗，未上傳。先確認網路/中央庫可用再重試，避免重複提交。", "Sync status: duplicate check failed; not uploaded. Confirm the network / central library works, then retry to avoid double submission.", "同期状態：重複確認に失敗し、未アップロード。ネットワーク/中央ライブラリを確認してから再試行し、二重送信を避けてください。", "동기화 상태: 중복 확인에 실패해 업로드하지 않았습니다. 네트워크/중앙 라이브러리를 확인한 뒤 다시 시도해 중복 제출을 피하세요."}},
+    {"qt.centralDupCheckFailShort", {"查重失败，未上传。", "查重失敗，未上傳。", "Duplicate check failed; not uploaded.", "重複確認に失敗し、未アップロード。", "중복 확인에 실패해 업로드하지 않았습니다."}},
+    {"qt.centralSyncDupBodyFail", {"同步状态：查重失败（同名条目正文取不到），未上传。稍后重试，避免重复提交。", "同步狀態：查重失敗（同名條目正文取不到），未上傳。稍後重試，避免重複提交。", "Sync status: duplicate check failed (could not fetch the same-title entry's body); not uploaded. Retry later to avoid double submission.", "同期状態：重複確認に失敗しました（同名記録の本文を取得不可）。未アップロード。二重送信回避のため後で再試行してください。", "동기화 상태: 중복 확인에 실패했습니다(같은 제목 항목 본문을 가져올 수 없음). 업로드하지 않았습니다. 중복 제출을 피하려면 나중에 다시 시도하세요."}},
+    {"qt.centralUploadCancelled", {"上传已取消；请求可能已到达服务端，请搜索核对是否已入库。", "上傳已取消；請求可能已到達服務端，請搜尋核對是否已入庫。", "Upload cancelled; the request may have reached the server. Search to check whether it was stored.", "アップロードを取消しました。リクエストがサーバーに届いている可能性があるため、検索して保存済みか確認してください。", "업로드를 취소했습니다. 요청이 서버에 닿았을 수 있으니 검색해 저장됐는지 확인하세요."}},
+    {"qt.centralSyncConflictAdded", {"同步状态：冲突已新增一条（旧条目保留），现已同步。", "同步狀態：衝突已新增一條（舊條目保留），現已同步。", "Sync status: conflict added as a new entry (old entry kept); now synced.", "同期状態：競合を新規記録として追加しました（旧記録保持）。同期済みです。", "동기화 상태: 충돌을 새 항목으로 추가했습니다(이전 항목 유지). 이제 동기화됐습니다."}},
+    {"qt.paraColorLabel", {"颜色", "顏色", "Color", "色", "색상"}},
+    {"qt.charFormatFontPh", {"逐字字体（空=继承）", "逐字字體（空=繼承）", "Per-character font (empty = inherit)", "文字単位フォント（空=継承）", "글자별 글꼴(비우면 상속)"}},
+    {"qt.applyCharFormatFullBtn", {"应用逐字全格式", "套用逐字全格式", "Apply full per-character format", "文字単位の全書式を適用", "글자별 전체 서식 적용"}},
+    {"qt.charFormatFullApplied", {"逐字格式已应用（颜色/粗斜/倍率/字体）。", "逐字格式已套用（顏色/粗斜/倍率/字體）。", "Per-character format applied (color / bold-italic / scale / font).", "文字単位書式を適用しました（色/太字・斜体/倍率/フォント）。", "글자별 서식을 적용했습니다(색상/굵기·기울임/배율/글꼴)."}},
+    {"qt.swatchPickTip", {"（点选色块选色）", "（點選色塊選色）", " (click the swatch to pick a color)", "（色見本をクリックして色を選択）", "(색상 견본을 눌러 색 선택)"}},
+    {"qt.nextLineCheck", {"显示下一句", "顯示下一句", "Show next line", "次の行を表示", "다음 행 표시"}},
+    {"qt.nextLineTextLabel", {"本段下一句", "本段下一句", "Next line for this section", "この段落の次の行", "이 단락의 다음 행"}},
+    {"qt.nextLineEditPh", {"段末页自定义，留空自动取下一页首行", "段末頁自訂，留空自動取下一頁首行", "Custom for the section's last page; empty = first line of next page", "段落最終ページ用にカスタム。空欄なら次ページ先頭行", "단락 마지막 페이지용 사용자 지정. 비우면 다음 페이지 첫 행"}},
+    {"qt.nextLineSizeLabel2", {"字号", "字號", "Size", "サイズ", "크기"}},
+    {"qt.nextLineColorTip", {"下一句颜色（点选色块选色）", "下一句顏色（點選色塊選色）", "Next-line color (click the swatch to pick)", "次の行の色（色見本をクリックして選択）", "다음 행 색상(색상 견본을 눌러 선택)"}},
+    {"qt.nextLinePosBottom", {"页底", "頁底", "Page bottom", "ページ下部", "페이지 하단"}},
+    {"qt.nextLinePosTop", {"页顶", "頁頂", "Page top", "ページ上部", "페이지 상단"}},
+    {"qt.charFormatBold", {"粗体", "粗體", "Bold", "太字", "굵게"}},
+    {"qt.charFormatItalic", {"斜体", "斜體", "Italic", "斜体", "기울임"}},
+    {"qt.pageByCharsLines", {"按字数+行数", "按字數+行數", "By characters + lines", "文字数+行数で", "글자 수+행 수 기준"}},
+    {"qt.pageByLines", {"只按行数", "只按行數", "By lines only", "行数のみ", "행 수만"}},
+    {"qt.pageByChars", {"只按字数", "只按字數", "By characters only", "文字数のみ", "글자 수만"}},
+    {"qt.paginateBySection", {"按段落分页", "按段落分頁", "Paginate by section", "段落ごとにページ分割", "단락별 페이지 나누기"}},
+    {"qt.paginateContinuous", {"连续排满", "連續排滿", "Continuous fill", "連続して詰める", "연속 채우기"}},
+    {"qt.labelAsTagCheck", {"段落名作分组标签（不上屏）", "段落名作分組標籤（不上屏）", "Section names as group labels (not shown on screen)", "段落名をグループラベルに（画面表示なし）", "단락 이름을 그룹 라벨로(화면에 표시 안 함)"}},
+    {"qt.splitTitleTag", {" · 歌名页", " · 歌名頁", " · title page", " · タイトルページ", " · 제목 페이지"}},
+    {"qt.splitBlankTag", {" · 空白页", " · 空白頁", " · blank page", " · 空白ページ", " · 빈 페이지"}},
+    {"qt.proofSemanticBtn", {"疑似错字检查", "疑似錯字檢查", "Suspected-typo check", "疑わしい誤字チェック", "의심 오타 검사"}},
+    {"qt.proofGarbleBtn", {"乱码清单明细", "亂碼清單明細", "Garbled-text list details", "文字化け一覧の詳細", "깨진 글자 목록 상세"}},
+    {"qt.proofGarbleNone", {"最近一次清理没有乱码记录。", "最近一次清理沒有亂碼記錄。", "No garbled-text records from the last cleanup.", "前回の整理で文字化け記録はありません。", "최근 정리에서 깨진 글자 기록이 없습니다."}},
+    {"qt.themeCardTip", {"单击看预览；双击或点「应用所选主题」才生效。加粗卡片为当前已应用主题。", "單擊看預覽；雙擊或點「套用所選主題」才生效。加粗卡片為目前已套用主題。", "Click to preview; double-click or press “Apply selected theme” to apply. The bold card is the currently applied theme.", "クリックでプレビュー、ダブルクリックか「選択テーマを適用」で反映。太字カードが現在適用中のテーマです。", "눌러서 미리보기, 두 번 누르거나 '선택한 테마 적용'을 눌러야 적용됩니다. 굵은 카드가 현재 적용된 테마입니다."}},
+    {"qt.themeCardFontTip", {"%1 · 字体 %2", "%1 · 字體 %2", "%1 · Font %2", "%1 · フォント %2", "%1 · 글꼴 %2"}},
+    {"qt.proThemeExportCancelled", {"导出已取消：已写出 %1/%2 页 .proTheme。", "匯出已取消：已寫出 %1/%2 頁 .proTheme。", "Export cancelled: %1/%2 .proTheme pages written.", "書き出しを取消しました：%1/%2 ページの .proTheme を書き出し済み。", "내보내기를 취소했습니다: .proTheme %1/%2페이지 작성됨."}},
+    {"qt.aiProviderLabel", {"AI 提供方 / 模型（无密钥自动降级机翻）", "AI 提供方 / 模型（無金鑰自動降級機翻）", "AI provider / model (falls back to machine translation without a key)", "AI プロバイダー / モデル（キーなしでは機械翻訳に自動切替）", "AI 제공자 / 모델(키 없으면 기계 번역으로 자동 전환)"}},
+    {"qt.aiEndpointPh", {"默认端点（留空用提供方默认，可改）", "預設端點（留空用提供方預設，可改）", "Default endpoint (empty = provider default; editable)", "既定エンドポイント（空欄=プロバイダー既定、変更可）", "기본 엔드포인트(비우면 제공자 기본값, 수정 가능)"}},
+    {"qt.textColorSwatchTip", {"文字颜色（点选色块选色）", "文字顏色（點選色塊選色）", "Text color (click the swatch to pick)", "文字色（色見本をクリックして選択）", "글자 색상(색상 견본을 눌러 선택)"}},
+    // ---- 批4-B shell/settings/services/文件对话框五语 ----
+    {"qt.busyWaitClose", {"已有操作正在进行，请等它完成后再关闭窗口。", "已有操作正在進行，請等它完成後再關閉視窗。", "An operation is running; close the window after it finishes.", "操作が実行中です。完了後にウィンドウを閉じてください。", "작업이 진행 중입니다. 끝난 뒤 창을 닫으세요."}},
+    {"qt.draftRestoreTitle", {"恢复未保存草稿", "恢復未儲存草稿", "Restore unsaved draft", "未保存の下書きを復元", "저장 안 된 초안 복원"}},
+    {"qt.draftRestoreAsk", {"发现上次未正常关闭时留下的草稿%1%2，要恢复吗？选「否」将删除这份草稿。", "發現上次未正常關閉時留下的草稿%1%2，要恢復嗎？選「否」將刪除這份草稿。", "Found a draft left from the last abnormal exit%1%2. Restore it? Choosing No deletes the draft.", "前回の異常終了で残った下書きが見つかりました%1%2。復元しますか？「いいえ」で下書きを削除します。", "지난 비정상 종료 때 남은 초안을 찾았습니다%1%2. 복원할까요? '아니요'를 고르면 초안을 삭제합니다."}},
+    {"qt.draftSavedAt", {"（保存于 %1）", "（儲存於 %1）", " (saved %1)", "（%1 に保存）", "(%1에 저장됨)"}},
+    {"qt.draftDeleted", {"已删除未保存草稿。", "已刪除未儲存草稿。", "Unsaved draft deleted.", "未保存の下書きを削除しました。", "저장 안 된 초안을 삭제했습니다."}},
+    {"qt.draftRestored", {"已恢复未保存草稿（%1）%2。", "已恢復未儲存草稿（%1）%2。", "Unsaved draft restored (%1)%2.", "未保存の下書きを復元しました（%1）%2。", "저장 안 된 초안을 복원했습니다(%1)%2."}},
+    {"qt.draftRestoredCheck", {"，请检查歌词后重新分页", "，請檢查歌詞後重新分頁", "; check the lyrics and paginate again", "。歌詞を確認して再度ページ分割してください", ". 가사를 확인하고 다시 페이지를 나누세요"}},
+    {"qt.printingPdf", {"正在打印到 PDF…", "正在列印到 PDF…", "Printing to PDF…", "PDFへ印刷中…", "PDF로 인쇄 중…"}},
+    {"qt.printedPdf", {"已打印到 PDF：%1", "已列印到 PDF：%1", "Printed to PDF: %1", "PDFへ印刷しました：%1", "PDF로 인쇄했습니다: %1"}},
+    {"qt.printPdfFailed", {"打印到 PDF 失败：%1", "列印到 PDF 失敗：%1", "Failed to print to PDF: %1", "PDF印刷に失敗しました：%1", "PDF 인쇄에 실패했습니다: %1"}},
+    {"qt.printLyricsTitle", {"打印歌词", "列印歌詞", "Print lyrics", "歌詞を印刷", "가사 인쇄"}},
+    {"qt.sentToPrinter", {"已发送到打印机。", "已傳送到印表機。", "Sent to the printer.", "プリンターへ送信しました。", "프린터로 보냈습니다."}},
+    {"qt.secretMigrateFailed", {"以下密钥未能迁移到安全存储，原文件已保留未改动：%1。请检查系统钥匙串/DPAPI 后重启再试。", "以下金鑰未能遷移到安全儲存，原檔案已保留未改動：%1。請檢查系統鑰匙圈/DPAPI 後重啟再試。", "These keys could not be migrated to secure storage; the original file is kept unchanged: %1. Check the system keychain/DPAPI, restart and retry.", "次のキーを安全な保管先へ移行できず、元ファイルは変更せず保持しています：%1。システムキーチェーン/DPAPIを確認し、再起動して再試行してください。", "다음 키를 보안 저장소로 옮기지 못해 원본 파일을 그대로 유지했습니다: %1. 시스템 키체인/DPAPI를 확인하고 다시 시작해 시도하세요."}},
+    {"qt.musixmatchKeyName", {"Musixmatch 密钥", "Musixmatch 金鑰", "Musixmatch key", "Musixmatch キー", "Musixmatch 키"}},
+    {"qt.librarySaveFailed", {"歌库保存失败（library.json 写不进去），请检查磁盘空间与目录权限。", "歌庫儲存失敗（library.json 寫不進去），請檢查磁碟空間與目錄權限。", "Failed to save the library (cannot write library.json). Check disk space and folder permissions.", "ライブラリ保存に失敗しました（library.json に書けません）。ディスク容量とフォルダ権限を確認してください。", "라이브러리 저장에 실패했습니다(library.json에 쓸 수 없음). 디스크 공간과 폴더 권한을 확인하세요."}},
+    {"qt.templatesSaveFailed", {"样式模板保存失败（templates.json 写不进去），请检查磁盘空间与目录权限。", "樣式範本儲存失敗（templates.json 寫不進去），請檢查磁碟空間與目錄權限。", "Failed to save style templates (cannot write templates.json). Check disk space and folder permissions.", "スタイルテンプレート保存に失敗しました（templates.json に書けません）。ディスク容量とフォルダ権限を確認してください。", "스타일 템플릿 저장에 실패했습니다(templates.json에 쓸 수 없음). 디스크 공간과 폴더 권한을 확인하세요."}},
+    {"qt.libraryCorruptBackedUp", {"歌库文件已损坏，无法载入；原文件已备份保留为 %1，当前歌库为空（新保存不会动备份文件）。", "歌庫檔案已損壞，無法載入；原檔案已備份保留為 %1，目前歌庫為空（新儲存不會動備份檔案）。", "The library file is corrupt and cannot load; the original was backed up as %1 and the library is currently empty (new saves will not touch the backup).", "ライブラリファイルが破損して読み込めません。元ファイルは %1 にバックアップ済みで、ライブラリは現在空です（新規保存でバックアップは触りません）。", "라이브러리 파일이 손상돼 불러올 수 없습니다. 원본은 %1로 백업됐고 라이브러리는 현재 비어 있습니다(새 저장이 백업을 건드리지 않음)."}},
+    {"qt.libraryCorruptNoBackup", {"歌库文件已损坏且备份失败（%1）；为防覆盖销毁，已暂停歌库自动保存，请先手工复制该文件再处理。", "歌庫檔案已損壞且備份失敗（%1）；為防覆寫銷毀，已暫停歌庫自動儲存，請先手工複製該檔案再處理。", "The library file is corrupt and backup failed (%1). To prevent destructive overwrite, library autosave is paused; copy the file manually first.", "ライブラリファイルが破損し、バックアップにも失敗しました（%1）。上書き破壊防止のため自動保存を停止しています。まず手作業でファイルをコピーしてください。", "라이브러리 파일이 손상됐고 백업도 실패했습니다(%1). 덮어쓰기 파괴를 막기 위해 자동 저장을 멈췄습니다. 먼저 파일을 직접 복사하세요."}},
+    {"qt.templatesCorruptBackedUp", {"样式模板文件已损坏，无法载入；原文件已备份保留为 %1，当前模板为空（新保存不会动备份文件）。", "樣式範本檔案已損壞，無法載入；原檔案已備份保留為 %1，目前範本為空（新儲存不會動備份檔案）。", "The style-template file is corrupt and cannot load; the original was backed up as %1 and templates are currently empty (new saves will not touch the backup).", "スタイルテンプレートファイルが破損して読み込めません。元ファイルは %1 にバックアップ済みで、テンプレートは現在空です（新規保存でバックアップは触りません）。", "스타일 템플릿 파일이 손상돼 불러올 수 없습니다. 원본은 %1로 백업됐고 템플릿은 현재 비어 있습니다(새 저장이 백업을 건드리지 않음)."}},
+    {"qt.templatesCorruptNoBackup", {"样式模板文件已损坏且备份失败（%1）；为防覆盖销毁，已暂停模板自动保存，请先手工复制该文件再处理。", "樣式範本檔案已損壞且備份失敗（%1）；為防覆寫銷毀，已暫停範本自動儲存，請先手工複製該檔案再處理。", "The style-template file is corrupt and backup failed (%1). To prevent destructive overwrite, template autosave is paused; copy the file manually first.", "スタイルテンプレートファイルが破損し、バックアップにも失敗しました（%1）。上書き破壊防止のため自動保存を停止しています。まず手作業でファイルをコピーしてください。", "스타일 템플릿 파일이 손상됐고 백업도 실패했습니다(%1). 덮어쓰기 파괴를 막기 위해 자동 저장을 멈췄습니다. 먼저 파일을 직접 복사하세요."}},
+    {"qt.feedbackSubmittedId", {"反馈已提交，编号 %1（TG 推送与 Issues 镜像由服务端触发）。", "回饋已提交，編號 %1（TG 推送與 Issues 鏡像由服務端觸發）。", "Feedback submitted, ID %1 (TG push and Issues mirror are triggered by the server).", "フィードバックを送信しました。番号 %1（TG通知とIssuesミラーはサーバー側で実行）。", "의견을 제출했습니다. 번호 %1(TG 푸시와 Issues 미러는 서버에서 실행)."}},
+    {"qt.feedbackFallbackIssues", {"反馈服务未通，改打开 Issues 预填页…", "回饋服務未通，改開啟 Issues 預填頁…", "Feedback service unreachable; opening the prefilled Issues page instead…", "フィードバックサービスに接続できないため、入力済みIssuesページを開きます…", "의견 서비스에 연결되지 않아 미리 채워진 Issues 페이지를 엽니다…"}},
+    {"qt.updateRouteBackupTag", {"（备用线路）", "（備用線路）", " (backup route)", "（予備回線）", "(예비 회선)"}},
+    {"qt.dlgImportProTitle", {"导入 ProPresenter 文件", "匯入 ProPresenter 檔案", "Import ProPresenter file", "ProPresenter ファイルを読み込み", "ProPresenter 파일 가져오기"}},
+    {"qt.dlgImportThemeTitle", {"导入主题样式", "匯入主題樣式", "Import theme style", "テーマスタイルを読み込み", "테마 스타일 가져오기"}},
+    {"qt.dlgExportProbundleTitle", {"导出 .probundle", "匯出 .probundle", "Export .probundle", ".probundle を書き出し", ".probundle 내보내기"}},
+    {"qt.dlgChooseBgVideo", {"选择背景视频", "選擇背景影片", "Choose background video", "背景動画を選択", "배경 동영상 선택"}},
+    {"qt.dlgChooseUpdateFolder", {"选择更新包保存文件夹", "選擇更新包儲存資料夾", "Choose folder to save the update package", "アップデート保存フォルダを選択", "업데이트 패키지 저장 폴더 선택"}},
+    // ---- 批4-B 搜索/翻译 client 五语模板 ----
+    {"qt.srcOk", {"%1 已回 %2 条", "%1 已回 %2 條", "%1 returned %2 results", "%1 から %2 件", "%1에서 %2건 반환"}},
+    {"qt.srcEmpty", {"%1 无结果", "%1 無結果", "%1: no results", "%1：結果なし", "%1: 결과 없음"}},
+    {"qt.srcTimeout", {"%1 超时，已跳过", "%1 逾時，已跳過", "%1 timed out, skipped", "%1 タイムアウト、スキップ", "%1 시간 초과, 건너뜀"}},
+    {"qt.srcCaptcha", {"%1 受限（验证码/人机验证），已跳过", "%1 受限（驗證碼/人機驗證），已跳過", "%1 restricted (captcha/human check), skipped", "%1 制限あり（認証コード/人間確認）、スキップ", "%1 제한됨(캡차/사람 확인), 건너뜀"}},
+    {"qt.srcRestricted", {"%1 受限，已跳过", "%1 受限，已跳過", "%1 restricted, skipped", "%1 制限あり、スキップ", "%1 제한됨, 건너뜀"}},
+    {"qt.srcHttp", {"%1 失败（HTTP %2），已跳过", "%1 失敗（HTTP %2），已跳過", "%1 failed (HTTP %2), skipped", "%1 失敗（HTTP %2）、スキップ", "%1 실패(HTTP %2), 건너뜀"}},
+    {"qt.srcNetwork", {"%1 网络不通，已跳过", "%1 網路不通，已跳過", "%1 network unreachable, skipped", "%1 ネットワーク不通、スキップ", "%1 네트워크 연결 안 됨, 건너뜀"}},
+    {"qt.srcParseEmpty", {"%1 页面打开了但解析不出歌词正文", "%1 頁面開啟了但解析不出歌詞正文", "%1 page opened but no lyric body could be parsed", "%1 ページは開けたが歌詞本文を解析できません", "%1 페이지는 열렸지만 가사 본문을 해석할 수 없음"}},
+    {"qt.srcCancelled", {"%1 已取消", "%1 已取消", "%1 cancelled", "%1 キャンセル済み", "%1 취소됨"}},
+    {"qt.srcSkipped", {"%1 未查询", "%1 未查詢", "%1 not queried", "%1 未照会", "%1 조회 안 함"}},
+    {"qt.srcFailed", {"%1 失败，已跳过", "%1 失敗，已跳過", "%1 failed, skipped", "%1 失敗、スキップ", "%1 실패, 건너뜀"}},
+    {"qt.webSearchSource", {"网页搜索 · %1", "網頁搜尋 · %1", "Web search · %1", "ウェブ検索 · %1", "웹 검색 · %1"}},
+    {"qt.webSearchSourceBackup", {"网页搜索 · %1（备用线路）", "網頁搜尋 · %1（備用線路）", "Web search · %1 (backup route)", "ウェブ検索 · %1（予備回線）", "웹 검색 · %1(예비 회선)"}},
+    {"qt.lrclibSource", {"LRCLIB 歌词库", "LRCLIB 歌詞庫", "LRCLIB lyric library", "LRCLIB 歌詞ライブラリ", "LRCLIB 가사 라이브러리"}},
+    {"qt.lrclibSourceBackup", {"LRCLIB 歌词库 · 备用线路", "LRCLIB 歌詞庫 · 備用線路", "LRCLIB lyric library · backup route", "LRCLIB 歌詞ライブラリ · 予備回線", "LRCLIB 가사 라이브러리 · 예비 회선"}},
+    {"qt.centralSourceName", {"中央共享歌库", "中央共享歌庫", "Central shared library", "中央共有ライブラリ", "중앙 공유 라이브러리"}},
+    {"qt.routeDirectTag", {"（直连）", "（直連）", " (direct)", "（直接）", "(직접)"}},
+    {"qt.filteredJunkSuffix", {"，已过滤垃圾/不相关 %1 条", "，已過濾垃圾/不相關 %1 條", ", filtered %1 junk/irrelevant results", "、ゴミ/無関係 %1 件を除外", ", 쓰레기/무관 %1건 필터링"}},
+    {"qt.searchResultTitle", {"搜索结果", "搜尋結果", "Search result", "検索結果", "검색 결과"}},
+    {"qt.detailNoTitleArtist", {"无歌名/歌手", "無歌名/歌手", "no title/artist", "曲名/歌手なし", "제목/가수 없음"}},
+    {"qt.detailNoTitle", {"无歌名", "無歌名", "no title", "曲名なし", "제목 없음"}},
+    {"qt.detailNotConfigured", {"未配置该来源", "未設定該來源", "source not configured", "このソース未設定", "이 출처가 설정되지 않음"}},
+    {"qt.detailBackupTimeout", {"备用线路超时", "備用線路逾時", "backup route timed out", "予備回線タイムアウト", "예비 회선 시간 초과"}},
+    {"qt.detailBackupHttp", {"备用线路HTTP %1", "備用線路HTTP %1", "backup route HTTP %1", "予備回線 HTTP %1", "예비 회선 HTTP %1"}},
+    {"qt.detailBackupNetwork", {"备用线路网络不通", "備用線路網路不通", "backup route network unreachable", "予備回線ネットワーク不通", "예비 회선 네트워크 연결 안 됨"}},
+    {"qt.detailRateLimitedNext", {"限流/验证码，下一步靠其它来源", "限流/驗證碼，下一步靠其它來源", "rate-limited/captcha; next step relies on other sources", "制限/認証コード。次は他のソースに頼ります", "속도 제한/캡차, 다음은 다른 출처에 의존"}},
+    {"qt.detailNextOtherSources", {"下一步靠其它来源", "下一步靠其它來源", "next step relies on other sources", "次は他のソースに頼ります", "다음은 다른 출처에 의존"}},
+    {"qt.detailTitleMismatchFiltered", {"回来的歌名对不上，已过滤", "回來的歌名對不上，已過濾", "returned titles did not match; filtered out", "返った曲名が合わず除外しました", "반환된 제목이 맞지 않아 필터링됨"}},
+    {"qt.detailNoSongOrBody", {"该库无此歌或无正文", "該庫無此歌或無正文", "not in this library or no body", "このライブラリに無いか本文なし", "이 라이브러리에 없거나 본문 없음"}},
+    {"qt.detailNoSong", {"该库无此歌", "該庫無此歌", "not in this library", "このライブラリにありません", "이 라이브러리에 없음"}},
+    {"qt.detailKeyRejected", {"密钥被拒绝，检查设置里的密钥", "金鑰被拒絕，檢查設定裡的金鑰", "key rejected; check the key in settings", "キーが拒否されました。設定のキーを確認してください", "키가 거부됐습니다. 설정의 키를 확인하세요"}},
+    {"qt.detailNoKeySet", {"未设置密钥，在设置里填后才查", "未設定金鑰，在設定裡填後才查", "no key set; fill it in settings to query", "キー未設定。設定で入力後に照会します", "키가 설정되지 않음. 설정에서 입력한 뒤 조회"}},
+    {"qt.detailMoreBodyFailed", {"另有 %1 首取正文失败", "另有 %1 首取正文失敗", "%1 more songs failed to fetch body", "他に %1 曲の本文取得に失敗", "다른 %1곡 본문 가져오기 실패"}},
+    {"qt.detailBodyFailedCount", {"%1 首取正文失败", "%1 首取正文失敗", "%1 songs failed to fetch body", "%1 曲の本文取得に失敗", "%1곡 본문 가져오기 실패"}},
+    {"qt.detailCentralNoSong", {"中央库无此歌", "中央庫無此歌", "not in the central library", "中央ライブラリにありません", "중앙 라이브러리에 없음"}},
+    {"qt.errBackupUnparsable", {"备用线路响应无法解析", "備用線路回應無法解析", "Backup-route response could not be parsed", "予備回線の応答を解析できません", "예비 회선 응답을 해석할 수 없음"}},
+    {"qt.errEngineRestricted", {"引擎受限（验证码/限流）", "引擎受限（驗證碼/限流）", "Engine restricted (captcha/rate limit)", "エンジン制限あり（認証コード/制限）", "엔진 제한됨(캡차/속도 제한)"}},
+    {"qt.errBackupEngineUnconfirmed", {"备用线路未确认该引擎可用", "備用線路未確認該引擎可用", "Backup route did not confirm this engine is usable", "予備回線でこのエンジンの利用可否を確認できません", "예비 회선이 이 엔진 사용 가능 여부를 확인하지 못함"}},
+    {"qt.errBackupMissingEngine", {"备用线路响应缺少该引擎结果", "備用線路回應缺少該引擎結果", "Backup-route response lacks this engine's results", "予備回線の応答にこのエンジンの結果がありません", "예비 회선 응답에 이 엔진 결과가 없음"}},
+    {"qt.errTimeout", {"请求超时", "請求逾時", "Request timed out", "リクエストタイムアウト", "요청 시간 초과"}},
+    {"qt.errNetworkDown", {"网络不通", "網路不通", "Network unreachable", "ネットワーク不通", "네트워크 연결 안 됨"}},
+    {"qt.errBackupRequestFailed", {"备用线路请求失败", "備用線路請求失敗", "Backup-route request failed", "予備回線リクエスト失敗", "예비 회선 요청 실패"}},
+    {"qt.errRequestFailedStatus", {"请求失败（状态码 %1）", "請求失敗（狀態碼 %1）", "Request failed (status %1)", "リクエスト失敗（ステータス %1）", "요청 실패(상태 코드 %1)"}},
+    {"qt.errUnknownEngine", {"未知搜索引擎", "未知搜尋引擎", "Unknown search engine", "不明な検索エンジン", "알 수 없는 검색 엔진"}},
+    {"qt.errSearchRouteUnconfigured", {"搜索线路未配置", "搜尋線路未設定", "Search route not configured", "検索回線未設定", "검색 회선이 설정되지 않음"}},
+    {"qt.errCancelledShort", {"已取消", "已取消", "Cancelled", "キャンセル済み", "취소됨"}},
+    {"qt.errBackupAliveNoLinksDirectEmpty", {"备用线路确认该引擎可达，但未返回结果链接，直连重试仍无结果", "備用線路確認該引擎可達，但未回傳結果連結，直連重試仍無結果", "Backup route confirmed the engine is reachable but returned no result links; direct retry still found nothing", "予備回線でエンジン到達を確認しましたが結果リンクが無く、直接再試行でも結果なし", "예비 회선이 엔진 도달을 확인했지만 결과 링크가 없고, 직접 재시도해도 결과 없음"}},
+    {"qt.errBackupAliveNoLinksDirectDown", {"备用线路确认该引擎可达，但未返回结果链接，直连重试仍不通", "備用線路確認該引擎可達，但未回傳結果連結，直連重試仍不通", "Backup route confirmed the engine is reachable but returned no result links; direct retry still unreachable", "予備回線でエンジン到達を確認しましたが結果リンクが無く、直接再試行も不通", "예비 회선이 엔진 도달을 확인했지만 결과 링크가 없고, 직접 재시도도 연결 안 됨"}},
+    {"qt.whyJunk", {"垃圾结果（词典/百科/合集等）", "垃圾結果（詞典/百科/合集等）", "Junk result (dictionary/encyclopedia/collection etc.)", "ゴミ結果（辞書/百科/まとめ等）", "쓰레기 결과(사전/백과/모음 등)"}},
+    {"qt.whyArtistOnly", {"歌手相符但歌名对不上", "歌手相符但歌名對不上", "Artist matches but title does not", "歌手は合うが曲名が合いません", "가수는 맞지만 제목이 맞지 않음"}},
+    {"qt.whyTitleMismatch", {"标题与歌名/歌手对不上", "標題與歌名/歌手對不上", "Title does not match the song/artist", "タイトルが曲名/歌手と合いません", "제목이 곡/가수와 맞지 않음"}},
+    {"qt.fetchCancelled", {"已取消抓取正文。", "已取消抓取正文。", "Body fetch cancelled.", "本文取得をキャンセルしました。", "본문 가져오기를 취소했습니다."}},
+    {"qt.fetchRestricted", {"来源受限，不能直接抓取正文；请点「查看来源」打开后复制回来。", "來源受限，不能直接抓取正文；請點「查看來源」開啟後複製回來。", "Source is restricted; body cannot be fetched directly. Use View source, open it and copy back.", "ソース制限のため本文を直接取得できません。「ソースを見る」で開いてコピーしてください。", "출처가 제한돼 본문을 직접 가져올 수 없습니다. '출처 보기'로 열어 복사해 오세요."}},
+    {"qt.fetchNoLink", {"候选没有可抓取的链接。", "候選沒有可抓取的連結。", "Candidate has no fetchable link.", "候補に取得可能なリンクがありません。", "후보에 가져올 링크가 없습니다."}},
+    {"qt.fetchNoBodyParsed", {"解析不出歌词正文", "解析不出歌詞正文", "Could not parse the lyric body", "歌詞本文を解析できません", "가사 본문을 해석할 수 없음"}},
+    {"qt.kindTimeout", {"超时", "逾時", "timed out", "タイムアウト", "시간 초과"}},
+    {"qt.kindCaptcha", {"验证码/人机验证拦截", "驗證碼/人機驗證攔截", "blocked by captcha/human check", "認証コード/人間確認でブロック", "캡차/사람 확인에 차단됨"}},
+    {"qt.kindLoginWall", {"需要登录", "需要登入", "login required", "ログインが必要", "로그인 필요"}},
+    {"qt.detailDirectHttpRefused", {"直连：HTTP %1（明确拒绝，不走备用线路）", "直連：HTTP %1（明確拒絕，不走備用線路）", "Direct: HTTP %1 (explicit refusal; backup route not used)", "直接：HTTP %1（明確な拒否、予備回線は使わない）", "직접: HTTP %1(명시적 거부, 예비 회선 사용 안 함)"}},
+    {"qt.fetchNeedsLoginHttp", {"来源需要登录（HTTP %1）。可点「登录后抓取」在系统浏览器登录后粘贴会话重试。", "來源需要登入（HTTP %1）。可點「登入後抓取」在系統瀏覽器登入後貼上工作階段重試。", "Source requires login (HTTP %1). Use Fetch after login: sign in in the system browser, then paste the session and retry.", "ソースはログインが必要です（HTTP %1）。「ログイン後に取得」でシステムブラウザにログインし、セッションを貼って再試行できます。", "출처에 로그인이 필요합니다(HTTP %1). '로그인 후 가져오기'로 시스템 브라우저에서 로그인한 뒤 세션을 붙여넣어 재시도하세요."}},
+    {"qt.fetchRefusedHttp", {"来源拒绝访问（HTTP %1），可能需要登录；请打开来源页复制歌词。", "來源拒絕存取（HTTP %1），可能需要登入；請開啟來源頁複製歌詞。", "Source refused access (HTTP %1); login may be required. Open the source page and copy the lyrics.", "ソースがアクセスを拒否しました（HTTP %1）。ログインが必要かもしれません。ソースページを開いて歌詞をコピーしてください。", "출처가 접근을 거부했습니다(HTTP %1). 로그인이 필요할 수 있습니다. 출처 페이지를 열어 가사를 복사하세요."}},
+    {"qt.detailDirectBackupCancelled", {"直连：%1；备用线路：已取消", "直連：%1；備用線路：已取消", "Direct: %1; backup route: cancelled", "直接：%1；予備回線：キャンセル済み", "직접: %1; 예비 회선: 취소됨"}},
+    {"qt.detailDirectBackupHttpRefused", {"直连：%1；备用线路：HTTP %2（明确拒绝）", "直連：%1；備用線路：HTTP %2（明確拒絕）", "Direct: %1; backup route: HTTP %2 (explicit refusal)", "直接：%1；予備回線：HTTP %2（明確な拒否）", "직접: %1; 예비 회선: HTTP %2(명시적 거부)"}},
+    {"qt.fetchBackupRefusedHttp", {"备用线路拒绝访问（HTTP %1）。", "備用線路拒絕存取（HTTP %1）。", "Backup route refused access (HTTP %1).", "予備回線がアクセスを拒否しました（HTTP %1）。", "예비 회선이 접근을 거부했습니다(HTTP %1)."}},
+    {"qt.detailDirectKind", {"直连：%1", "直連：%1", "Direct: %1", "直接：%1", "직접: %1"}},
+    {"qt.detailBackupKind", {"备用线路：%1", "備用線路：%1", "Backup route: %1", "予備回線：%1", "예비 회선: %1"}},
+    {"qt.detailBackupUnavailable", {"备用线路不可用", "備用線路不可用", "backup route unavailable", "予備回線利用不可", "예비 회선 사용 불가"}},
+    {"qt.fetchBothTriedNeedsLogin", {"直连与备用线路都已试过仍抓不到正文，这个来源需要登录。可点「登录后抓取」。", "直連與備用線路都已試過仍抓不到正文，這個來源需要登入。可點「登入後抓取」。", "Direct and backup routes were both tried and still no body; this source requires login. Use Fetch after login.", "直接と予備回線の両方を試しても本文が取れません。このソースはログインが必要です。「ログイン後に取得」を使ってください。", "직접과 예비 회선을 모두 시도해도 본문을 가져오지 못했습니다. 이 출처는 로그인이 필요합니다. '로그인 후 가져오기'를 사용하세요."}},
+    {"qt.fetchBodyFailedDetail", {"正文没抓到（%1）。点「查看来源」打开，复制回来粘到下方框里编辑生成预览。", "正文沒抓到（%1）。點「查看來源」開啟，複製回來貼到下方框裡編輯生成預覽。", "Body not fetched (%1). Use View source, copy it back into the box below, edit and generate the preview.", "本文を取得できませんでした（%1）。「ソースを見る」で開き、下の欄にコピーして編集しプレビューを生成してください。", "본문을 가져오지 못했습니다(%1). '출처 보기'로 열어 아래 상자에 복사한 뒤 편집해 미리보기를 만드세요."}},
+    {"qt.trNoText", {"没有可翻译的文本。", "沒有可翻譯的文字。", "No text to translate.", "翻訳するテキストがありません。", "번역할 텍스트가 없습니다."}},
+    {"qt.trNoTarget", {"未指定目标语言，翻译未进行。", "未指定目標語言，翻譯未進行。", "No target language specified; translation not done.", "対象言語未指定のため翻訳しませんでした。", "대상 언어가 지정되지 않아 번역을 하지 않았습니다."}},
+    {"qt.trNoKeySkipped", {"翻译密钥未配置，已跳过翻译；请在设置中填写密钥，或改用本地方式。预览和导出仍是原文。", "翻譯金鑰未設定，已跳過翻譯；請在設定中填寫金鑰，或改用本機方式。預覽和匯出仍是原文。", "Translation key not configured; translation skipped. Fill in the key in settings or use a local method. Preview and export remain the original text.", "翻訳キー未設定のため翻訳をスキップしました。設定でキーを入力するかローカル方式を使ってください。プレビューと書き出しは原文のままです。", "번역 키가 설정되지 않아 번역을 건너뛰었습니다. 설정에서 키를 입력하거나 로컬 방식을 사용하세요. 미리보기와 내보내기는 원문 그대로입니다."}},
+    {"qt.trLegDirect", {"无密钥机翻直连", "無金鑰機翻直連", "Keyless machine translation, direct", "キーなし機械翻訳・直接", "키 없는 기계 번역 직접"}},
+    {"qt.trLegBackup", {"无密钥机翻兜底", "無金鑰機翻兜底", "Keyless machine translation, backup", "キーなし機械翻訳・予備", "키 없는 기계 번역 예비"}},
+    {"qt.trKeyInvalid", {"翻译密钥无效或无权限（HTTP %1），请检查对应提供方的密钥；已按规则不改走备用线路，预览和导出仍是原文。", "翻譯金鑰無效或無權限（HTTP %1），請檢查對應提供方的金鑰；已按規則不改走備用線路，預覽和匯出仍是原文。", "Translation key invalid or unauthorized (HTTP %1). Check the provider key; per rules the backup route is not used, and preview/export remain the original text.", "翻訳キーが無効か権限がありません（HTTP %1）。提供元のキーを確認してください。規則により予備回線は使わず、プレビューと書き出しは原文のままです。", "번역 키가 유효하지 않거나 권한이 없습니다(HTTP %1). 제공자 키를 확인하세요. 규칙상 예비 회선으로 바꾸지 않으며 미리보기와 내보내기는 원문 그대로입니다."}},
+    {"qt.trServerHttp", {"服务端返回 HTTP %1", "服務端回傳 HTTP %1", "Server returned HTTP %1", "サーバーが HTTP %1 を返しました", "서버가 HTTP %1을 반환했습니다"}},
+    {"qt.trNetworkFailed", {"网络连接失败", "網路連線失敗", "Network connection failed", "ネットワーク接続失敗", "네트워크 연결 실패"}},
+    {"qt.trBothFailed", {"翻译失败：直连与备用线路均未成功（%1），请检查网络后再试；预览和导出仍是原文。", "翻譯失敗：直連與備用線路均未成功（%1），請檢查網路後再試；預覽和匯出仍是原文。", "Translation failed: direct and backup routes both failed (%1). Check the network and retry; preview and export remain the original text.", "翻訳失敗：直接と予備回線の両方が失敗しました（%1）。ネットワークを確認して再試行してください。プレビューと書き出しは原文のままです。", "번역 실패: 직접과 예비 회선이 모두 실패했습니다(%1). 네트워크를 확인하고 다시 시도하세요. 미리보기와 내보내기는 원문 그대로입니다."}},
+    {"qt.trFailedNoBackup", {"翻译失败：%1，且未配置备用线路，请检查网络后再试；预览和导出仍是原文。", "翻譯失敗：%1，且未設定備用線路，請檢查網路後再試；預覽和匯出仍是原文。", "Translation failed: %1, and no backup route is configured. Check the network and retry; preview and export remain the original text.", "翻訳失敗：%1。予備回線も未設定です。ネットワークを確認して再試行してください。プレビューと書き出しは原文のままです。", "번역 실패: %1. 예비 회선도 설정되지 않았습니다. 네트워크를 확인하고 다시 시도하세요. 미리보기와 내보내기는 원문 그대로입니다."}},
+    {"qt.trRejectedHttp", {"翻译接口拒绝请求（HTTP %1），已跳过翻译；预览和导出仍是原文。", "翻譯介面拒絕請求（HTTP %1），已跳過翻譯；預覽和匯出仍是原文。", "Translation API rejected the request (HTTP %1); translation skipped. Preview and export remain the original text.", "翻訳APIがリクエストを拒否しました（HTTP %1）。翻訳をスキップし、プレビューと書き出しは原文のままです。", "번역 API가 요청을 거부했습니다(HTTP %1). 번역을 건너뛰었고 미리보기와 내보내기는 원문 그대로입니다."}},
+    {"qt.trRejectedStatus", {"翻译接口拒绝请求（状态 %1），已跳过翻译；预览和导出仍是原文。", "翻譯介面拒絕請求（狀態 %1），已跳過翻譯；預覽和匯出仍是原文。", "Translation API rejected the request (status %1); translation skipped. Preview and export remain the original text.", "翻訳APIがリクエストを拒否しました（ステータス %1）。翻訳をスキップし、プレビューと書き出しは原文のままです。", "번역 API가 요청을 거부했습니다(상태 %1). 번역을 건너뛰었고 미리보기와 내보내기는 원문 그대로입니다."}},
+    {"qt.trEmptyOrUnparsable", {"翻译结果为空或无法解析，已跳过翻译；预览和导出仍是原文。", "翻譯結果為空或無法解析，已跳過翻譯；預覽和匯出仍是原文。", "Translation result was empty or unparsable; translation skipped. Preview and export remain the original text.", "翻訳結果が空か解析できないため翻訳をスキップしました。プレビューと書き出しは原文のままです。", "번역 결과가 비어 있거나 해석할 수 없어 번역을 건너뛰었습니다. 미리보기와 내보내기는 원문 그대로입니다."}},
+    {"qt.trUnparsable", {"翻译结果无法解析，已跳过翻译；预览和导出仍是原文。", "翻譯結果無法解析，已跳過翻譯；預覽和匯出仍是原文。", "Translation result could not be parsed; translation skipped. Preview and export remain the original text.", "翻訳結果を解析できないため翻訳をスキップしました。プレビューと書き出しは原文のままです。", "번역 결과를 해석할 수 없어 번역을 건너뛰었습니다. 미리보기와 내보내기는 원문 그대로입니다."}},
+    {"qt.trEmpty", {"翻译结果为空，已跳过翻译；预览和导出仍是原文。", "翻譯結果為空，已跳過翻譯；預覽和匯出仍是原文。", "Translation result was empty; translation skipped. Preview and export remain the original text.", "翻訳結果が空のため翻訳をスキップしました。プレビューと書き出しは原文のままです。", "번역 결과가 비어 있어 번역을 건너뛰었습니다. 미리보기와 내보내기는 원문 그대로입니다."}},
+    // ---- 批4-B 反馈回执片段 ----
+    {"qt.feedbackPendingSuffix", {" · 待提交（浏览器确认后生效）", " · 待提交（瀏覽器確認後生效）", " · pending (takes effect after browser confirmation)", " · 未送信（ブラウザ確認後に有効）", " · 제출 대기(브라우저 확인 후 적용)"}},
+    {"qt.feedbackIdInfix", {" · 编号 ", " · 編號 ", " · ID ", " · 番号 ", " · 번호 "}},
+    // ---- 批4-B splitHint ----
+    {"qt.splitHint", {"整行装页不拆行；原文+拼音+译文整块入画布，放不下自动缩字号。分页结果在「分页预览」页所见即所得查看。", "整行裝頁不拆行；原文+拼音+譯文整塊入畫布，放不下自動縮字號。分頁結果在「分頁預覽」頁所見即所得查看。", "Whole lines are placed without splitting; original + pinyin + translation fit the canvas as one block, shrinking automatically if needed. See the result WYSIWYG on the Page preview page.", "行単位で配置し分割しません。原文+ピンイン+訳文を一塊でキャンバスに入れ、入らなければ自動縮小します。結果は「ページプレビュー」で確認できます。", "줄 단위로 배치하며 나누지 않습니다. 원문+병음+번역을 한 덩어리로 캔버스에 넣고, 안 들어가면 자동 축소합니다. 결과는 '페이지 미리보기'에서 확인하세요."}},
 };
 
 const Entry* findEntry(const QString& key) {
-  for (const auto& e : kEntries)
-    if (key == QLatin1String(e.key)) return &e;
-  return nullptr;
+  // 批4集成性能：888 条补充表哈希索引（retranslate 热点）。
+  static const QHash<QString, const Entry*> kIndex = [] {
+    QHash<QString, const Entry*> m;
+    for (const auto& e : kEntries) m.insert(QLatin1String(e.key), &e);
+    return m;
+  }();
+  return kIndex.value(key, nullptr);
 }
 QString renderTemplate(QString tpl, const QStringList& args) {
   for (int i = 0; i < args.size(); ++i)
@@ -431,11 +958,16 @@ int supplementCount() {
 bool has(const QString& key) { return findEntry(key) != nullptr; }
 
 namespace {
-// 补充表同样走回退链 请求语 -> en -> zh-CN（复刻 Electron uiT），
-// 空串视为缺译，不把空文案绑到控件上。
+// 补充表回退链同 core（批4-B G28）：zh-TW -> zh-CN -> en；
+// 其余请求语 -> en -> zh-CN。空串视为缺译，不把空文案绑到控件上。
 QString entryText(const Entry& e, lyriccore::UiLang lang) {
-  for (lyriccore::UiLang step :
-       {lang, lyriccore::UiLang::En, lyriccore::UiLang::ZhCN}) {
+  const lyriccore::UiLang chain[3] = {
+      lang,
+      lang == lyriccore::UiLang::ZhTW ? lyriccore::UiLang::ZhCN
+                                      : lyriccore::UiLang::En,
+      lang == lyriccore::UiLang::ZhTW ? lyriccore::UiLang::En
+                                      : lyriccore::UiLang::ZhCN};
+  for (lyriccore::UiLang step : chain) {
     const char* t = e.texts[static_cast<size_t>(step)];
     if (t && *t) return QString::fromUtf8(t);
   }
@@ -445,7 +977,7 @@ QString entryText(const Entry& e, lyriccore::UiLang lang) {
 
 QString text(const QString& key, lyriccore::UiLang lang) {
   // core 表优先（Electron 对齐文案），补充表兜底 Qt 独有文案；
-  // 两表内部回退链一致：请求语 -> en -> zh-CN -> key。
+  // 两表回退链一致（zh-TW 先 zh-CN，余先 en，见 entryText）。
   const std::string core = lyriccore::uiText(key.toStdString(), lang);
   if (core != key.toStdString()) return QString::fromUtf8(core);
   if (const Entry* e = findEntry(key)) {
@@ -455,34 +987,139 @@ QString text(const QString& key, lyriccore::UiLang lang) {
   return key;
 }
 
+namespace {
+QString dynamicDepth(const QString& zhText, lyriccore::UiLang lang,
+                     lyriccore::DynamicChannel channel, int depth);
+}  // namespace
 QString dynamic(const QString& zhText, lyriccore::UiLang lang,
                 lyriccore::DynamicChannel channel) {
+  return dynamicDepth(zhText, lang, channel, 0);
+}
+namespace {
+QString dynamicDepth(const QString& zhText, lyriccore::UiLang lang,
+                     lyriccore::DynamicChannel channel, int depth) {
   if (lang == lyriccore::UiLang::ZhCN || zhText.isEmpty()) return zhText;
   // 1) core 动态模板（FIXB2/TRILANG 336 条）优先，变量原样保留。
   const auto r = lyriccore::translateDynamic(
       zhText.toUtf8().toStdString(), lang, channel);
   if (r.hit) return QString::fromUtf8(r.text);
   // 2) 补充表 zh 模板匹配：%1/%2 占位转捕获组，整句锚定。
-  for (const auto& e : kEntries) {
-    const QString zh = QString::fromUtf8(e.texts[0]);
-    if (!zh.contains(QLatin1Char('%'))) {
-      if (zh == zhText) return entryText(e, lang);
+  // 批4集成性能：zh 原文/编译后正则/精确命中表进程内缓存
+  // （此前每次调用逐条 fromUtf8 + 现编译正则，切语言/状态行
+  // 重译热点）。匹配顺序与旧实现一致（表序首命中）。
+  struct DynItem {
+    const Entry* entry;
+    QString zh;                 // 精确项原文（模板项为空）
+    QRegularExpression re;      // 模板项编译正则（精确项无效）
+  };
+  static const std::vector<DynItem> kDyn = [] {
+    std::vector<DynItem> v;
+    for (const auto& e : kEntries) {
+      const QString zh = QString::fromUtf8(e.texts[0]);
+      if (!zh.contains(QLatin1Char('%'))) {
+        v.push_back({&e, zh, QRegularExpression()});
+        continue;
+      }
+      QString pattern = QRegularExpression::escape(zh);
+      pattern.replace(QStringLiteral("\\%1"), QStringLiteral("(.+)"));
+      pattern.replace(QStringLiteral("\\%2"), QStringLiteral("(.+)"));
+      pattern.replace(QStringLiteral("\\%3"), QStringLiteral("(.+)"));
+      pattern.replace(QStringLiteral("\\%4"), QStringLiteral("(.+)"));
+      pattern.replace(QStringLiteral("\\%5"), QStringLiteral("(.+)"));
+      v.push_back({&e, QString(),
+                   QRegularExpression(
+                       QStringLiteral("^") + pattern + QStringLiteral("$"),
+                       QRegularExpression::DotMatchesEverythingOption)});
+    }
+    return v;
+  }();
+  for (const DynItem& item : kDyn) {
+    const Entry& e = *item.entry;
+    if (!item.re.isValid()) {
+      if (item.zh == zhText) return entryText(e, lang);
       continue;
     }
-    QString pattern = QRegularExpression::escape(zh);
-    pattern.replace(QStringLiteral("\\%1"), QStringLiteral("(.+)"));
-    pattern.replace(QStringLiteral("\\%2"), QStringLiteral("(.+)"));
-    pattern.replace(QStringLiteral("\\%3"), QStringLiteral("(.+)"));
-    const QRegularExpression re(QStringLiteral("^") + pattern +
-                                QStringLiteral("$"),
-                                QRegularExpression::DotMatchesEverythingOption);
+    const QRegularExpression& re = item.re;
     const auto m = re.match(zhText);
     if (!m.hasMatch()) continue;
     QStringList args;
-    for (int i = 1; i <= m.lastCapturedIndex(); ++i) args << m.captured(i);
+    for (int i = 1; i <= m.lastCapturedIndex(); ++i) {
+      QString arg = m.captured(i);
+      // 嵌套中文片段（如状态句尾巴）递归走动态模板；歌名/路径等
+      // 非模板文本整串匹配不上、原样保留。深度上限防自引用环。
+      if (depth < 3) arg = dynamicDepth(arg, lang, channel, depth + 1);
+      args << arg;
+    }
     return renderTemplate(entryText(e, lang), args);
+  }
+  // 3) 组合状态行后缀分解：来源状态行由「主体（线路），已过滤…；详情」
+  // 拼接，整串模板会组合爆炸；拆后缀逐段译再拼回（批4-B）。
+  if (depth < 3) {
+    const int semi = zhText.indexOf(QStringLiteral("；"));
+    if (semi > 0) {
+      const QString head = dynamicDepth(zhText.left(semi), lang, channel,
+                                        depth + 1);
+      const QString tail = dynamicDepth(zhText.mid(semi + 1), lang, channel,
+                                        depth + 1);
+      if (head != zhText.left(semi) || tail != zhText.mid(semi + 1))
+        return head + QStringLiteral("；") + tail;
+    }
+    static const QRegularExpression kFiltered(
+        QStringLiteral("^(.*)，已过滤垃圾/不相关 ([0-9]+) 条$"));
+    const auto fm = kFiltered.match(zhText);
+    if (fm.hasMatch()) {
+      const QString head =
+          dynamicDepth(fm.captured(1), lang, channel, depth + 1);
+      return head + renderTemplate(text(QStringLiteral("qt.filteredJunkSuffix"),
+                                        lang),
+                                   {fm.captured(2)});
+    }
+    for (const auto& suf :
+         {qMakePair(QStringLiteral(" · 待提交（浏览器确认后生效）"),
+                    QStringLiteral("qt.feedbackPendingSuffix"))}) {
+      if (zhText.endsWith(suf.first) && zhText.size() > suf.first.size()) {
+        const QString head = dynamicDepth(
+            zhText.left(zhText.size() - suf.first.size()), lang, channel,
+            depth + 1);
+        return head + text(suf.second, lang);
+      }
+    }
+    const int idPos = zhText.indexOf(QStringLiteral(" · 编号 "));
+    if (idPos > 0) {
+      const QString head =
+          dynamicDepth(zhText.left(idPos), lang, channel, depth + 1);
+      return head + text(QStringLiteral("qt.feedbackIdInfix"), lang) +
+             zhText.mid(idPos + 6);
+    }
+    for (const auto& tag :
+         {qMakePair(QStringLiteral("（直连）"),
+                    QStringLiteral("qt.routeDirectTag")),
+          qMakePair(QStringLiteral("（备用线路）"),
+                    QStringLiteral("qt.updateRouteBackupTag"))}) {
+      if (zhText.endsWith(tag.first) && zhText.size() > tag.first.size()) {
+        const QString head = dynamicDepth(
+            zhText.left(zhText.size() - tag.first.size()), lang, channel,
+            depth + 1);
+        if (head != zhText.left(zhText.size() - tag.first.size()))
+          return head + text(tag.second, lang);
+      }
+    }
+  }
+  if (depth < 3 && zhText.endsWith(QStringLiteral("）"))) {
+      const int open = zhText.lastIndexOf(QStringLiteral("（"));
+      if (open > 0) {
+        const QString inner =
+            zhText.mid(open + 1, zhText.size() - open - 2);
+        const QString head =
+            dynamicDepth(zhText.left(open), lang, channel, depth + 1);
+        const QString tail = dynamicDepth(inner, lang, channel, depth + 1);
+        if (head != zhText.left(open) || tail != inner)
+          return head + QStringLiteral("（") + tail +
+                 QStringLiteral("）");
+      }
   }
   return zhText;  // 未命中原样返回（与 core 语义一致，不改写未知文本）
 }
+}  // namespace
 }  // namespace qti18n
 

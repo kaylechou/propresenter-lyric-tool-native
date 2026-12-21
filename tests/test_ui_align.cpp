@@ -136,7 +136,9 @@ int main() {
   CHECK_EQ(T("settings.theme", UiLang::En), std::string("Theme"));
   // 五语齐全且无未过审叫法
   for (const auto& e : uiTextEntries()) {
-    for (UiLang l : allUiLangs()) CHECK(!uiText(e.key, l).empty());
+    for (UiLang l : allUiLangs())
+      // themeSuffix zh 两格有意为空（批4-B G28）
+      CHECK(e.key == "themeSuffix" || !uiText(e.key, l).empty());
     CHECK(e.texts[0].find("中转") == std::string::npos);
     CHECK(e.texts[0].find("VPN") == std::string::npos);
   }
@@ -160,10 +162,10 @@ int main() {
     CHECK(menuKeys == 45);  // 原有 6 + 未收补入 39
     CHECK(emptyCells == 2);
     CHECK(missingUiTexts().empty());
-    // themeSuffix：zh 空串保留，uiText 按 Electron uiT 回退 en
+    // themeSuffix：zh 空串保留且不回退 en（批4-B G28）
     CHECK_EQ(T("themeSuffix", UiLang::En), std::string(" Theme"));
-    CHECK_EQ(T("themeSuffix", UiLang::ZhCN), std::string(" Theme"));
-    CHECK_EQ(T("themeSuffix", UiLang::ZhTW), std::string(" Theme"));
+    CHECK_EQ(T("themeSuffix", UiLang::ZhCN), std::string(""));
+    CHECK_EQ(T("themeSuffix", UiLang::ZhTW), std::string(""));
     CHECK_EQ(T("themeSuffix", UiLang::Ja), std::string(" テーマ"));
     // 各模块抽查（Electron 原 key 逐值）
     CHECK_EQ(T("modXf", UiLang::ZhCN), std::string("翻译·拼音"));
@@ -176,7 +178,7 @@ int main() {
              std::string("인터페이스 언어"));
     CHECK_EQ(T("fbkBtn", UiLang::ZhCN), std::string("反馈"));
     CHECK_EQ(T("pvBgPlay", UiLang::Ko), std::string("재생"));
-    // 菜单未收 39 条齐全：五语非空，zh-TW 用 zh-CN 值（Electron 无繁体）
+    // 菜单未收 39 条齐全：五语非空，zh-TW 已补繁体（批4-B G26）
     static const char* kMenu39[] = {
         "newClear", "pasteClipboard", "openTextFile", "importSheet",
         "importPro", "exportTxt", "exportPro", "exportPro6",
@@ -191,10 +193,16 @@ int main() {
       const std::string key = std::string("menu.") + k;
       CHECK(keys.count(key) == 1);
       for (UiLang l : allUiLangs()) CHECK(uiText(key, l) != key);
-      CHECK_EQ(T(key.c_str(), UiLang::ZhTW), T(key.c_str(), UiLang::ZhCN));
+      CHECK(!T(key.c_str(), UiLang::ZhTW).empty());
     }
     CHECK_EQ(T("menu.exportPro", UiLang::ZhCN),
              std::string("导出 .pro（ProPresenter 7）"));
+    // zh-TW 列实值繁体（批4集成收口：防列错位/回退简体回归，
+    // 此前唯一失败 ui_align 即 zh-TW 列问题）
+    CHECK_EQ(T("menu.file", UiLang::ZhTW), std::string("檔案"));
+    CHECK_EQ(T("menu.edit", UiLang::ZhTW), std::string("編輯"));
+    CHECK_EQ(T("menu.exportPro", UiLang::ZhTW),
+             std::string("匯出 .pro（ProPresenter 7）"));
     CHECK_EQ(T("menu.about", UiLang::En),
              std::string("About Pro Pages tool"));
     CHECK_EQ(T("menu.quit", UiLang::Ja), std::string("終了"));

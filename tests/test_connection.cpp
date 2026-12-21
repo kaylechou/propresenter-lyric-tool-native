@@ -446,11 +446,11 @@ CHECK(win.findChild<QListWidget*>("themeList") != nullptr);
     for (int i = 0; i < 9; ++i) {
       auto* nav = win.findChild<QPushButton*>(QStringLiteral("nav%1").arg(i));
       CHECK(nav != nullptr);
-      // 0.2.0 导航胶囊带流程步骤序号
+      // 批3-E 导航胶囊去序号（审计 B16）+ 图标，文案等于 core 表
       CHECK(QString(nav->text()).replace(QStringLiteral("&&"),
                 QStringLiteral("&")) ==
-            QStringLiteral("%1. ").arg(i + 1) +
-                QString::fromUtf8(lyriccore::uiText(navKeys[i], lang)));
+            QString::fromUtf8(lyriccore::uiText(navKeys[i], lang)));
+      CHECK(!nav->icon().isNull());
       CHECK(nav->geometry().right() <= win.width());
       if (QFontMetrics(nav->font()).horizontalAdvance(QString(nav->text()).replace(QStringLiteral("&&"), QStringLiteral("&"))) >
           nav->width() - 12)
@@ -584,7 +584,7 @@ CHECK(win.findChild<QListWidget*>("themeList") != nullptr);
   CHECK(langCombo->currentData().toString() == QStringLiteral("ja"));
   CHECK(!win.setTargetLangCode(QStringLiteral("xx")));  // 非法拒绝
   CHECK(win.targetLangCode() == QStringLiteral("ja"));
-  // 密钥：密码框、不回显、只进 QSettings 独立键
+  // 密钥：密码框、不回显、经 secret_store 保护后进 QSettings 独立键
   auto* keyEdit = win.findChild<QLineEdit*>("translateApiKeyEdit");
   CHECK(keyEdit != nullptr);
   CHECK(keyEdit->echoMode() == QLineEdit::Password);
@@ -598,8 +598,12 @@ CHECK(win.findChild<QListWidget*>("themeList") != nullptr);
   CHECK(!win.statusText().contains(dummyKey));
   {
     QSettings st(trDir.filePath("settings.ini"), QSettings::IniFormat);
-    CHECK(st.value(QStringLiteral("tqQtTranslateApiKey")).toString() ==
-          dummyKey);
+    const QString stored =
+        st.value(QStringLiteral("tqQtTranslateApiKey")).toString();
+    CHECK(stored != dummyKey && !stored.contains(dummyKey));
+    CHECK(stored.startsWith(QStringLiteral("dpapi1:")) ||
+          stored.startsWith(QStringLiteral("keychain1:")) ||
+          stored.startsWith(QStringLiteral("obf1:")));
   }
   // settings snapshot/KV 落盘文件（library/templates）不含密钥；
   // saveSettingsNow 也不把密钥写进其它键。
@@ -614,7 +618,7 @@ CHECK(win.findChild<QListWidget*>("themeList") != nullptr);
     int keyHits = 0;
     for (const QString& k : st.allKeys())
       if (st.value(k).toString().contains(dummyKey)) ++keyHits;
-    CHECK(keyHits == 1);  // 只在独立键
+    CHECK(keyHits == 0);  // 明文不进任何键（批3B secret_store）
     CHECK(win.translateBackupBase().isEmpty());  // 备用基址默认空
   }
   // 清除后走无密钥机翻：假 Google 直连，tl 须为所选 ja
@@ -674,7 +678,7 @@ CHECK(win.findChild<QListWidget*>("themeList") != nullptr);
 {
   // [services] 帮助菜单接线：版本单一来源、动作 objectName、反馈对话框
   // 只构造不断言打开浏览器（离线，不真提交）。
-  CHECK(win.appVersion() == QStringLiteral("1.1.1"));
+  CHECK(win.appVersion() == QStringLiteral("1.2.0-beta.1"));
   CHECK(!win.updateCheckInFlight());
   const QList<QAction*> top = win.menuBar()->actions();
   CHECK(top.size() > 5 && top[5]->menu() != nullptr);
@@ -706,6 +710,13 @@ CHECK(win.findChild<QListWidget*>("themeList") != nullptr);
     auto* fontPreview =
         win.findChild<QLabel*>(QStringLiteral("fontPreview"));
     CHECK(fontPreview != nullptr && !fontPreview->text().isEmpty());
+    auto* fontCombo = win.findChild<QComboBox*>("fontCombo");
+    CHECK(fontCombo != nullptr && fontCombo->count() > 1);
+    CHECK(win.findChild<QWidget*>("fontSearch") != nullptr);
+    CHECK(win.findChild<QWidget*>("labelLangCombo") != nullptr);
+    CHECK(win.findChild<QWidget*>("labelBgSwatch") != nullptr);
+    CHECK(win.findChild<QWidget*>("nextLineCheck") != nullptr);
+    CHECK(win.findChild<QWidget*>("nextLineEdit") != nullptr);
     auto* themeList2 = win.findChild<QListWidget*>(
         QStringLiteral("themeList"));
     CHECK(themeList2 != nullptr && themeList2->count() == 34);

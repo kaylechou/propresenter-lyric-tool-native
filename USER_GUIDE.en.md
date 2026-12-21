@@ -1,6 +1,6 @@
 # User Guide — Lyric Conversion Tool, Qt edition (English)
 
-> Status: 1.1.0 (in preparation). This guide covers implemented features only; items marked "1.1.0" take effect with the 1.1.0 release.
+> Status: 1.2.0-beta.1 acceptance build (pre-release) is out, including 1.1.1 and the UI rebuild (batches 1-4); real-device acceptance is still pending. This guide covers implemented features only.
 > Proofreading note: the five language versions were proofread for consistent terminology, not by native speakers. The tool connects to nine AI providers, but no usable credentials were available on this machine, so no AI proofreading was used this time.
 > Items marked "real-device verification pending" are verified locally and in CI,
 > not yet on real hardware; real-device behaviour is not guaranteed.
@@ -190,7 +190,7 @@ Menu order follows the app itself: File, Lyrics, Edit, View, Language, Help.
 
 ## New in 0.4.0
 
-- Advanced settings (Lyrics menu): stroke, shadow, gradient, character/paragraph spacing, margins, case transform, separate title font, background shape, line-by-line reveal, next line, section label colors/hotkeys, transition, media, scrolling text, CCLI.
+- Advanced settings (Lyrics menu): stroke, shadow, gradient, character/paragraph spacing, margins, case transform, separate title font, background shape, line-by-line reveal, next line, section label colors/hotkeys, transition, media, scrolling text, CCLI, arrangements (one per line: Name=Group1,Group2; empty = default Master) and timeline (duration/loop/timecode/cues, one per line: seconds,page,name). Importing a .pro with arrangements/timeline fills these back in.
 - Per-page theme: right-click a page in the preview list and choose its theme; saved with the song in the library.
 - Import/export: import .pro, import theme styles, export .probundle from the File menu.
 - Background video: pick an MP4/MOV in the View menu; it loops in preview and is bundled on export (over 100 MB it is left out of .probundle).
@@ -200,7 +200,7 @@ Menu order follows the app itself: File, Lyrics, Edit, View, Language, Help.
 - Pagination modes: by chars+lines / lines only / chars only, by section / continuous fill, section label as tag on/off.
 - Offline: import, pagination, export, library and presenting work offline; search, translation and updates need a network.
 
-## New in 1.1.0 (reserved; takes effect with the 1.1.0 release)
+## New in 1.1.0
 
 - Enhanced recognition (PaddleOCR) bundled: program and models ship with the installer and run locally, never uploading images; supplying your own program and models still works.
 - Cloud recognition with your own API: enter your own service's API endpoint and key; images upload only when you manually select cloud recognition, and the key stays on this device.

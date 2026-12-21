@@ -9,13 +9,21 @@
 #include <QCloseEvent>
 #include <QDialog>
 #include <QDragEnterEvent>
+#include <QElapsedTimer>
+#include <QNetworkAccessManager>
+#include <QNetworkReply>
+#include <QNetworkRequest>
+#include <QPointer>
 #include <QDropEvent>
 #include <QFileInfo>
 #include <QGuiApplication>
 #include <QHBoxLayout>
 #include <QLabel>
+#include <QListWidget>
+#include <QTreeWidget>
 #include <QLineEdit>
 #include <QMenu>
+#include <QMessageBox>
 #include <QMimeData>
 #include <QPlainTextEdit>
 #include <QPushButton>
@@ -26,6 +34,7 @@
 #include <QUrl>
 #include <QVBoxLayout>
 #include "lyriccore/theme.hpp"
+#include "search_client.hpp"
 #include "preview_canvas.hpp"
 
 void MainWindow::scheduleAutoSave() {
@@ -41,11 +50,27 @@ void MainWindow::scheduleAutoSave() {
 }
 
 void MainWindow::closeEvent(QCloseEvent* event) {
+  // 批1b P0-E 长操作防关窗重入：同步长操作（导出/管线/导入/搜索）
+  // 泵事件期间关窗会让操作在已关闭窗口上继续跑/回填。运行中忽略
+  // 本次关窗并提示，等操作结束再关（tqShellOpRunning 由 import
+  // 守卫置位；搜索另有 searchRunning_）。
+  if (property("tqShellOpRunning").toBool() || searchRunning_ ||
+      opRunning()) {
+    showStatus(QStringLiteral(
+        "已有操作正在进行，请等它完成后再关闭窗口。"));
+    event->ignore();
+    return;
+  }
   // 关窗保存：设置/歌库/模板/最近文件/窗口状态一并落盘（自动落盘
   // 启用后才写，避免测试/未载入设置时污染真实数据目录）。
   if (autoSaveEnabled_) {
     if (autoSaveTimer_) autoSaveTimer_->stop();
+    if (draftTimer_) draftTimer_->stop();
     saveSettingsNow();
+    // G8 后半：正常关窗清除草稿——草稿只为崩溃/断电恢复，正常退出
+    // 后下次启动不该无条件 resurrect 旧歌。崩溃时 closeEvent 不跑，
+    // 草稿保留，重启经 restoreDraft 询问后恢复。
+    clearDraft();
   }
   QMainWindow::closeEvent(event);
 }
@@ -88,8 +113,99 @@ void MainWindow::rebuildRecentMenu() {
   });
 }
 
+bool MainWindow::confirmDestructive(const QString& body) {
+  if (property("tqSuppressConfirm").toBool()) return true;
+  const auto answer = QMessageBox::question(
+      this, uiTr(QStringLiteral("qt.confirmTitle")), body,
+      QMessageBox::Yes | QMessageBox::No, QMessageBox::No);
+  return answer == QMessageBox::Yes;
+}
+
+void MainWindow::refreshControlStates() {
+  // 批4-A/E07 禁用态：到头/未选不再常亮静默。只动可用性，不改数据。
+  auto setBtn = [this](const char* name, bool on) {
+    if (auto* b = findChild<QPushButton*>(QLatin1String(name)))
+      b->setEnabled(on);
+  };
+  const int npages = static_cast<int>(pages_.size());
+  setBtn("prevPage", currentPreviewPage_ > 0);
+  setBtn("nextPage", currentPreviewPage_ >= 0 &&
+                          currentPreviewPage_ + 1 < npages);
+  setBtn("previewZoomBtn", currentPreviewPage_ >= 0 && npages > 0);
+  const int secRow = sectionList_ ? sectionList_->currentRow() : -1;
+  const int secCount = sectionList_ ? sectionList_->count() : 0;
+  setBtn("sectionUp", secRow > 0);
+  setBtn("sectionDown", secRow >= 0 && secRow + 1 < secCount);
+  setBtn("sectionRemove", secRow >= 0);
+  setBtn("sectionRename", secRow >= 0);
+  setBtn("sectionFormatApply", secRow >= 0);
+  const int libRow = libraryList_ ? libraryList_->currentRow() : -1;
+  setBtn("loadLibrarySong", libRow >= 0);
+  setBtn("deleteLibrarySong", libRow >= 0);
+  setBtn("categorizeSong", libRow >= 0);
+  const bool hasCat = categoryTree_ && categoryTree_->currentItem();
+  setBtn("renameCategory", hasCat);
+  setBtn("deleteCategory", hasCat);
+  const int tplRow = templateList_ ? templateList_->currentRow() : -1;
+  setBtn("applyTemplate", tplRow >= 0);
+  setBtn("deleteTemplate", tplRow >= 0);
+  if (auto* tl = findChild<QListWidget*>(QStringLiteral("themeList")))
+    setBtn("themeApply", tl->currentRow() >= 0);
+  if (searchResults_)
+    setBtn("searchViewSource", searchResults_->currentRow() >= 0);
+  // 批4-A/E08 空状态：覆盖层标签（不加占位行，避免污染行号=索引
+  // 的歌库/段落/预览映射）。鼠标穿透，不挡列表操作。
+  auto emptyOverlay = [](QListWidget* list, const QString& text) {
+    if (!list) return;
+    const QString name = list->objectName() + QStringLiteral("EmptyLabel");
+    auto* label = list->viewport()->findChild<QLabel*>(name);
+    if (!label) {
+      label = new QLabel(list->viewport());
+      label->setObjectName(name);
+      label->setAlignment(Qt::AlignCenter);
+      label->setWordWrap(true);
+      label->setAttribute(Qt::WA_TransparentForMouseEvents);
+      label->setStyleSheet(QStringLiteral(
+          "QLabel{background:transparent;color:palette(mid);}"));
+    }
+    label->setText(text);
+    label->setGeometry(list->viewport()->rect().adjusted(12, 12, -12, -12));
+    label->setVisible(list->count() == 0);
+    if (label->isVisible()) label->raise();
+  };
+  const bool libSearching =
+      libraryList_ && findChild<QLineEdit*>(QStringLiteral("librarySearch")) &&
+      !findChild<QLineEdit*>(QStringLiteral("librarySearch"))
+           ->text().trimmed().isEmpty();
+  emptyOverlay(libraryList_,
+               uiTr(libSearching ? QStringLiteral("qt.emptyLibrarySearch")
+                                 : QStringLiteral("qt.emptyLibrary")));
+  emptyOverlay(searchResults_, uiTr(QStringLiteral("qt.emptySearchResults")));
+  emptyOverlay(sectionList_, uiTr(QStringLiteral("qt.emptySections")));
+  emptyOverlay(templateList_, uiTr(QStringLiteral("qt.emptyTemplates")));
+  emptyOverlay(preview_, uiTr(QStringLiteral("qt.emptyPreview")));
+}
+
+namespace {
+// 批4-A/E11 拖放扩展名过滤：与 importFile 支持面一致。
+bool dropSupported(const QString& path) {
+  static const char* kExt[] = {".txt", ".lrc", ".srt", ".md", ".pro",
+                               ".json", ".png", ".jpg", ".jpeg",
+                               ".bmp", ".webp", ".pdf"};
+  for (const char* e : kExt)
+    if (path.endsWith(QLatin1String(e), Qt::CaseInsensitive)) return true;
+  return false;
+}
+}  // namespace
+
 void MainWindow::dragEnterEvent(QDragEnterEvent* event) {
-  if (event->mimeData()->hasUrls()) event->acceptProposedAction();
+  // 只对支持的文件显示可放下；文件夹/不支持类型直接拒绝。
+  for (const QUrl& u : event->mimeData()->urls())
+    if (u.isLocalFile() && dropSupported(u.toLocalFile())) {
+      event->acceptProposedAction();
+      showStatus(uiTr(QStringLiteral("qt.dropHint")));
+      return;
+    }
 }
 void MainWindow::dropEvent(QDropEvent* event) {
   QStringList paths;
@@ -100,8 +216,23 @@ void MainWindow::dropEvent(QDropEvent* event) {
 bool MainWindow::handleDroppedFiles(const QStringList& paths) {
   // 拖放导入：文本/字幕/图片/PDF 走 importFile 同一入口；歌库 json
   // 走歌库导入；多文件逐个导入，最后一个留在输入框。
+  // 批4-A/E11：先过滤不支持类型；多文件或覆盖非空输入先确认。
+  QStringList supported;
+  for (const QString& p : paths)
+    if (dropSupported(p)) supported << p;
+  if (supported.isEmpty()) {
+    if (!paths.isEmpty())
+      showStatus(uiTr(QStringLiteral("qt.dropUnsupported")));
+    return false;
+  }
+  const bool nonempty =
+      input_ && !input_->toPlainText().trimmed().isEmpty();
+  if (supported.size() > 1 && nonempty &&
+      !confirmDestructive(uiTr(QStringLiteral("qt.dropManyConfirm"))
+                              .arg(supported.size())))
+    return false;
   bool any = false;
-  for (const QString& path : paths) {
+  for (const QString& path : supported) {
     if (path.endsWith(QStringLiteral(".json"), Qt::CaseInsensitive))
       any = importLibraryFrom(path) || any;
     else
@@ -176,22 +307,48 @@ QDialog* MainWindow::createFindReplaceDialog() {
     row->addWidget(b);
     return b;
   };
+  // 批4-A/E07 查找/替换未命中明确反馈（此前返回值被丢弃、静默）。
+  auto* findStatus = new QLabel(dialog);
+  findStatus->setObjectName(QStringLiteral("findReplaceStatus"));
+  findStatus->setWordWrap(true);
   mk("findNextBtn", QStringLiteral("qt.findNext"),
-     [this, findEdit] { findNextInInput(findEdit->text()); });
+     [this, findEdit, findStatus] {
+       findStatus->setText(
+           findNextInInput(findEdit->text())
+               ? QString()
+               : uiTr(QStringLiteral("qt.findNotFound"))
+                     .arg(findEdit->text()));
+     });
   mk("replaceOneBtn", QStringLiteral("qt.replaceOne"),
-     [this, findEdit, replEdit] {
-       findReplaceInInput(findEdit->text(), replEdit->text(), false);
+     [this, findEdit, replEdit, findStatus] {
+       const int n =
+           findReplaceInInput(findEdit->text(), replEdit->text(), false);
+       findStatus->setText(n > 0 ? QString()
+                                 : uiTr(QStringLiteral("qt.findNotFound"))
+                                       .arg(findEdit->text()));
      });
   mk("replaceAllBtn", QStringLiteral("qt.replaceAll"),
-     [this, findEdit, replEdit] {
-       findReplaceInInput(findEdit->text(), replEdit->text(), true);
+     [this, findEdit, replEdit, findStatus] {
+       const int n =
+           findReplaceInInput(findEdit->text(), replEdit->text(), true);
+       findStatus->setText(n > 0 ? QString()
+                                 : uiTr(QStringLiteral("qt.findNotFound"))
+                                       .arg(findEdit->text()));
      });
+  layout->addWidget(findStatus);
   layout->addLayout(row);
   return dialog;
 }
 
 bool MainWindow::copyPagedText() {
-  if (pages_.empty() && !runPipeline()) return false;
+  if (property("tqShellOpRunning").toBool() || searchRunning_) {
+    showStatus(QStringLiteral("已有操作正在进行，请等它完成后再试。"));
+    return false;
+  }
+  // 输入改过未重跑管线时先重跑，不复制旧分页（同导出保鲜方向）。
+  if ((pages_.empty() || property("tqInputDirty040").toBool()) &&
+      !runPipeline())
+    return false;
   QGuiApplication::clipboard()->setText(previewText());
   showStatusKey(QStringLiteral("qt.copiedPaged"),
                 {QString::number(static_cast<int>(pages_.size()))});
@@ -226,6 +383,9 @@ void MainWindow::setPreviewZoom(double zoom) {
 void MainWindow::toggleFullScreen() {
   if (isFullScreen()) showNormal();
   else showFullScreen();
+  // 菜单全屏项勾选态与实际状态同步（批2-A，审计 B04）
+  if (auto* a = findChild<QAction*>(QStringLiteral("menuFullScreen")))
+    a->setChecked(isFullScreen());
 }
 void MainWindow::gotoModule(int idx) {
   if (auto* stack = qobject_cast<QStackedWidget*>(stackWidget_))
@@ -268,6 +428,342 @@ QDialog* textDialog(MainWindow* parent, const QString& name,
   return dialog;
 }
 }  // namespace
+
+// ---- 批3-E 顶栏网络测试（审计 B17/A 长操作状态）----
+// 分阶段真实请求：直连四引擎（百度→Bing→DuckDuckGo→Google，
+// 同搜索直连模板/判定）→ 备用线路（同搜索备用基址/形状）。
+// 真异步 QNetworkAccessManager（对话框自有，不共用搜索的同步
+// transport、不阻塞界面）；每阶段结果/用时/失败原因逐行落结果
+// 区，阶段行实时跳用时；可取消（abort 当前请求、剩余不测）；
+// 单阶段超时 netTestTimeoutMs_（默认 10 秒）。固定测试词，
+// 不发送用户歌词、不记查询内容。判定复用 SearchNetClient::
+// mapResponse（直连 core 四态/备用 JSON 与 Enzonic 形状自动
+// 识别），不自创口径；Enzonic 只回元数据（alive-no-links）
+// 如实报「线路可达」不冒充有结果。
+namespace {
+struct NetTestLeg {
+  QString label;
+  QString url;
+  lyriccore::SearchEngineKind kind = lyriccore::SearchEngineKind::Bing;
+  bool backup = false;
+  bool skipped = false;  // 备用未配置：只报一行跳过，不发请求
+};
+struct NetTestState {
+  QVector<NetTestLeg> legs;
+  int idx = 0;
+  int ok = 0;
+  int counted = 0;  // 已判定阶段数（跳过不计入分母）
+  bool running = false;
+  bool cancelled = false;
+  bool timedOut = false;
+  QElapsedTimer total;
+  QElapsedTimer legTimer;
+  QPointer<QNetworkReply> reply;
+};
+QString netTestSecs(qint64 ms) {
+  return QString::number(ms / 1000.0, 'f', ms < 10000 ? 1 : 0);
+}
+}  // namespace
+
+QDialog* MainWindow::createNetworkTestDialog() {
+  auto* dialog = new QDialog(this);
+  dialog->setObjectName(QStringLiteral("networkTestDialog"));
+  dialog->setWindowTitle(uiTr(QStringLiteral("qt.netTestTitle")));
+  dialog->resize(640, 460);
+  auto* layout = new QVBoxLayout(dialog);
+  auto* intro = new QLabel(uiTr(QStringLiteral("qt.netTestIntro")), dialog);
+  intro->setObjectName(QStringLiteral("netTestIntro"));
+  intro->setWordWrap(true);
+  layout->addWidget(intro);
+  auto* stage = new QLabel(uiTr(QStringLiteral("qt.netTestIdle")), dialog);
+  stage->setObjectName(QStringLiteral("netTestStage"));
+  stage->setWordWrap(true);
+  layout->addWidget(stage);
+  auto* results = new QPlainTextEdit(dialog);
+  results->setObjectName(QStringLiteral("netTestResults"));
+  results->setReadOnly(true);
+  results->setPlaceholderText(uiTr(QStringLiteral("qt.netTestIdle")));
+  layout->addWidget(results, 1);
+  auto* row = new QHBoxLayout();
+  auto* startBtn = new QPushButton(uiTr(QStringLiteral("qt.netTestStart")),
+                                   dialog);
+  startBtn->setObjectName(QStringLiteral("netTestStart"));
+  auto* cancelBtn = new QPushButton(uiTr(QStringLiteral("qt.netTestCancel")),
+                                    dialog);
+  cancelBtn->setObjectName(QStringLiteral("netTestCancel"));
+  cancelBtn->setEnabled(false);
+  auto* closeBtn = new QPushButton(uiTr(QStringLiteral("qt.closeBtn")),
+                                   dialog);
+  closeBtn->setObjectName(QStringLiteral("dialogClose"));
+  row->addWidget(startBtn);
+  row->addWidget(cancelBtn);
+  row->addStretch();
+  row->addWidget(closeBtn);
+  layout->addLayout(row);
+
+  auto* nam = new QNetworkAccessManager(dialog);
+  auto* watchdog = new QTimer(dialog);
+  watchdog->setSingleShot(true);
+  auto* tick = new QTimer(dialog);
+  tick->setInterval(100);
+  auto state = std::make_shared<NetTestState>();
+  QPointer<QLabel> stagePtr(stage);
+  QPointer<QPlainTextEdit> resultsPtr(results);
+  QPointer<QPushButton> startPtr(startBtn);
+  QPointer<QPushButton> cancelPtr(cancelBtn);
+  QPointer<QPushButton> closePtr(closeBtn);
+
+  auto appendLine = [resultsPtr](const QString& line) {
+    if (!resultsPtr) return;
+    resultsPtr->appendPlainText(line);
+    QTextCursor cur = resultsPtr->textCursor();
+    cur.movePosition(QTextCursor::End);
+    resultsPtr->setTextCursor(cur);
+  };
+  auto finishAll = [this, state, stagePtr, startPtr, cancelPtr, closePtr,
+                    tick, appendLine] {
+    state->running = false;
+    tick->stop();
+    if (state->cancelled) {
+      appendLine(uiTr(QStringLiteral("qt.netTestCancelled")));
+      if (stagePtr)
+        stagePtr->setText(uiTr(QStringLiteral("qt.netTestCancelled")));
+    } else {
+      const QString summary =
+          uiTr(QStringLiteral("qt.netTestSummary"))
+              .arg(state->ok)
+              .arg(state->counted)
+              .arg(netTestSecs(state->total.elapsed()));
+      appendLine(summary);
+      if (stagePtr) stagePtr->setText(summary);
+    }
+    if (startPtr) startPtr->setEnabled(true);
+    if (cancelPtr) cancelPtr->setEnabled(false);
+    if (closePtr) closePtr->setEnabled(true);
+  };
+  // 阶段推进（递归经 std::function；对话框关闭后 QPointer 失效，
+  // 回调只动 state 不碰已毁控件）。
+  auto runNext = std::make_shared<std::function<void()>>();
+  *runNext = [this, state, nam, watchdog, tick, stagePtr, appendLine,
+              finishAll, runNext] {
+    if (state->cancelled || state->idx >= state->legs.size()) {
+      finishAll();
+      return;
+    }
+    const NetTestLeg leg = state->legs[state->idx];
+    if (leg.skipped) {
+      appendLine(uiTr(QStringLiteral("qt.netTestBackupOff")));
+      ++state->idx;
+      (*runNext)();
+      return;
+    }
+    state->timedOut = false;
+    state->legTimer.restart();
+    if (stagePtr)
+      stagePtr->setText(uiTr(QStringLiteral("qt.netTestStageRunning"))
+                            .arg(leg.label)
+                            .arg(state->idx + 1)
+                            .arg(state->legs.size())
+                            .arg(netTestSecs(0)));
+    QNetworkRequest req{QUrl(leg.url)};
+    // 浏览器头同搜索直连口径（百度/Bing 反爬只认完整头，只发 UA
+    // 会回验证码/空壳，见 search_client.hpp 文件头实测记录）。
+    req.setRawHeader("User-Agent",
+                     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+                     "AppleWebKit/537.36 (KHTML, like Gecko) "
+                     "Chrome/124.0.0.0 Safari/537.36");
+    req.setRawHeader("Accept-Language", "zh-CN,zh;q=0.9,en;q=0.8");
+    req.setRawHeader("Accept",
+                     "text/html,application/xhtml+xml,application/json");
+    req.setTransferTimeout(netTestTimeoutMs_);
+    req.setAttribute(QNetworkRequest::RedirectPolicyAttribute,
+                     QNetworkRequest::NoLessSafeRedirectPolicy);
+    req.setMaximumRedirectsAllowed(5);
+    QNetworkReply* reply = nam->get(req);
+    state->reply = reply;
+    watchdog->start(netTestTimeoutMs_);
+    connect(reply, &QNetworkReply::finished, reply,
+            [this, state, leg, reply, watchdog, appendLine, finishAll, runNext] {
+              watchdog->stop();
+              const qint64 ms = state->legTimer.elapsed();
+              const int status =
+                  reply->attribute(QNetworkRequest::HttpStatusCodeAttribute)
+                      .toInt();
+              const QNetworkReply::NetworkError netError = reply->error();
+              const QString netErrorText = reply->errorString();
+              const QByteArray body =
+                  (state->timedOut || state->cancelled)
+                      ? QByteArray()
+                      : reply->readAll();
+              reply->deleteLater();
+              state->reply = nullptr;
+              if (state->cancelled) {
+                finishAll();
+                return;
+              }
+              ++state->idx;
+              ++state->counted;
+              const QString secs = netTestSecs(ms);
+              if (state->timedOut) {
+                appendLine(uiTr(QStringLiteral("qt.netTestTimeout"))
+                               .arg(leg.label)
+                               .arg(netTestSecs(netTestTimeoutMs_))
+                               .arg(secs));
+              } else if (netError != QNetworkReply::NoError &&
+                         status < 400) {
+                // 有 HTTP 状态时以状态码为准（同 search_client 口径）。
+                appendLine(uiTr(QStringLiteral("qt.netTestNetworkFail"))
+                               .arg(leg.label, netErrorText, secs));
+              } else {
+                const auto mapped = SearchNetClient::mapResponse(
+                    leg.kind,
+                    leg.backup ? lyriccore::SearchRoute::Fallback
+                               : lyriccore::SearchRoute::Direct,
+                    status, body, false, false);
+                const QString err = QString::fromUtf8(mapped.error);
+                if (!mapped.candidates.empty()) {
+                  ++state->ok;
+                  appendLine(uiTr(QStringLiteral("qt.netTestOk"))
+                                 .arg(leg.label)
+                                 .arg(mapped.statusCode)
+                                 .arg((int)mapped.candidates.size())
+                                 .arg(secs));
+                } else if (err == QStringLiteral("enzonic-alive-no-links")) {
+                  ++state->ok;
+                  appendLine(uiTr(QStringLiteral("qt.netTestReachable"))
+                                 .arg(leg.label)
+                                 .arg(status)
+                                 .arg(secs));
+                } else if (mapped.restricted) {
+                  appendLine(uiTr(QStringLiteral("qt.netTestRestricted"))
+                                 .arg(leg.label)
+                                 .arg(mapped.statusCode)
+                                 .arg(secs));
+                } else if (mapped.statusCode >= 200 &&
+                           mapped.statusCode < 300 && err.isEmpty()) {
+                  appendLine(uiTr(QStringLiteral("qt.netTestEmpty"))
+                                 .arg(leg.label)
+                                 .arg(mapped.statusCode)
+                                 .arg(secs));
+                } else if (mapped.statusCode >= 400 &&
+                           mapped.statusCode != 502) {
+                  appendLine(uiTr(QStringLiteral("qt.netTestHttpFail"))
+                                 .arg(leg.label)
+                                 .arg(mapped.statusCode)
+                                 .arg(secs));
+                } else {
+                  QString reason = err;
+                  if (err.contains(QStringLiteral("响应无法解析")))
+                    reason = uiTr(QStringLiteral("qt.netTestBackupBadResp"));
+                  else if (err.contains(QStringLiteral("未确认")))
+                    reason =
+                        uiTr(QStringLiteral("qt.netTestBackupNotConfirmed"));
+                  else if (reason.isEmpty())
+                    reason = QStringLiteral("HTTP %1").arg(mapped.statusCode);
+                  appendLine(uiTr(QStringLiteral("qt.netTestFailReason"))
+                                 .arg(leg.label, reason, secs));
+                }
+              }
+              (*runNext)();
+            });
+  };
+  connect(watchdog, &QTimer::timeout, dialog, [state] {
+    state->timedOut = true;
+    if (state->reply) state->reply->abort();
+  });
+  connect(tick, &QTimer::timeout, dialog, [this, state, stagePtr] {
+    if (!state->running || !stagePtr ||
+        state->idx >= state->legs.size())
+      return;
+    stagePtr->setText(uiTr(QStringLiteral("qt.netTestStageRunning"))
+                          .arg(state->legs[state->idx].label)
+                          .arg(state->idx + 1)
+                          .arg(state->legs.size())
+                          .arg(netTestSecs(state->legTimer.elapsed())));
+  });
+  connect(cancelBtn, &QPushButton::clicked, dialog,
+          [state, watchdog, finishAll] {
+            if (!state->running) return;
+            state->cancelled = true;
+            watchdog->stop();
+            if (state->reply)
+              state->reply->abort();  // finished 回调走取消收尾
+            else
+              finishAll();
+          });
+  connect(closeBtn, &QPushButton::clicked, dialog, &QDialog::accept);
+  connect(startBtn, &QPushButton::clicked, dialog,
+          [this, state, stagePtr, resultsPtr, startPtr, cancelPtr, closePtr,
+           tick, runNext] {
+            if (state->running) return;
+            if (property("tqShellOpRunning").toBool() || searchRunning_) {
+              if (stagePtr)
+                stagePtr->setText(uiTr(QStringLiteral("qt.netTestBusy")));
+              return;
+            }
+            state->legs.clear();
+            state->idx = 0;
+            state->ok = 0;
+            state->counted = 0;
+            state->cancelled = false;
+            lyriccore::SearchQuery query;
+            query.title = "网络测试";  // 固定测试词，不用用户歌词
+            if (!netTestDirectUrl_.isEmpty()) {
+              NetTestLeg leg;
+              leg.label = uiTr(QStringLiteral("qt.netTestDirectStage"))
+                              .arg(QUrl(netTestDirectUrl_).host());
+              leg.url = netTestDirectUrl_;
+              state->legs << leg;
+            } else {
+              const lyriccore::SearchEngineKind order[] = {
+                  lyriccore::SearchEngineKind::Baidu,
+                  lyriccore::SearchEngineKind::Bing,
+                  lyriccore::SearchEngineKind::DuckDuckGo,
+                  lyriccore::SearchEngineKind::Google};
+              for (const auto kind : order) {
+                NetTestLeg leg;
+                leg.kind = kind;
+                leg.label = uiTr(QStringLiteral("qt.netTestDirectStage"))
+                                .arg(SearchNetClient::engineLabel(kind));
+                leg.url = SearchNetClient::buildUrl(
+                    SearchNetClient::directUrlTemplate(kind), query, kind);
+                state->legs << leg;
+              }
+            }
+            NetTestLeg backup;
+            backup.backup = true;
+            backup.label = uiTr(QStringLiteral("qt.netTestBackupStage"));
+            if (!netTestBackupUrl_.isEmpty()) {
+              backup.url = netTestBackupUrl_;
+            } else {
+              QString base = searchNet_ ? searchNet_->config().fallbackBaseUrl
+                                        : QString();
+              base = base.trimmed();
+              while (base.endsWith(QLatin1Char('/'))) base.chop(1);
+              if (base.isEmpty()) {
+                backup.skipped = true;
+              } else if (SearchNetClient::isEnzonicSearchBase(base)) {
+                backup.url = SearchNetClient::buildUrl(
+                    base + QStringLiteral("/search-check?q=%1"), query,
+                    backup.kind);
+              } else {
+                backup.url = SearchNetClient::buildUrl(
+                    base + QStringLiteral("/web?q=%1&engine=%2"), query,
+                    backup.kind);
+              }
+            }
+            state->legs << backup;
+            if (resultsPtr) resultsPtr->clear();
+            state->running = true;
+            state->total.restart();
+            if (startPtr) startPtr->setEnabled(false);
+            if (cancelPtr) cancelPtr->setEnabled(true);
+            if (closePtr) closePtr->setEnabled(false);
+            tick->start();
+            (*runNext)();
+          });
+  return dialog;
+}
 
 QDialog* MainWindow::createUsageDialog() {
   // app 内使用说明（简版，完整五语见仓库 USER_GUIDE*.md）
@@ -315,6 +811,8 @@ QDialog* MainWindow::createPreviewZoomDialog(int pageIdx) {
     opt.bold = bold_;
     opt.italic = italic_;
     opt.align = align_;
+    fillSongBasisPreviewOpt(opt);  // 全歌基准（批4集成 C⑥）
+    fillNextLinePreviewOpt(pageIdx, opt);
     canvas->setPage(&pages_[pageIdx],
                     lyriccore::themeById(themeId_.toUtf8().toStdString()),
                     decoration_, canvas_, opt);
@@ -339,13 +837,52 @@ QDialog* MainWindow::createPreviewZoomDialog(int pageIdx) {
       createPreviewZoomDialog(pageIdx + 1)->exec();
     }
   });
+  // 批4-A/E07 放大查看到头禁用翻页（此前点了关窗无反馈）。
+  prev->setEnabled(pageIdx > 0);
+  next->setEnabled(pageIdx + 1 < static_cast<int>(pages_.size()));
+  auto* closeBtn = new QPushButton(uiTr(QStringLiteral("qt.closeBtn")), dialog);
+  closeBtn->setObjectName(QStringLiteral("dialogClose"));
+  connect(closeBtn, &QPushButton::clicked, dialog, &QDialog::accept);
   row->addWidget(prev);
   row->addWidget(next);
   row->addStretch();
+  row->addWidget(closeBtn);
   layout->addLayout(row);
   return dialog;
 }
 
+void MainWindow::fillNextLinePreviewOpt(int pageIdx,
+                                        PreviewCanvas::Options& opt) const {
+  auto* on = adv_.extra.find("tqQtNextLine");
+  if (!on || !on->isBool() || !on->boolValue || pageIdx < 0 ||
+      pageIdx >= (int)pages_.size() || pages_[(size_t)pageIdx].isTitlePage)
+    return;
+  if (auto* v = adv_.extra.find("tqQtNextLineSize"); v && v->isNumber())
+    opt.nextLineSize = v->numberValue;
+  if (auto* v = adv_.extra.find("tqQtNextLineColor"); v && v->isString())
+    opt.nextLineColor = QString::fromUtf8(v->stringValue);
+  if (auto* v = adv_.extra.find("tqQtNextLinePos"); v && v->isString())
+    opt.nextLinePos = QString::fromUtf8(v->stringValue);
+  const bool lastOfSection =
+      pageIdx + 1 >= (int)pages_.size() ||
+      pages_[(size_t)pageIdx + 1].sectionName !=
+          pages_[(size_t)pageIdx].sectionName;
+  if (lastOfSection) {
+    if (auto* v = adv_.extra.find("tqQtNextLineCustom");
+        v && v->isObject()) {
+      if (auto* hit = v->find(pages_[(size_t)pageIdx].sectionName);
+          hit && hit->isString() && !hit->stringValue.empty()) {
+        opt.nextLine = QString::fromUtf8(hit->stringValue);
+        return;
+      }
+    }
+  }
+  for (size_t ni = (size_t)pageIdx + 1; ni < pages_.size(); ++ni)
+    if (!pages_[ni].blank() && !pages_[ni].isTitlePage) {
+      opt.nextLine = QString::fromUtf8(pages_[ni].lines[0]);
+      break;
+    }
+}
 void MainWindow::refreshPreviewCanvas() {
   if (!previewCanvas_) return;
   if (currentPreviewPage_ < 0 ||
@@ -373,16 +910,8 @@ void MainWindow::refreshPreviewCanvas() {
   opt.shapeStrokeW = adv_.shapeStrokeW;
   opt.shapeStrokeColor = QString::fromUtf8(adv_.shapeStrokeColor);
   opt.shapePos = QString::fromUtf8(adv_.shapePos);
-  if (adv_.extra.find("tqQtNextLine") &&
-      adv_.extra.find("tqQtNextLine")->isBool() &&
-      adv_.extra.find("tqQtNextLine")->boolValue &&
-      !pages_[currentPreviewPage_].isTitlePage) {
-    for (size_t ni = (size_t)currentPreviewPage_ + 1; ni < pages_.size(); ++ni)
-      if (!pages_[ni].blank() && !pages_[ni].isTitlePage) {
-        opt.nextLine = QString::fromUtf8(pages_[ni].lines[0]);
-        break;
-      }
-  }
+  fillSongBasisPreviewOpt(opt);  // 全歌基准（批4集成 C⑥）
+  fillNextLinePreviewOpt(currentPreviewPage_, opt);
   previewCanvas_->setPage(&pages_[currentPreviewPage_],
                           resolveTheme(opt.themeId), decoration_, canvas_,
                           opt);
@@ -394,6 +923,7 @@ void MainWindow::refreshPreviewCanvas() {
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QPrintDialog>
+#include <QSaveFile>
 #include <QPrinter>
 #include <QStandardPaths>
 #include <QTextDocument>
@@ -429,12 +959,12 @@ bool MainWindow::saveDraftNow() {
   obj[QStringLiteral("lyrics")] = text;
   obj[QStringLiteral("savedAt")] =
       QDateTime::currentDateTime().toString(Qt::ISODate);
-  QFile f(draftFilePath());
+  // 原子写（G8）：崩溃在写一半时旧草稿不被截断成损坏 JSON。
+  QSaveFile f(draftFilePath());
   if (!f.open(QIODevice::WriteOnly)) return false;
   const QByteArray data = QJsonDocument(obj).toJson();
-  const bool ok = f.write(data) == data.size();
-  f.close();
-  return ok;
+  if (f.write(data) != data.size()) return false;
+  return f.commit();
 }
 bool MainWindow::hasDraft() const {
   QFile f(draftFilePath());
@@ -448,17 +978,46 @@ bool MainWindow::restoreDraft() {
   if (!f.open(QIODevice::ReadOnly)) return false;
   const QJsonObject obj = QJsonDocument::fromJson(f.readAll()).object();
   const QString lyrics = obj.value(QStringLiteral("lyrics")).toString();
-  if (lyrics.trimmed().isEmpty() &&
-      obj.value(QStringLiteral("title")).toString().trimmed().isEmpty())
+  const QString title = obj.value(QStringLiteral("title")).toString();
+  if (lyrics.trimmed().isEmpty() && title.trimmed().isEmpty())
     return false;
-  if (titleEdit_)
-    titleEdit_->setText(obj.value(QStringLiteral("title")).toString());
+  // G8 后半：重启询问恢复，不无条件 resurrect。仅真实运行（窗口
+  // 已显示且自动落盘启用，main 启动路径）才弹窗；测试/未显示时
+  // 直接恢复，保持既有调用口径。拒绝则清除草稿，不再反复询问。
+  // 注：文案暂中文硬编码（与原恢复状态文案同口径，五语 key 需
+  // i18n 文件配合，不在本批文件范围内，如实标注）。
+  if (isVisible() && autoSaveEnabled_) {
+    const QString savedAt =
+        obj.value(QStringLiteral("savedAt")).toString();
+    const auto answer = QMessageBox::question(
+        this, QStringLiteral("恢复未保存草稿"),
+        QStringLiteral("发现上次未正常关闭时留下的草稿%1%2，"
+                       "要恢复吗？选「否」将删除这份草稿。")
+            .arg(title.trimmed().isEmpty()
+                     ? QString()
+                     : QStringLiteral("《%1》").arg(title.trimmed()),
+                 savedAt.isEmpty()
+                     ? QString()
+                     : QStringLiteral("（保存于 %1）").arg(savedAt)),
+        QMessageBox::Yes | QMessageBox::No, QMessageBox::Yes);
+    if (answer != QMessageBox::Yes) {
+      clearDraft();
+      showStatus(QStringLiteral("已删除未保存草稿。"));
+      return false;
+    }
+  }
+  if (titleEdit_) titleEdit_->setText(title);
   if (artistEdit_)
     artistEdit_->setText(obj.value(QStringLiteral("artist")).toString());
   if (input_) input_->setPlainText(lyrics);
   pages_.clear();
-  showStatus(QStringLiteral("已恢复未保存草稿（%1）。")
-                 .arg(obj.value(QStringLiteral("savedAt")).toString()));
+  // 恢复后重分页（G8：此前只填输入框、预览为空）；歌词无法分页时
+  // 保留原文供用户修改，恢复本身仍算成功。
+  const bool paged = lyrics.trimmed().isEmpty() || runPipeline();
+  showStatus(QStringLiteral("已恢复未保存草稿（%1）%2。")
+                 .arg(obj.value(QStringLiteral("savedAt")).toString(),
+                      paged ? QString()
+                            : QStringLiteral("，请检查歌词后重新分页")));
   return true;
 }
 void MainWindow::clearDraft() { QFile::remove(draftFilePath()); }
@@ -474,7 +1033,13 @@ bool MainWindow::openCommandLineFile(const QString& path) {
 }
 
 bool MainWindow::printLyricsToPdf(const QString& path) {
-  if (pages_.empty() && !runPipeline()) return false;
+  if (property("tqShellOpRunning").toBool() || searchRunning_) {
+    showStatus(QStringLiteral("已有操作正在进行，请等它完成后再试。"));
+    return false;
+  }
+  if ((pages_.empty() || property("tqInputDirty040").toBool()) &&
+      !runPipeline())
+    return false;
   QPrinter printer(QPrinter::HighResolution);
   printer.setOutputFormat(QPrinter::PdfFormat);
   printer.setOutputFileName(path);
@@ -489,16 +1054,27 @@ bool MainWindow::printLyricsToPdf(const QString& path) {
   html += QStringLiteral("<pre>%1</pre>")
               .arg(previewText().toHtmlEscaped());
   doc.setHtml(html);
+  // 打印无取消接口：忙碌帧如实标不可取消，结束报成败原因。
+  const OpToken token = beginOpProgress(
+      QStringLiteral("正在打印到 PDF…"), -1, 0, false);
   doc.print(&printer);
   const bool ok = QFileInfo(path).size() > 0;
-  if (ok) showStatus(QStringLiteral("已打印到 PDF：%1").arg(path));
+  showStatus(ok ? QStringLiteral("已打印到 PDF：%1").arg(path)
+                : QStringLiteral("打印到 PDF 失败：%1").arg(path));
+  endOpFrame(token, ok ? OpOutcome::Ok : OpOutcome::Fail, statusText());
   return ok;
 }
 bool MainWindow::printLyrics() {
-  if (pages_.empty() && !runPipeline()) return false;
+  if (property("tqShellOpRunning").toBool() || searchRunning_) {
+    showStatus(QStringLiteral("已有操作正在进行，请等它完成后再试。"));
+    return false;
+  }
+  if ((pages_.empty() || property("tqInputDirty040").toBool()) &&
+      !runPipeline())
+    return false;
   QPrinter printer(QPrinter::HighResolution);
   QPrintDialog dialog(&printer, this);
-  dialog.setWindowTitle(QStringLiteral("打印歌词"));
+  dialog.setWindowTitle(uiTr(QStringLiteral("qt.printLyricsTitle")));
   if (dialog.exec() != QDialog::Accepted) return false;
   QTextDocument doc;
   doc.setPlainText((titleEdit_ ? titleEdit_->text() : QString()) +

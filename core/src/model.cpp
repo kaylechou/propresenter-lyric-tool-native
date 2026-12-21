@@ -1002,13 +1002,52 @@ return true;
 }
 std::string sectionCanonicalLabel(const std::string& classId,
 const std::string& lang) {
+// canonical 表简体标 "zh"，调用方（界面/导出标签语言）传 "zh-CN"：
+// 归一后匹配，否则 zh-CN 落空回退英文（主歌->Verse，批2收口修复）。
+const std::string want = (lang == "zh-CN" || lang == "zh-Hans") ? "zh" : lang;
 std::string en;
 for (auto& sa: sectionAliases()) {
 if (sa.classId!= classId ||!(sa.flags & 2)) continue;
-if (sa.lang == lang) return sa.alias;
+if (sa.lang == want) return sa.alias;
 if (sa.lang == "en" && en.empty()) en = sa.alias;
 }
 return en;
+}
+
+std::string localizedSectionLabel(const std::string& label,
+                                  const std::string& lang) {
+if (lang.empty() || label.empty()) return label;
+SectionLabelInfo info = classifySectionLabel(label);
+if (!info.found) return label;
+std::string base;
+if (info.classId == "verse" && info.number > 0) {
+  if (lang == "zh-CN" || lang == "zh-TW") {
+    static const char* cn[] = {"一","二","三","四","五","六","七","八","九","十"};
+    base = std::string("主歌") +
+           (info.number <= 10 ? cn[info.number - 1]
+                              : std::to_string(info.number));
+  } else if (lang == "ko") {
+    base = std::to_string(info.number) + "절";
+  } else if (lang == "ja") {
+    base = sectionCanonicalLabel(info.classId, lang) +
+           std::to_string(info.number);
+  } else {
+    base = "Verse " + std::to_string(info.number);
+  }
+} else {
+  base = sectionCanonicalLabel(info.classId, lang);
+  if (base.empty()) return label;
+  if (info.number > 0 && info.classId != "verse")
+    base += (lang == "en" ? " " : "") + std::to_string(info.number);
+}
+if (info.modifier == "final") {
+  if (lang == "en") base = "Final " + base;
+  else if (lang == "zh-CN") base = "最后" + base;
+  else if (lang == "zh-TW") base = "最後" + base;
+  else if (lang == "ja") base = "最終" + base;
+  else if (lang == "ko") base = "마지막 " + base;
+}
+return base;
 }
 
 bool isSectionLabel(const std::string& line, std::string* normalized) {

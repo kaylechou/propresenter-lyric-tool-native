@@ -1072,33 +1072,54 @@ const std::vector<int>& memberPoolIdx,
 const std::vector<SearchCandidate>& candidates,
 int maxLines) {
 // Electron wmConsensusPickRep：片段靠后，行数多者胜，平局来源序小者胜。
+// 审计 S10 增补污染惩罚：整页抓取的非歌词行（相关/推荐/评论/歌单/
+// 专辑/歌手信息等）行数最多反易当选——有效行数 = 总行数 - 3*疑似
+// 非歌词行，按有效行数比，干净文本优先于污染长文本。
+auto effectiveLines = [](const PoolItem& it) {
+  static const char* kSuspect[] = {
+      "相关歌曲", "相关推荐", "热门推荐", "猜你喜欢", "网友评论",
+      "全部评论", "歌单", "专辑：", "专辑:", "歌手：", "歌手:",
+      "作词：", "作词:", "作曲：", "作曲:", "发行时间", "播放量",
+      "收藏量", "分享到", "扫码", "客户端下载"};
+  int suspect = 0;
+  for (const auto& line : it.flat)
+    for (const char* w : kSuspect)
+      if (contains(line, w)) { ++suspect; break; }
+  return static_cast<int>(it.flat.size()) - 3 * suspect;
+};
 int best = -1;
 bool bestFrag = false;
+int bestEff = 0;
 for (int pi: memberPoolIdx) {
 const PoolItem& it = items[pi];
 bool frag = static_cast<double>(it.flat.size()) < maxLines * 0.6 ||
 (contains(candidates[it.index].source, "Musixmatch") &&
 static_cast<int>(it.flat.size()) < maxLines);
+const int eff = effectiveLines(it);
 if (best < 0) {
 best = pi;
 bestFrag = frag;
+bestEff = eff;
 continue;
 }
 if (bestFrag &&!frag) {
 best = pi;
 bestFrag = frag;
+bestEff = eff;
 continue;
 }
 if (bestFrag!= frag) continue;
-if (it.flat.size() > items[best].flat.size()) {
+if (eff > bestEff) {
 best = pi;
 bestFrag = frag;
+bestEff = eff;
 continue;
 }
-if (it.flat.size() == items[best].flat.size() &&
+if (eff == bestEff &&
 it.rank < items[best].rank) {
 best = pi;
 bestFrag = frag;
+bestEff = eff;
 }
 }
 return best;
@@ -1567,6 +1588,8 @@ bool isJunkCandidate(const SearchCandidate& c,
         "baike.baidu.com", "zhidao.baidu.com", "dict.baidu.com",
         "fanyi.baidu.com", "translate.google.com",
         "dictionary.cambridge.org", "merriam-webster.com",
+        // 审计 S1：问答/贴吧类标题含歌名但无歌词正文，恒垃圾
+        "zhihu.com", "tieba.baidu.com", "douban.com",
     };
     for (const char* d : kJunkHosts)
       if (hostIsOrSub(host, d)) return true;
@@ -1586,13 +1609,15 @@ bool isJunkCandidate(const SearchCandidate& c,
       "百度百科", "百科全书", "在线字典", "在线词典", "汉语词典",
       "汉语字典", "成语词典", "单字解释",
   };
+  // kJunkTitle 均为简体无标点，归一化后与原文一致（性能：不再
+  // 每候选 relevanceNorm 走繁转简）。
   for (const char* t : kJunkTitle)
-    if (contains(normTitle, relevanceNorm(t))) return true;
+    if (contains(normTitle, t)) return true;
   // 字典/词典/百科类标题且不带歌词字样：单字/词条页，丢。
-  const bool dictLike = contains(normTitle, relevanceNorm("字典")) ||
-                        contains(normTitle, relevanceNorm("词典")) ||
-                        contains(normTitle, relevanceNorm("百科"));
-  if (dictLike && !contains(normTitle, relevanceNorm("歌词")) &&
+  const bool dictLike = contains(normTitle, "字典") ||
+                        contains(normTitle, "词典") ||
+                        contains(normTitle, "百科");
+  if (dictLike && !contains(normTitle, "歌词") &&
       !contains(normTitle, "lyrics"))
     return true;
   return false;
@@ -1606,37 +1631,71 @@ bool isVideoHost(const std::string& url) {
 }
 }  // namespace
 
-double searchCandidateRelevance(const SearchQuery& query,
-                                const SearchCandidate& candidate) {
+namespace {
+// 相关性查询上下文：cores/artist 只算一次，批量过滤复用
+// （此前每候选重算 titleCores+繁转简，200 候选约 15ms）。
+struct RelevanceContext {
+  std::vector<std::string> cores;
+  std::string artist;
+};
+RelevanceContext makeRelevanceContext(const SearchQuery& query) {
+  return {titleCores(query.title), relevanceNorm(query.artist)};
+}
+double relevanceWithContext(const RelevanceContext& ctx,
+                            const SearchCandidate& candidate) {
   const std::string normTitle = relevanceNorm(candidate.title);
   const std::string normSnippet = relevanceNorm(candidate.snippet);
   if (isJunkCandidate(candidate, normTitle)) return 0.0;
-  const std::string artist = relevanceNorm(query.artist);
+  const std::string& artist = ctx.artist;
   const bool artistHit = artist.size() >= 2 &&
                          (contains(normTitle, artist) ||
                           contains(normSnippet, artist));
-  const bool lyricWord = contains(normTitle, relevanceNorm("歌词")) ||
-                         contains(normSnippet, relevanceNorm("歌词")) ||
+  const bool lyricWord = contains(normTitle, "歌词") ||
+                         contains(normSnippet, "歌词") ||
                          contains(normTitle, "lyrics") ||
                          contains(normSnippet, "lyrics");
   double score = 0.0;
-  const auto cores = titleCores(query.title);
+  bool titleHit = false;
+  const auto& cores = ctx.cores;
   for (std::size_t i = 0; i < cores.size(); ++i) {
-    if (contains(normTitle, cores[i]))
+    if (contains(normTitle, cores[i])) {
       score = std::max(score, i == 0 ? 100.0 : 90.0);
-    else if (contains(normSnippet, cores[i]))
+      titleHit = true;
+    } else if (contains(normSnippet, cores[i]))
       score = std::max(score, 60.0);
   }
+  // 审计 S2：短歌名（核心<=2字）误放率高——须歌手或歌词字样佐证，
+  // 否则压到门槛下（标题恰为短歌名+歌词页仍可由 lyricWord 放行）。
+  if (titleHit && !artistHit && !lyricWord && !cores.empty() &&
+      decodeUtf8(cores[0]).size() <= 2)
+    score = std::min(score, 35.0);
+  // 审计 S2：摘要命中但标题无关（相关推荐区带歌名）不单独放行——
+  // 须同时有歌手或歌词字样佐证，否则压到门槛下。
+  if (!titleHit && score > 0 && !artistHit && !lyricWord) score = 35.0;
   if (score > 0) {
     if (artistHit) score += 20.0;
     if (lyricWord) score += 15.0;
   } else if (artistHit && lyricWord) {
     score = 40.0;  // 歌手+歌词字样（歌名写法差异大时兜底）
   }
+  // 审计 S2：合集/歌单/全部歌曲类列表页降权（抓回整页合集污染共识）；
+  // app 层另有标题过滤，core 口径同步收紧，单首歌词页不受影响。
+  if (score > 0) {
+    static const char* kListTitle[] = {
+        "歌词合集", "歌曲合集", "歌词大全", "全部歌曲", "所有歌曲",
+        "歌曲列表", "歌单", "专辑列表", "歌手全部", "热门歌曲"};
+    for (const char* w : kListTitle)
+      if (contains(normTitle, w)) { score -= 70.0; break; }
+  }
   if (score > 0 && isVideoHost(candidate.url)) score -= 30.0;
   if (score > 0 && !restrictedCandidateKind(candidate.url).empty())
     score -= 20.0;
   return score;
+}
+}  // namespace
+double searchCandidateRelevance(const SearchQuery& query,
+                                const SearchCandidate& candidate) {
+  return relevanceWithContext(makeRelevanceContext(query), candidate);
 }
 bool isRelevantSearchCandidate(const SearchQuery& query,
                                const SearchCandidate& candidate) {
@@ -1649,8 +1708,9 @@ std::vector<SearchCandidate> filterRelevantSearchCandidates(
     int* filteredCount) {
   std::vector<SearchCandidate> out;
   int filtered = 0;
+  const RelevanceContext ctx = makeRelevanceContext(query);
   for (auto c : candidates) {
-    const double score = searchCandidateRelevance(query, c);
+    const double score = relevanceWithContext(ctx, c);
     if (c.text.empty() && score < 40.0) {
       ++filtered;
       continue;
@@ -1690,16 +1750,36 @@ std::vector<SearchQuery> searchQueryVariants(const SearchQuery& query) {
     add({replaceAll(query.title, "你", "祢"), query.artist});
   if (contains(query.title, "祢"))
     add({replaceAll(query.title, "祢", "你"), query.artist});
-  // 2) 繁体歌名歌手（港台歌词站多繁体；祢繁简一致不转禰）
-  add({toTraditional(query.title), toTraditional(query.artist)});
-  // 3) 引号精确核心（去代词+动词前缀，如「一切都更新」）
+  // 2) 简繁互转（港台站多繁体、大陆站多简体；祢繁简一致不转禰）。
+  // 审计 S5：变体最多跑 3 轮，原查询为繁体时简体变体排最后永远
+  // 轮不到——与原查询不同的一形优先，另一形靠后。
+  const bool titleIsTrad = toSimplified(query.title) != query.title;
+  if (titleIsTrad) {
+    add({toSimplified(query.title), toSimplified(query.artist)});
+    add({toTraditional(query.title), toTraditional(query.artist)});
+  } else {
+    add({toTraditional(query.title), toTraditional(query.artist)});
+    add({toSimplified(query.title), toSimplified(query.artist)});
+  }
+  // 3) 去掉歌手只搜歌名（歌手写法/译名对不上时兜底，审计 S4）
+  if (!trim(query.artist).empty() && !trim(query.title).empty())
+    add({trim(query.title), ""});
+  // 4) 引号精确核心（去代词+动词前缀，如「一切都更新」）
   const auto cores = titleCores(query.title);
   if (cores.size() > 1) add({"\"" + cores.back() + "\"", query.artist});
-  // 4) 引号精确全名
+  // 5) 引号精确全名
   if (!trim(query.title).empty())
     add({"\"" + trim(query.title) + "\"", query.artist});
-  // 5) 简体歌名歌手
-  add({toSimplified(query.title), toSimplified(query.artist)});
+  // 6) 英文歌名 + lyrics（中文「歌词」后缀对英文站不友好，审计 S4；
+  // app queryText 见 lyrics 后缀不再追加「歌词」）
+  bool hasLatin = false, hasHan = false;
+  for (char32_t cp : decodeUtf8(query.title)) {
+    if ((cp >= 'a' && cp <= 'z') || (cp >= 'A' && cp <= 'Z'))
+      hasLatin = true;
+    if (isHan(cp)) hasHan = true;
+  }
+  if (hasLatin && !hasHan && !trim(query.title).empty())
+    add({trim(query.title) + " lyrics", query.artist});
   return out;
 }
 
@@ -1806,6 +1886,8 @@ SearchEngineResult SearchClient::queryEngine(
     result.candidates =
         filterRelevantSearchCandidates(query_, resp.candidates, &filtered);
     result.filteredCandidates = filtered;
+    result.failureKind = result.restricted ? "restricted"
+                         : result.candidates.empty() ? "empty" : "ok";
     for (auto& c : result.candidates)
       if (c.source.empty()) c.source = engine.name;
   };
@@ -1813,6 +1895,11 @@ SearchEngineResult SearchClient::queryEngine(
     result.ok = false;
     result.statusCode = resp.statusCode;
     result.restricted = resp.restricted || resp.statusCode == 429;
+    result.failureKind = resp.statusCode == 499 ? "cancelled"
+        : resp.timeout ? "timeout"
+        : resp.networkError ? "network"
+        : result.restricted ? "restricted"
+        : isExplicitRejection(resp) ? "rejected" : "http";
     result.error = resp.error;
     if (result.error.empty()) {
       if (isExplicitRejection(resp))
@@ -1852,6 +1939,7 @@ SearchEngineResult SearchClient::queryEngine(
             result.routeUsed = SearchRoute::Fallback;
             result.statusCode = fb.statusCode;
             result.restricted = fb.restricted || fb.statusCode == 429;
+            result.failureKind = result.restricted ? "restricted" : "ok";
             result.filteredCandidates += filtered;
             result.candidates = std::move(fbCandidates);
             for (auto& c : result.candidates)

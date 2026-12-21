@@ -194,8 +194,17 @@ struct ProOptions {
   ShapeSettings shape;
   std::string revealMode = "none";  // none/line/word
   bool showNextLine = false;        // 下一句小字（页底）
+  std::map<std::string, std::string> nextLineCustom;  // 段落名->自定义下一句
+  double nextLineSize = 36.0;       // 720 基准
+  std::optional<Rgb> nextLineColor;
+  std::string nextLinePos = "bottom";  // bottom/top
   std::map<std::string, Rgb> labelColors;
   std::map<std::string, std::string> labelHotKeys;
+  // 输出段落标签（1.1.1）：语言（空=原文）+ 背景色/文字色覆盖。
+  // .pro 分组色=背景色（样件 Group color）；文字色预览/pptx 用。
+  std::string labelLang;
+  std::optional<Rgb> labelBgColor;
+  std::optional<Rgb> labelTextColor;
   std::map<int, PageStyleOverride> pageStyles;  // 页序(0基,含歌名页)->覆盖
   CcliSettings ccli;
   std::optional<MediaRef> backgroundMedia;  // 背景视频：每页挂载
@@ -262,6 +271,13 @@ struct PptxOptions {
   double titleSizeScale = 1.0;
   ShapeSettings shape;
   bool showNextLine = false;
+  std::map<std::string, std::string> nextLineCustom;
+  double nextLineSize = 36.0;
+  std::optional<Rgb> nextLineColor;
+  std::string nextLinePos = "bottom";
+  std::string labelLang;
+  std::optional<Rgb> labelBgColor;
+  std::optional<Rgb> labelTextColor;
   std::map<int, PageStyleOverride> pageStyles;
   std::vector<uint8_t> backgroundImage;  // 背景图字节（png/jpg）
   std::string backgroundImageExt;        // png/jpg

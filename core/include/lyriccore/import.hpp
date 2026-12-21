@@ -164,6 +164,18 @@ OcrResolution resolveTesseract(const std::string& appDir,
 // 当前平台 + 进程 PATH 的便捷版（app 层启动时调一次）。
 OcrResolution resolveTesseract(const std::string& appDir,
                                const std::string& languages = "chi_sim+eng");
+// 批3B（审计 F22）：extraTessdataDir 为 app 可写语言包目录（下载包
+// 落点，app 已把随包包合并进去）。非空且所需语言在该目录齐全时，
+// 优先用随包/PATH 的 exe + 该目录作 --tessdata-dir，下载包真正被
+// 识别用上；该目录缺包时回退原解析（随包目录/PATH），不假装可用。
+OcrResolution resolveTesseract(const std::string& appDir,
+                               const std::string& pathEnv,
+                               OcrPlatform platform,
+                               const std::string& languages,
+                               const std::string& extraTessdataDir);
+OcrResolution resolveTesseract(const std::string& appDir,
+                               const std::string& languages,
+                               const std::string& extraTessdataDir);
 // 降级文案（与 Electron 版原文对齐，app/index.html 实读）：
 //   识别组件加载失败，请重试，或在第 2 步粘贴歌词。
 //   没识别出文字。换更清晰的谱面，或在第 2 步粘贴歌词。
@@ -201,6 +213,9 @@ class TesseractCliOcrEngine : public OcrEngine {
 // app 层一行接法：makeTesseractEngine(程序所在目录) 后传给 importFile。
 TesseractCliOcrEngine makeTesseractEngine(
     const std::string& appDir, const std::string& languages = "chi_sim+eng");
+TesseractCliOcrEngine makeTesseractEngine(
+    const std::string& appDir, const std::string& languages,
+    const std::string& extraTessdataDir);
 const char* ocrUnavailableNotice();
 // 图片导入：engine 为空或不可用 -> ok=false + 降级提示；成功后识别文本
 // 过谱面过滤（歌谱图片只取歌词），notice 提醒人工校对。
@@ -312,6 +327,7 @@ struct OcrEngineConfig {
   std::string languages = "chi_sim+eng";
   std::string paddleExe;       // 可空：随包/PATH 解析
   std::string paddleModelDir;  // 可空：随包模型目录
+  std::string tessdataDir;     // 可写语言包目录（下载包，批3B F22）
   CloudOcrConfig cloud;
   CloudOcrTransport cloudTransport;  // app 注入；空则云端不可用并降级
 };

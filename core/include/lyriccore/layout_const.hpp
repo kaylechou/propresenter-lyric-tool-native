@@ -13,6 +13,32 @@ inline constexpr double kCanvasBaseW = 1280;
 inline constexpr double kCanvasBaseH = 720;
 inline constexpr double kBaseZhSizeAt720 = 84;
 
+// 多语整块成组联动单一来源（任务A）：拼音/英文/间隙一律按中文字号
+// 等比，锚点为 720 高对照版 zh=84 / pin=34 / en=42、层间隙
+// 拼音->中文 2、中文->英文 4、行间隙 26。zh=84 时与对照版逐值
+// 一致；用户改字号（84/100/150...）或整块 shrink 时同比例缩放，
+// 不再固定绝对间隙。框高倍率留足下行部（拼音>=1.32、英文>=1.38）。
+inline constexpr double kZhBoxRatio = 1.16;
+inline constexpr double kPinBoxRatio = 1.32;
+inline constexpr double kEnBoxRatio = 1.38;
+inline constexpr double kPinSizeAtZh84 = 34;
+inline constexpr double kEnSizeAtZh84 = 42;
+inline double pinSizeForZh(double zh) { return zh * kPinSizeAtZh84 / kBaseZhSizeAt720; }
+inline double enSizeForZh(double zh) { return zh * kEnSizeAtZh84 / kBaseZhSizeAt720; }
+inline double gapAfterPinyinForZh(double zh) { return zh * 2.0 / kBaseZhSizeAt720; }
+inline double gapAfterLyricsForZh(double zh) { return zh * 4.0 / kBaseZhSizeAt720; }
+inline double lineGapForZh(double zh) { return zh * 26.0 / kBaseZhSizeAt720; }
+// 歌名页拼音/英文基准（zh 基准 110 单行/92 多行时 pin=36/en=48，
+// 720 高口径）：随歌名字号等比，用户改基准字号/歌名倍率时同缩。
+inline constexpr double kTitlePinSizeAt720 = 36;
+inline constexpr double kTitleEnSizeAt720 = 48;
+inline double titlePinSizeForZh(double titleZh, double titleBaseZhAt720) {
+  return titleBaseZhAt720 > 0 ? titleZh * kTitlePinSizeAt720 / titleBaseZhAt720 : 0;
+}
+inline double titleEnSizeForZh(double titleZh, double titleBaseZhAt720) {
+  return titleBaseZhAt720 > 0 ? titleZh * kTitleEnSizeAt720 / titleBaseZhAt720 : 0;
+}
+
 // 画布尺寸（输出屏幕像素）。默认 = 样件批次画布，未设置时仅作占位，
 // 是否已设置由 settings 的 tqQtCanvasW/H 记录判定（见 settings.hpp）。
 struct CanvasSize {

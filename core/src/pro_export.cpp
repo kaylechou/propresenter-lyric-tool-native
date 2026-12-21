@@ -388,16 +388,21 @@ Bytes shapeElement(UuidSource& ids, const std::string& name,
 // Decorations: shared geometry (decoration.hpp) -- arm length, thickness
 // and gaps scale with font size (k=zh/(84s)), not only canvas (2026-12-16
 // user detail: 「」distance and size follow font size). Styles per sample.
-void appendDecorations(std::vector<Bytes>& elements, UuidSource& ids,
+DecoFit appendDecorations(std::vector<Bytes>& elements, UuidSource& ids,
                        const ProOptions& opt, const EffectiveStyle& eff,
                        double top, double pageTotal, double basisTotal,
                        double zhSize, double textWidth) {
   const double s = opt.canvasH / kCanvasBaseH;
-  const auto g = fitDecorationCentered(opt.decoration, opt.canvasW,
+  const DecoFit fit = fitDecorationCentered(opt.decoration, opt.canvasW,
                                opt.canvasH, top, pageTotal, basisTotal,
-                               zhSize, textWidth).geometry;
+                               zhSize, textWidth);
+  const auto& g = fit.geometry;
   for (const auto& r : g.rects) {
     DecoStyle ds;
+    // 审计 C①：装饰色统一取主题文字色（预览同口径 alpha 200/255），
+    // 不再恒白——深色文字主题预览所见=导出所得；Frame 保持样件口径。
+    ds.fillColor = eff.color; ds.fillAlpha = 200.0 / 255.0;
+    ds.strokeColor = eff.color;
     ds.shadow = {{315.0}, {5 * s * g.scaleK}, {5 * s * g.scaleK}, 0.75};
     ds.featherRadius = 0.05 * s;
     if (opt.decoration == DecorationKind::VerticalLine) {
@@ -420,6 +425,7 @@ void appendDecorations(std::vector<Bytes>& elements, UuidSource& ids,
       r.cx - r.thickness / 2, r.cy - r.length / 2, r.thickness, r.length,
       r.rotation, ds, eff, s));
   }
+  return fit;
 }
 
 // ---- title-page transition (PRO_EXPORT_GAPS.md §1) ------------------------
@@ -595,6 +601,9 @@ double fitLineSize(const std::string& text, double baseSize, double boxW,
     em += (isHan(cps[i]) ? 1.02 : 0.54) * charScaleAt(fmts, i);
   double size = baseSize;
   while (size > 26.0 && em * size > boxW) size -= 2.0;
+  // 任务A 保入画布：极长行到 26 仍超框时继续等比缩到刚好入框，
+  // 不让中文/拼音锚点溢出左右（拼音 cell 随 zhActual 同缩）。
+  if (em > 0 && boxW > 0 && em * size > boxW) size = boxW / em;
   return size;
 }
 // 装饰基准文本宽估算（旧口径每字 1.02em，逐字倍率乘入；无格式不变）
@@ -605,49 +614,66 @@ double lineBasisWidth(const std::string& text, const CharFormats& fmts,
   for (size_t i = 0; i < n; ++i) w += 1.02 * charScaleAt(fmts, i);
   return w * zhSize;
 }
-TextStyle latinStyle(double fontSize, Rgb color, Rgb strokeColor, double s) {
+TextStyle latinStyle(double fontSize, Rgb color, Rgb strokeColor, double s,
+                     double refSizeAt720 = 34.0) {
   TextStyle st; st.fontName = "MicrosoftYaHei-Bold";
   st.fontFamily = "Microsoft YaHei"; st.bold = true;  // face 派生为 Bold
   st.fontSize = fontSize; st.color = color; st.strokeColor = strokeColor;
-  st.strokeW = 1.5 * s; st.capitalization = 0; st.kerning = 0;
+  // 描边随实际字号等比（任务A）：基准字号（拼音34/英文42 @720）
+  // 时 1.5s 逐值不变，字号放大/缩小时同比例。
+  st.strokeW = refSizeAt720 > 0 ? 1.5 * s * fontSize / (refSizeAt720 * s)
+                                : 1.5 * s;
+  st.capitalization = 0; st.kerning = 0;
   st.shadowOff = true;
   return st;
 }
 // Per-character pinyin, one element centered over each Han character.
-// Cell width cw = zhActual + kerning (kerning is 0 in this export) for Han
-// and other characters, 0.32*zhActual for spaces; non-Han advance the cursor
-// but get no element. Bounds x=cx-8s, w=cw+16s; syllable size
-// min(pinSize, (cw-2)/(chars*0.60)) with no lower bound (degenerate guard
-// only keeps it positive).
+// Cell width cw = zhActual + kerning for Han and other characters,
+// 0.32*zhActual for spaces; non-Han advance the cursor but get no
+// element. 任务A 成组联动：锚点 cell、左右填充 pad=zh*8/84、
+// 音节上限扣减 zh*2/84 全部随中文字号等比（zh=84 时 pad=8、
+// 扣减=2 与对照版逐值一致；画布等比 zh=126@1080 时 pad=12=8s
+// 亦一致），bounds x=cx-pad, w=cw+2pad，框高 pin*1.32。
 void appendPinyin(std::vector<Bytes>& elements, UuidSource& ids,
                   const std::string& line, double y, double zhActual,
-                  const BlockMetrics& m, const ProOptions& opt, double s,
+                  double pinSize, TextAlign align,
+                  const ProOptions& opt, double s,
                   const CharFormats& fmts = {}) {
   auto chars = pinyinPerChar(line, PinyinOptions{opt.pinyinWithTone});
   auto cps = decodeUtf8(line);
   std::vector<double> cellW;
   double totalW = 0;
   for (size_t i = 0; i < chars.size(); ++i) {
-    // 逐字字号倍率进字格宽，拼音仍居中于该字正上方（紧贴铁律）
+    // 逐字字号倍率进字格宽，拼音仍居中于该字正上方（紧贴铁律）；
+    // 审计 C②：字距 kerning 同进槽宽（中文元素 kerning 同值），
+    // 否则字距≠0 时逐字漂移越往右越偏。空格格不加字距。
     double cell = zhActual * charScaleAt(fmts, i);
-    double cw = (i < cps.size() && cps[i] == ' ') ? cell * 0.32 : cell;
+    bool space = (i < cps.size() && cps[i] == ' ');
+    double cw = space ? cell * 0.32 : cell + opt.charSpacing * s;
     cellW.push_back(cw); totalW += cw;
   }
-  double cx = opt.canvasW / 2 - totalW / 2;
+  // 审计 C②：槽位起点随 align+边距（中文框 marginX..marginX+boxW），
+  // 不再恒画布中心——左/右对齐与非对称边距下拼音与中文不错位。
+  const double marginX = 70.0 * s + opt.marginL * s;
+  const double boxW = opt.canvasW - 140.0 * s - (opt.marginL + opt.marginR) * s;
+  double cx = align == TextAlign::Left ? marginX
+            : align == TextAlign::Right ? marginX + boxW - totalW
+            : marginX + boxW / 2 - totalW / 2;
   // 全行统一拼音字号（1.1.1）：最长音节决定缩比，shuāng/shǒu 同号，
   // 不再逐音节各缩各的导致字号不一致。
-  double linePs = m.pinSize;
+  const double pad = zhActual * 8.0 / kBaseZhSizeAt720;
+  double linePs = pinSize;
   for (size_t i = 0; i < chars.size(); ++i)
     if (!chars[i].py.empty())
-      linePs = std::min(linePs, (cellW[i] - 2.0) /
+      linePs = std::min(linePs, (cellW[i] - zhActual * 2.0 / kBaseZhSizeAt720) /
                                     ((double)charCount(chars[i].py) * 0.60));
   for (size_t i = 0; i < chars.size(); ++i) {
     if (!chars[i].py.empty()) {
       double ps = linePs;
       if (ps <= 0) ps = 0.1;  // degenerate guard; formula itself has no floor
       elements.push_back(textElement(ids, "Pinyin", chars[i].py,
-        cx - 8 * s, y, cellW[i] + 16 * s, m.pinSize * 1.32,
-        latinStyle(ps, Rgb{1.0, 0.835, 0.31}, Rgb{0.25, 0.16, 0}, s)));
+        cx - pad, y, cellW[i] + 2 * pad, pinSize * kPinBoxRatio,
+        latinStyle(ps, Rgb{1.0, 0.835, 0.31}, Rgb{0.25, 0.16, 0}, s, 34.0)));
     }
     cx += cellW[i];
   }
@@ -666,19 +692,26 @@ std::vector<uint8_t> exportPro(const Song& song, const std::vector<Page>& pages,
   for (const auto& pg : pages) {
     if (pg.blank()) continue;
     int nn = (int)pg.lines.size();
+    // 歌名拼音/英文随歌名字号等比（任务A）：基准 pin36/en48 乘
+    // 用户字号比与歌名倍率（默认逐值不变）；此前恒 36s/48s，
+    // 中文放大时拼音/英文不跟、比例失调。全歌基准与本页同口径。
+    const double titleScale = opt.titleSizeScale > 0 ? opt.titleSizeScale : 1.0;
     BlockMetrics mm = pg.isTitlePage
-      ? fitBlock(opt.canvasH, nn, (nn <= 1 ? 110.0 : 92.0) * s * opt.baseZhSizeAt720 / kBaseZhSizeAt720,
-                 opt.withPinyin, opt.withEnglish, 26.0, 36.0 * s, 48.0 * s,
+      ? fitBlock(opt.canvasH, nn, (nn <= 1 ? 110.0 : 92.0) * s * opt.baseZhSizeAt720 / kBaseZhSizeAt720 * titleScale,
+                 opt.withPinyin, opt.withEnglish, 26.0,
+                 kTitlePinSizeAt720 * s * opt.baseZhSizeAt720 / kBaseZhSizeAt720 * titleScale,
+                 kTitleEnSizeAt720 * s * opt.baseZhSizeAt720 / kBaseZhSizeAt720 * titleScale,
                  maxCharSizeScale(pg))
       : fitBlock(opt.canvasH, nn, opt.baseZhSizeAt720 * s * paraZhScale(pg),
                  opt.withPinyin, opt.withEnglish, 26.0, 0.0, 0.0,
                  maxCharSizeScale(pg));
-    songBlockH = std::max(songBlockH, mm.totalHeight);
+    songBlockH = std::max(songBlockH,
+        mm.totalHeight + opt.paraSpacing * s * std::max(0, nn - 1));
     for (size_t i = 0; i < pg.lines.size(); ++i)
       songTextW = std::max(songTextW,
           lineBasisWidth(pg.lines[i], formatsAt(pg, i), mm.zhSize));
   }
-  struct CueInfo { std::string uuid; std::string group; Bytes cue; };
+  struct CueInfo { std::string uuid; std::string group; std::string origGroup; Bytes cue; };
   std::vector<CueInfo> cues;
   for (size_t pageIdx = 0; pageIdx < pages.size(); ++pageIdx) {
     const auto& page = pages[pageIdx];
@@ -690,14 +723,27 @@ std::vector<uint8_t> exportPro(const Song& song, const std::vector<Page>& pages,
     // block to fit; English flag is passed through (was hardcoded false).
     // 逐字倍率防护（补丁 B）：fitBlock 按本页最大 sizeScale 重算中文
     // 框高并自动缩整页字号，歌名页（含歌名/歌手逐字）同口径。
+    // 审计 C②.5：本页无任何译文时英文层不占高（与预览/.pptx 同口径）；
+    // 有译文的页整页预留（行间对齐）。全歌装饰基准仍按 withEnglish
+    // 上限算（songBlockH 上方），各页装饰不跳动。
+    bool pageHasEn = false;
+    if (opt.withEnglish)
+      for (const auto& t : page.translations)
+        if (!t.empty()) { pageHasEn = true; break; }
+    const double titleScale = opt.titleSizeScale > 0 ? opt.titleSizeScale : 1.0;
     BlockMetrics m = page.isTitlePage
-      ? fitBlock(opt.canvasH, n, (n <= 1 ? 110.0 : 92.0) * s * opt.baseZhSizeAt720 / kBaseZhSizeAt720 * (opt.titleSizeScale > 0 ? opt.titleSizeScale : 1.0),
-                 opt.withPinyin, opt.withEnglish, 26.0, 36.0 * s, 48.0 * s,
+      ? fitBlock(opt.canvasH, n, (n <= 1 ? 110.0 : 92.0) * s * opt.baseZhSizeAt720 / kBaseZhSizeAt720 * titleScale,
+                 opt.withPinyin, pageHasEn, 26.0,
+                 kTitlePinSizeAt720 * s * opt.baseZhSizeAt720 / kBaseZhSizeAt720 * titleScale,
+                 kTitleEnSizeAt720 * s * opt.baseZhSizeAt720 / kBaseZhSizeAt720 * titleScale,
                  maxCharSizeScale(page))
       : fitBlock(opt.canvasH, n, opt.baseZhSizeAt720 * s * paraZhScale(page),
-                 opt.withPinyin, opt.withEnglish, 26.0, 0.0, 0.0,
+                 opt.withPinyin, pageHasEn, 26.0, 0.0, 0.0,
                  maxCharSizeScale(page));
-    const double top = (opt.canvasH - m.totalHeight) / 2 + (opt.marginT - opt.marginB) * s / 2;
+    // 段距进整块（任务A）：逐行推进含 paraSpacing，居中/装饰包住
+    // 须按含段距的实际块高算，否则块底溢出画布、整块偏心。
+    double pageTotal = m.totalHeight + opt.paraSpacing * s * std::max(0, n - 1);
+    double top = (opt.canvasH - pageTotal) / 2 + (opt.marginT - opt.marginB) * s / 2;
 
     std::vector<Bytes> elements;
     double textW = 0;
@@ -722,6 +768,14 @@ std::vector<uint8_t> exportPro(const Song& song, const std::vector<Page>& pages,
       if (po.italic) eff.italic = *po.italic;
       if (po.shadow) eff.shadow = *po.shadow;
     }
+    // 审计 F10：逐页主题 align/lineHeight 此前 app 填了 core 不读；
+    // 优先级 歌名覆盖 > 逐页主题 > 段落格式 > 全歌（下方 zh 组装）。
+    std::optional<TextAlign> pageAlign;
+    std::optional<double> pageLineHeight;
+    if (auto pit = opt.pageStyles.find((int)pageIdx); pit != opt.pageStyles.end()) {
+      pageAlign = pit->second.align;
+      pageLineHeight = pit->second.lineHeight;
+    }
     // 主题形状几何（gen-*，1920x1080 设计坐标缩放至画布）+ 通用背景形状，
     // 均在装饰/文本之前（底层），不遮挡歌词。
     for (const auto& sh : themeShapes(pageThemeId)) {
@@ -735,10 +789,10 @@ std::vector<uint8_t> exportPro(const Song& song, const std::vector<Page>& pages,
     if (opt.shape.kind != "none" && !opt.shape.kind.empty()) {
       auto rect = shapeRectFor(opt.shape.pos, opt.canvasW, opt.canvasH,
                                ownBasis ? textW : songTextW,
-                               ownBasis ? m.totalHeight : songBlockH,
+                               ownBasis ? pageTotal : songBlockH,
                                opt.shape.w * s, opt.shape.h * s);
       // text 位置形状中心对齐文本块中心
-      double ry = opt.shape.pos == "text" ? top + m.totalHeight / 2 - rect.h / 2 : rect.y;
+      double ry = opt.shape.pos == "text" ? top + pageTotal / 2 - rect.h / 2 : rect.y;
       elements.push_back(shapeElement(ids, "ShapeElement", opt.shape.kind,
           rect.x, ry, rect.w, rect.h, opt.shape.fill, opt.shape.fillAlpha,
           opt.shape.strokeOn, opt.shape.strokeW * s, opt.shape.strokeColor,
@@ -747,9 +801,25 @@ std::vector<uint8_t> exportPro(const Song& song, const std::vector<Page>& pages,
     // 装饰字号基准：跟随全歌规则时恒用歌词基准字号（歌名页 110 不参与
     // 缩放，双直线/四角歌名与歌词页严格统一，疑点 3）；不跟随才用自身。
     const double decoZh = ownBasis ? m.zhSize : opt.baseZhSizeAt720 * s;
-    appendDecorations(elements, ids, opt, eff, top, m.totalHeight,
-                      ownBasis ? m.totalHeight : songBlockH, decoZh,
-                      ownBasis ? textW : songTextW);  // 全歌统一/歌名页自身
+    const DecoFit decoFit = appendDecorations(
+        elements, ids, opt, eff, top, pageTotal,
+        ownBasis ? pageTotal : songBlockH, decoZh,
+        ownBasis ? textW : songTextW);  // 全歌统一/歌名页自身
+    // 审计 C①：装饰 fit 缩小时整页文字块同比例缩（预览已修、导出同病）：
+    // 装饰按缩小几何画、文字按原字号排会压拼音。缩比以 decoZh 为锚
+    // （跟随档 decoZh=歌词基准，歌名页同缩比保持相对比例），块重新居中。
+    if (decoFit.shrunk && decoZh > 0) {
+      const double f = decoFit.zhSize / decoZh;
+      if (f > 0 && f < 1.0) {
+        m.zhSize *= f; m.pinSize *= f; m.enSize *= f;
+        m.blockHeight *= f; m.totalHeight *= f; m.zhBoxHeight *= f;
+        m.gapAfterPinyin *= f; m.gapAfterLyrics *= f; m.lineGap *= f;
+        pageTotal = m.totalHeight + opt.paraSpacing * s * std::max(0, n - 1);
+        top = (opt.canvasH - pageTotal) / 2 +
+              (opt.marginT - opt.marginB) * s / 2;
+        textW *= f;
+      }
+    }
     double y = top;
     // 整页统一字号（疑点 4）：以本页最长行能进括号的字号为准，全页同号，
     // 不再逐行缩（160 档两行差 20 号的问题）。
@@ -764,17 +834,29 @@ std::vector<uint8_t> exportPro(const Song& song, const std::vector<Page>& pages,
         i < (int)page.translations.size() ? page.translations[i] : "";
       const double zhActual = zhPage;
       const CharFormats& fmts = formatsAt(page, (size_t)i);
+      // 审计 C②.3：长行 zhPage 缩小时拼音等比跟缩（此前 pin 恒原值
+      // 比例失调）；对齐口径与中文一致（段落/逐页/歌名覆盖链）。
+      const double pinActual =
+          m.zhSize > 0 ? m.pinSize * zhActual / m.zhSize : m.pinSize;
+      TextAlign lineAlign = page.format.customized
+                                ? (TextAlign)page.format.alignment
+                                : opt.align;
+      if (pageAlign) lineAlign = *pageAlign;
+      if (page.isTitlePage && opt.titleStyle.align)
+        lineAlign = *opt.titleStyle.align;
       if (opt.withPinyin) {
-        appendPinyin(elements, ids, ln, y, zhActual, m, opt, s, fmts);
-        y += m.pinSize * 1.32 + m.gapAfterPinyin;
+        appendPinyin(elements, ids, ln, y, zhActual, pinActual, lineAlign,
+                     opt, s, fmts);
+        y += pinActual * kPinBoxRatio + m.gapAfterPinyin;
       }
       TextStyle zh; zh.fontName = eff.fontName; zh.fontFamily = eff.fontFamily;
       zh.fontSize = zhActual; zh.color = eff.color; zh.gradient = eff.gradient;
       zh.strokeColor = eff.strokeColor;
       zh.bold = eff.bold; zh.italic = eff.italic;
       // 对齐/行距：歌名单独覆盖 > 段落格式 > 全歌样式
-      zh.align = page.format.customized ? (TextAlign)page.format.alignment : opt.align;
+      zh.align = lineAlign;
       zh.lineHeight = page.format.customized ? page.format.lineHeightMultiple : opt.lineHeight;
+      if (pageLineHeight) zh.lineHeight = *pageLineHeight;
       if (page.isTitlePage && opt.titleStyle.align) zh.align = *opt.titleStyle.align;
       if (page.isTitlePage && opt.titleStyle.lineHeight)
         zh.lineHeight = *opt.titleStyle.lineHeight;
@@ -824,33 +906,51 @@ std::vector<uint8_t> exportPro(const Song& song, const std::vector<Page>& pages,
                                        revealCount));
       }
       y += m.zhBoxHeight;  // 含逐字最大倍率，放大字不压英文/下一行
-      if (opt.withEnglish) {
+      if (pageHasEn) {
         y += m.gapAfterLyrics;
         if (!translation.empty()) {
           double enActual = fitLineSize(translation, m.enSize, boxW);
           TextStyle en = latinStyle(enActual, Rgb{0.68, 0.905, 1.0},
-                                    Rgb{0, 0.12, 0.25}, s);
+                                    Rgb{0, 0.12, 0.25}, s, 42.0);
           en.align = zh.align; en.lineHeight = zh.lineHeight;
           elements.push_back(textElement(ids, "English", translation,
-            marginX, y, boxW, m.enSize * 1.38, en));
+            marginX, y, boxW, m.enSize * kEnBoxRatio, en));
         }  // empty translation: layer height reserved, no element written
-        y += m.enSize * 1.38;
+        y += m.enSize * kEnBoxRatio;
       }
       if (i + 1 < n) y += m.lineGap + opt.paraSpacing * s;
     }
     if (opt.showNextLine && !page.isTitlePage) {
-      for (size_t ni = pageIdx + 1; ni < pages.size(); ++ni) {
-        if (pages[ni].blank() || pages[ni].isTitlePage) continue;
+      // 本段落下一句：段末页优先自定义文本，否则下一页首行（1.1.1）
+      std::string nxText;
+      const bool lastOfSection =
+          pageIdx + 1 >= pages.size() ||
+          pages[pageIdx + 1].sectionName != page.sectionName;
+      if (lastOfSection) {
+        auto it = opt.nextLineCustom.find(page.sectionName);
+        if (it != opt.nextLineCustom.end()) nxText = it->second;
+      }
+      if (nxText.empty())
+        for (size_t ni = pageIdx + 1; ni < pages.size(); ++ni) {
+          if (pages[ni].blank() || pages[ni].isTitlePage) continue;
+          nxText = pages[ni].lines[0];
+          break;
+        }
+      if (!nxText.empty()) {
         TextStyle nx; nx.fontName = eff.fontName; nx.fontFamily = eff.fontFamily;
-        nx.fontSize = 36.0 * s; nx.color = eff.color;
-        nx.color.r *= 0.75; nx.color.g *= 0.75; nx.color.b *= 0.75;
+        nx.fontSize = opt.nextLineSize * s;
+        nx.color = opt.nextLineColor ? *opt.nextLineColor : eff.color;
+        if (!opt.nextLineColor) {
+          nx.color.r *= 0.75; nx.color.g *= 0.75; nx.color.b *= 0.75;
+        }
         nx.bold = false; nx.italic = eff.italic;
         nx.strokeColor = eff.strokeColor; nx.strokeW = 1.5 * s;
         nx.align = opt.align; nx.shadowOff = true;
-        elements.push_back(textElement(ids, "NextLine", pages[ni].lines[0],
-            marginX, opt.canvasH - 84.0 * s - opt.marginB * s, boxW,
-            50.0 * s, nx));
-        break;
+        const double nxY = opt.nextLinePos == "top"
+                               ? 34.0 * s + opt.marginT * s
+                               : opt.canvasH - 84.0 * s - opt.marginB * s;
+        elements.push_back(textElement(ids, "NextLine", nxText, marginX,
+                                       nxY, boxW, 50.0 * s, nx));
       }
     }
     // Slide {1 elements, 5 background_color, 6 size, 7 uuid}
@@ -871,17 +971,28 @@ std::vector<uint8_t> exportPro(const Song& song, const std::vector<Page>& pages,
     Bytes act; lenField(act, 1, uuidMsg(ids.next()));
     {
       std::string groupName = page.isTitlePage ? "歌名"
-          : (page.sectionName.empty() ? "歌词" : page.sectionName);
+          : (page.sectionName.empty()
+                 ? "歌词"
+                 : localizedSectionLabel(page.sectionName, opt.labelLang));
       Bytes label; strField(label, 2, attachMedia
           ? mediaDisplayName(*opt.media) : groupName);
-      auto lcIt = opt.labelColors.find(groupName);
+      // 审计 F02：用户逐段色以原文段落名为键，标签语言切换后
+      // 本地化名查不到——原文名与本地化名双查（原文优先）。
+      auto lcIt = opt.labelColors.find(
+          page.isTitlePage ? groupName : page.sectionName);
+      if (lcIt == opt.labelColors.end())
+        lcIt = opt.labelColors.find(groupName);
       if (lcIt != opt.labelColors.end())
         lenField(label, 3, colorMsg(lcIt->second, 1.0));
       lenField(act, 3, label);
     }
     varField(act, 6, 1); varField(act, 9, 11); lenField(act, 23, actSlide);
     std::string cueUuid = ids.next();
-    std::string group = page.isTitlePage ? "歌名" : (page.sectionName.empty() ? "歌词" : page.sectionName);
+    std::string group = page.isTitlePage
+        ? "歌名"
+        : (page.sectionName.empty()
+               ? "歌词"
+               : localizedSectionLabel(page.sectionName, opt.labelLang));
     // Cue {1 uuid, 2 name, 10 actions (slide first, media after), 12 isEnabled}
     Bytes cue; lenField(cue, 1, uuidMsg(cueUuid)); strField(cue, 2, group);
     lenField(cue, 10, act);
@@ -889,7 +1000,8 @@ std::vector<uint8_t> exportPro(const Song& song, const std::vector<Page>& pages,
     if (opt.backgroundMedia)
       lenField(cue, 10, mediaAction(ids, *opt.backgroundMedia));
     varField(cue, 12, 1);
-    cues.push_back({cueUuid, group, cue});
+    cues.push_back({cueUuid, group,
+                    page.isTitlePage ? group : page.sectionName, cue});
   }
 
   Bytes pres;
@@ -930,10 +1042,20 @@ std::vector<uint8_t> exportPro(const Song& song, const std::vector<Page>& pages,
       }
       st.preferredKey = sectionHotKeyForLabel(gname);
     }
-    if (auto lc = opt.labelColors.find(gname); lc != opt.labelColors.end())
+    // 审计 F02/C③：原文名双查；逐段用户色优先于全局标签背景色
+    // （此前背景色恒在最后刷掉全部分组色与用户逐段色）。
+    std::string origName = gname;
+    for (auto& c : cues)
+      if (c.group == gname) { origName = c.origGroup; break; }
+    auto lc = opt.labelColors.find(origName);
+    if (lc == opt.labelColors.end()) lc = opt.labelColors.find(gname);
+    if (lc != opt.labelColors.end())
       st.color = lc->second;
-    if (auto hk = opt.labelHotKeys.find(gname);
-        hk != opt.labelHotKeys.end() && hk->second.size() == 1) {
+    else if (opt.labelBgColor)
+      st.color = *opt.labelBgColor;  // 全局标签背景色（无逐段色时）
+    auto hk = opt.labelHotKeys.find(origName);
+    if (hk == opt.labelHotKeys.end()) hk = opt.labelHotKeys.find(gname);
+    if (hk != opt.labelHotKeys.end() && hk->second.size() == 1) {
       char c = hk->second[0];
       if (c >= 'a' && c <= 'z') c = char(c - 'a' + 'A');
       if (c >= 'A' && c <= 'Z') { st.preferredKey = c - 'A' + 1; st.userKey = true; }

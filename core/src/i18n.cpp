@@ -1,4 +1,5 @@
 #include "lyriccore/i18n.hpp"
+#include <unordered_map>
 namespace lyriccore {
 namespace {
 std::size_t langIndex(UiLang lang) { return static_cast<std::size_t>(lang); }
@@ -1014,44 +1015,44 @@ const std::vector<UiTextEntry>& uiTextEntries() {
       {"pvBgPlay", {"播放", "播放", "Play", "再生", "재생"}},
       // -- 原生菜单未收 39 条（menu.js T 表；Electron 无 zh-TW，繁体格用 zh-CN 值）--
       {"menu.newClear", {"新建清空", "新建清空", "New (Clear All)", "新規作成（すべてクリア）", "새로 만들기(전체 지우기)"}},
-      {"menu.pasteClipboard", {"从剪贴板粘贴", "从剪贴板粘贴", "Paste from Clipboard", "クリップボードから貼り付け", "클립보드에서 붙여넣기"}},
-      {"menu.openTextFile", {"打开歌词 / 字幕文件", "打开歌词 / 字幕文件", "Open Lyrics / Subtitle File", "歌詞 / 字幕ファイルを開く", "가사 / 자막 파일 열기"}},
-      {"menu.importSheet", {"导入图片 / PDF 识别", "导入图片 / PDF 识别", "Import Sheet Image / PDF for Recognition", "楽譜画像 / PDF を読み取って取り込む", "악보 이미지 / PDF 가져와 인식"}},
-      {"menu.importPro", {"导入 .pro 文件", "导入 .pro 文件", "Import .pro File", ".pro ファイルを読み込む", ".pro 파일 가져오기"}},
-      {"menu.exportTxt", {"导出 txt 文本", "导出 txt 文本", "Export as txt", "txt として書き出す", "txt로 내보내기"}},
-      {"menu.exportPro", {"导出 .pro（ProPresenter 7）", "导出 .pro（ProPresenter 7）", "Export .pro (ProPresenter 7)", ".pro で書き出す（ProPresenter 7）", ".pro로 내보내기(ProPresenter 7)"}},
-      {"menu.exportPro6", {"导出 .pro6（ProPresenter 6）", "导出 .pro6（ProPresenter 6）", "Export .pro6 (ProPresenter 6)", ".pro6 で書き出す（ProPresenter 6）", ".pro6으로 내보내기(ProPresenter 6)"}},
-      {"menu.exportProbundle", {"导出 .proBundle（ProPresenter 打包）", "导出 .proBundle（ProPresenter 打包）", "Export .proBundle (ProPresenter package)", ".proBundle で書き出す（ProPresenter パッケージ）", ".proBundle로 내보내기(ProPresenter 패키지)"}},
-      {"menu.copyPaged", {"复制分页文本", "复制分页文本", "Copy Paginated Text", "ページ分割テキストをコピー", "페이지 나눈 텍스트 복사"}},
-      {"menu.undo", {"撤销", "撤销", "Undo", "元に戻す", "실행 취소"}},
+      {"menu.pasteClipboard", {"从剪贴板粘贴", "從剪貼簿貼上", "Paste from Clipboard", "クリップボードから貼り付け", "클립보드에서 붙여넣기"}},
+      {"menu.openTextFile", {"打开歌词 / 字幕文件", "開啟歌詞 / 字幕檔案", "Open Lyrics / Subtitle File", "歌詞 / 字幕ファイルを開く", "가사 / 자막 파일 열기"}},
+      {"menu.importSheet", {"导入图片 / PDF 识别", "匯入圖片 / PDF 辨識", "Import Sheet Image / PDF for Recognition", "楽譜画像 / PDF を読み取って取り込む", "악보 이미지 / PDF 가져와 인식"}},
+      {"menu.importPro", {"导入 .pro 文件", "匯入 .pro 檔案", "Import .pro File", ".pro ファイルを読み込む", ".pro 파일 가져오기"}},
+      {"menu.exportTxt", {"导出 txt 文本", "匯出 txt 文字", "Export as txt", "txt として書き出す", "txt로 내보내기"}},
+      {"menu.exportPro", {"导出 .pro（ProPresenter 7）", "匯出 .pro（ProPresenter 7）", "Export .pro (ProPresenter 7)", ".pro で書き出す（ProPresenter 7）", ".pro로 내보내기(ProPresenter 7)"}},
+      {"menu.exportPro6", {"导出 .pro6（ProPresenter 6）", "匯出 .pro6（ProPresenter 6）", "Export .pro6 (ProPresenter 6)", ".pro6 で書き出す（ProPresenter 6）", ".pro6으로 내보내기(ProPresenter 6)"}},
+      {"menu.exportProbundle", {"导出 .proBundle（ProPresenter 打包）", "匯出 .proBundle（ProPresenter 打包）", "Export .proBundle (ProPresenter package)", ".proBundle で書き出す（ProPresenter パッケージ）", ".proBundle로 내보내기(ProPresenter 패키지)"}},
+      {"menu.copyPaged", {"复制分页文本", "複製分頁文字", "Copy Paginated Text", "ページ分割テキストをコピー", "페이지 나눈 텍스트 복사"}},
+      {"menu.undo", {"撤销", "復原", "Undo", "元に戻す", "실행 취소"}},
       {"menu.redo", {"重做", "重做", "Redo", "やり直す", "다시 실행"}},
-      {"menu.cut", {"剪切", "剪切", "Cut", "切り取り", "잘라내기"}},
-      {"menu.copy", {"复制", "复制", "Copy", "コピー", "복사"}},
-      {"menu.paste", {"粘贴", "粘贴", "Paste", "貼り付け", "붙여넣기"}},
-      {"menu.pasteAndMatchStyle", {"粘贴并匹配样式", "粘贴并匹配样式", "Paste and Match Style", "スタイルを合わせて貼り付け", "스타일 일치시켜 붙여넣기"}},
-      {"menu.del", {"删除", "删除", "Delete", "削除", "삭제"}},
-      {"menu.selectAll", {"全选", "全选", "Select All", "すべて選択", "모두 선택"}},
+      {"menu.cut", {"剪切", "剪下", "Cut", "切り取り", "잘라내기"}},
+      {"menu.copy", {"复制", "複製", "Copy", "コピー", "복사"}},
+      {"menu.paste", {"粘贴", "貼上", "Paste", "貼り付け", "붙여넣기"}},
+      {"menu.pasteAndMatchStyle", {"粘贴并匹配样式", "貼上並配對樣式", "Paste and Match Style", "スタイルを合わせて貼り付け", "스타일 일치시켜 붙여넣기"}},
+      {"menu.del", {"删除", "刪除", "Delete", "削除", "삭제"}},
+      {"menu.selectAll", {"全选", "全選", "Select All", "すべて選択", "모두 선택"}},
       {"menu.quit", {"退出", "退出", "Quit", "終了", "종료"}},
-      {"menu.loadPaste", {"载入并拆页", "载入并拆页", "Load & Paginate", "読み込んでページ分割", "불러와 페이지 나누기"}},
-      {"menu.organize", {"智能整理结构", "智能整理结构", "Smart Organize", "構造を自動整理", "구조 자동 정리"}},
-      {"menu.score", {"歌谱整理", "歌谱整理", "Organize Sheet Music", "楽譜整理", "악보 정리"}},
+      {"menu.loadPaste", {"载入并拆页", "載入並分頁", "Load & Paginate", "読み込んでページ分割", "불러와 페이지 나누기"}},
+      {"menu.organize", {"智能整理结构", "智慧整理結構", "Smart Organize", "構造を自動整理", "구조 자동 정리"}},
+      {"menu.score", {"歌谱整理", "歌譜整理", "Organize Sheet Music", "楽譜整理", "악보 정리"}},
       {"menu.clean", {"智能清理", "智能清理", "Smart Cleanup", "自動クリーンアップ", "스마트 정리"}},
-      {"menu.toSimplified", {"转简体", "转简体", "Convert to Simplified", "簡体字に変換", "간체로 변환"}},
-      {"menu.toTraditional", {"转繁体", "转繁体", "Convert to Traditional", "繁体字に変換", "번체로 변환"}},
-      {"menu.demo", {"载入示例", "载入示例", "Load Demo", "デモを読み込む", "데모 불러오기"}},
-      {"menu.translateToggle", {"多语翻译开关", "多语翻译开关", "Toggle Translation", "翻訳の切り替え", "번역 켜기/끄기"}},
-      {"menu.pinyinToggle", {"加拼音开关", "加拼音开关", "Toggle Pinyin", "ピンインの切り替え", "병음 켜기/끄기"}},
-      {"menu.generate", {"生成对照版", "生成对照版", "Generate Parallel Version", "対照版を生成", "대조판 생성"}},
-      {"menu.theme", {"主题", "主题", "Theme", "テーマ", "테마"}},
+      {"menu.toSimplified", {"转简体", "轉簡體", "Convert to Simplified", "簡体字に変換", "간체로 변환"}},
+      {"menu.toTraditional", {"转繁体", "轉繁體", "Convert to Traditional", "繁体字に変換", "번체로 변환"}},
+      {"menu.demo", {"载入示例", "載入範例", "Load Demo", "デモを読み込む", "데모 불러오기"}},
+      {"menu.translateToggle", {"多语翻译开关", "多語翻譯開關", "Toggle Translation", "翻訳の切り替え", "번역 켜기/끄기"}},
+      {"menu.pinyinToggle", {"加拼音开关", "加拼音開關", "Toggle Pinyin", "ピンインの切り替え", "병음 켜기/끄기"}},
+      {"menu.generate", {"生成对照版", "產生對照版", "Generate Parallel Version", "対照版を生成", "대조판 생성"}},
+      {"menu.theme", {"主题", "主題", "Theme", "テーマ", "테마"}},
       {"menu.zoomIn", {"放大", "放大", "Zoom In", "拡大", "확대"}},
-      {"menu.zoomOut", {"缩小", "缩小", "Zoom Out", "縮小", "축소"}},
+      {"menu.zoomOut", {"缩小", "縮小", "Zoom Out", "縮小", "축소"}},
       {"menu.zoomReset", {"实际大小", "实际大小", "Actual Size", "実際のサイズ", "실제 크기"}},
-      {"menu.fullscreen", {"全屏", "全屏", "Full Screen", "フルスクリーン", "전체 화면"}},
-      {"menu.reload", {"重新加载", "重新加载", "Reload", "再読み込み", "새로 고침"}},
-      {"menu.usage", {"使用说明", "使用说明", "How to Use", "使い方", "사용 설명"}},
-      {"menu.feedback", {"反馈", "反馈", "Feedback", "フィードバック", "피드백"}},
-      {"menu.runlog", {"运行日志", "运行日志", "Run Log", "実行ログ", "실행 로그"}},
-      {"menu.about", {"关于 Pro Pages tool", "关于 Pro Pages tool", "About Pro Pages tool", "Pro Pages tool について", "Pro Pages tool 정보"}},
+      {"menu.fullscreen", {"全屏", "全螢幕", "Full Screen", "フルスクリーン", "전체 화면"}},
+      {"menu.reload", {"重新加载", "重新載入", "Reload", "再読み込み", "새로 고침"}},
+      {"menu.usage", {"使用说明", "使用說明", "How to Use", "使い方", "사용 설명"}},
+      {"menu.feedback", {"反馈", "回饋", "Feedback", "フィードバック", "피드백"}},
+      {"menu.runlog", {"运行日志", "執行記錄", "Run Log", "実行ログ", "실행 로그"}},
+      {"menu.about", {"关于 Pro Pages tool", "關於 Pro Pages tool", "About Pro Pages tool", "Pro Pages tool について", "Pro Pages tool 정보"}},
       // ---- i18n 收尾补入 482 条（tools/gen/gen_i18n_dynamic.js 生成，见 UI_ALIGN.md §6）----
       // 运行时并入池 373 + 占位文 13 + 界面主题名 5 + 静态/属性补译 91。
 #include "i18n_extra_data.inc"
@@ -1068,10 +1069,19 @@ std::string uiTextIn(const std::vector<UiTextEntry>& entries,
                      const std::string& key, UiLang lang) {
   for (const auto& e : entries) {
     if (e.key != key) continue;
-    // 回退链复刻 Electron uiT：请求语 -> en -> zh-CN -> key 本身。
-    // themeSuffix 的 zh 两格有意为空（中文主题名不加后缀，Electron 原样），
-    // 通用链即回退 en 的 " Theme"，不再需要特判。
-    for (UiLang step : {lang, UiLang::En, UiLang::ZhCN}) {
+    // 回退链（批4-B 修 G28）：zh-TW -> zh-CN -> en（繁体缺译宁看简体不看英文）；
+    // 其余请求语 -> en -> zh-CN -> key 本身。
+    // themeSuffix 的 zh 两格有意为空（中文主题名不加后缀），空串即最终值，
+    // 不得回退 en 的 " Theme"（审计 G28 实证 bug）。
+    if (key == "themeSuffix" &&
+        (lang == UiLang::ZhCN || lang == UiLang::ZhTW))
+      return e.texts[langIndex(lang)];
+    const UiLang chain[3] = {lang,
+                             lang == UiLang::ZhTW ? UiLang::ZhCN
+                                                  : UiLang::En,
+                             lang == UiLang::ZhTW ? UiLang::En
+                                                  : UiLang::ZhCN};
+    for (UiLang step : chain) {
       const std::string& t = e.texts[langIndex(step)];
       if (!t.empty()) return t;
     }
@@ -1080,7 +1090,31 @@ std::string uiTextIn(const std::vector<UiTextEntry>& entries,
   return key;  // 未知键原样返回，便于发现漏键
 }
 std::string uiText(const std::string& key, UiLang lang) {
-  return uiTextIn(uiTextEntries(), key, lang);
+  // 批4集成性能：静态表哈希索引（此前每次线性扫 1420 条，
+  // retranslate 数百次调用叠加成启动/切语言热点）。语义同
+  // uiTextIn：未知键原样返回、回退链不变。
+  static const std::unordered_map<std::string, const UiTextEntry*> kIndex =
+      [] {
+        std::unordered_map<std::string, const UiTextEntry*> m;
+        for (const auto& e : uiTextEntries()) m.emplace(e.key, &e);
+        return m;
+      }();
+  auto it = kIndex.find(key);
+  if (it == kIndex.end()) return key;
+  const UiTextEntry& e = *it->second;
+  if (key == "themeSuffix" &&
+      (lang == UiLang::ZhCN || lang == UiLang::ZhTW))
+    return e.texts[langIndex(lang)];
+  const UiLang chain[3] = {lang,
+                           lang == UiLang::ZhTW ? UiLang::ZhCN
+                                                : UiLang::En,
+                           lang == UiLang::ZhTW ? UiLang::En
+                                                : UiLang::ZhCN};
+  for (UiLang step : chain) {
+    const std::string& t = e.texts[langIndex(step)];
+    if (!t.empty()) return t;
+  }
+  return key;
 }
 std::vector<std::string> missingUiTexts(
     const std::vector<UiTextEntry>& entries) {

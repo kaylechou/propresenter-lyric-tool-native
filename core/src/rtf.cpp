@@ -81,8 +81,14 @@ std::string makeRtfRuns(const std::vector<RtfRun>& runsIn, const RtfStyle& st) {
     resolved.push_back(x);
   }
   std::string o = "{\\rtf0\\ansi\\ansicpg1252{\\fonttbl";
-  for (size_t i = 0; i < fonts.size(); ++i)
-    o += "\\f" + std::to_string(i) + "\\fnil " + fonts[i] + ";";
+  for (size_t i = 0; i < fonts.size(); ++i) {
+    // 字体名转义（审计 F09）：手填字体名含 ; } { \\ 会破 fonttbl 结构；
+    // 非 ASCII 走 esc 的 \\u 转义。正常字体名逐字节不变。
+    std::string fname;
+    for (char c : fonts[i])
+      if (c != ';') fname += c;
+    o += "\\f" + std::to_string(i) + "\\fnil " + esc(fname) + ";";
+  }
   o += "}{\\colortbl";
   for (Rgb c : colors) o += ";" + colorTblEntry(c);
   o += ";}{\\*\\expandedcolortbl;";

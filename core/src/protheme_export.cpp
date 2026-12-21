@@ -5,6 +5,17 @@
 #include <algorithm>
 namespace lyriccore {
 namespace {
+// 审计 F14：主题名/后缀含 / \ .. 时消毒，包内路径不越界、不破结构。
+std::string sanitizeThemeDir(std::string v) {
+  for (char& c : v)
+    if (c == '/' || c == '\\' || c == ':' || c == '*' || c == '?' ||
+        c == '"' || c == '<' || c == '>' || c == '|')
+      c = '_';
+  while (!v.empty() && (v.front() == '.' || v.front() == ' '))
+    v.erase(v.begin());
+  while (!v.empty() && (v.back() == '.' || v.back() == ' ')) v.pop_back();
+  return v.empty() ? std::string("Theme") : v;
+}
 using namespace wire;
 
 // 15 张 slide 名（照 Electron PROTHEME_SLIDE_NAMES 顺序，1.1.0 不增删不改名）。
@@ -348,8 +359,14 @@ std::vector<uint8_t> exportProTheme(
   }
 
   std::vector<ZipEntry> entries = {
-      {theme.name + (effective ? effective->nameSuffix : std::string()) + "/Theme", doc, false},
-      {theme.name + (effective ? effective->nameSuffix : std::string()) + "/Assets/", {}, true},
+      {sanitizeThemeDir(theme.name +
+                        (effective ? effective->nameSuffix : std::string())) +
+           "/Theme",
+       doc, false},
+      {sanitizeThemeDir(theme.name +
+                        (effective ? effective->nameSuffix : std::string())) +
+           "/Assets/",
+       {}, true},
   };
   return zipStored(entries, /*fixedTimestamp=*/true);
 }

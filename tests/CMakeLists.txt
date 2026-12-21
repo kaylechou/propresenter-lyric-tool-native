@@ -25,6 +25,12 @@ add_test(NAME library_tests COMMAND library_tests)
 add_executable(pptx_tests test_pptx.cpp)
 target_link_libraries(pptx_tests PRIVATE lyriccore)
 add_test(NAME pptx_tests COMMAND pptx_tests ${CMAKE_CURRENT_BINARY_DIR}/sample.pptx)
+# 任务A 拼音成组联动（锚点/间隙等比、整块入画布、scale_behavior=1）
+add_executable(pinyin_linkage_tests test_pinyin_linkage.cpp)
+target_link_libraries(pinyin_linkage_tests PRIVATE lyriccore)
+add_test(NAME pinyin_linkage_tests COMMAND pinyin_linkage_tests)
+set_tests_properties(pinyin_linkage_tests PROPERTIES
+  LABELS "pinyin;core;paginate;export-pro;export-pptx")
 add_executable(pinyin_trad_tests test_pinyin_trad.cpp)
 target_link_libraries(pinyin_trad_tests PRIVATE lyriccore)
 add_test(NAME pinyin_trad_tests COMMAND pinyin_trad_tests)
@@ -252,3 +258,81 @@ add_executable(protheme110_tests test_protheme110.cpp)
 target_link_libraries(protheme110_tests PRIVATE lyriccore)
 add_test(NAME protheme110_tests COMMAND protheme110_tests)
 set_tests_properties(protheme110_tests PROPERTIES LABELS "core;theme;export-protheme")
+
+# 批3-D 中央库状态/译文落盘/文件夹批量同源（离线假中央库）
+if(TARGET mainwindow)
+  find_package(Qt6 COMPONENTS Test QUIET)
+  if(Qt6Test_FOUND)
+    add_executable(batch3d_app_tests test_batch3d_app.cpp)
+    target_link_libraries(batch3d_app_tests PRIVATE mainwindow Qt6::Test)
+    add_test(NAME batch3d_app_tests COMMAND batch3d_app_tests)
+    set_tests_properties(batch3d_app_tests PROPERTIES
+      ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+      LABELS "connection;app;library;export-pro;export-pptx;translate")
+  endif()
+endif()
+
+# 批3-B 设置单一来源/密钥安全存储/OCR 语言包目录
+if(TARGET mainwindow)
+  find_package(Qt6 COMPONENTS Test QUIET)
+  if(Qt6Test_FOUND)
+    add_executable(batch3b_settings_tests test_batch3b_settings.cpp)
+    target_link_libraries(batch3b_settings_tests PRIVATE mainwindow Qt6::Test)
+    add_test(NAME batch3b_settings_tests COMMAND batch3b_settings_tests)
+    set_tests_properties(batch3b_settings_tests PROPERTIES
+      ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+      LABELS "settings;app;connection;translate;import;ocr")
+  endif()
+endif()
+
+# 批3-A 长操作真后台/取消令牌/实时反馈（离线慢服务端）
+if(TARGET mainwindow)
+  find_package(Qt6 COMPONENTS Test QUIET)
+  if(Qt6Test_FOUND)
+    add_executable(batch3a_ops_tests test_batch3a_ops.cpp)
+    target_link_libraries(batch3a_ops_tests PRIVATE mainwindow Qt6::Test)
+    add_test(NAME batch3a_ops_tests COMMAND batch3a_ops_tests)
+    set_tests_properties(batch3a_ops_tests PROPERTIES
+      ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+      LABELS "connection;app;search;translate;services;import;export-pro")
+  endif()
+endif()
+
+# 批4集成收口（对比度 AA/编排时间线入口/failureKind/预览全歌基准）
+if(TARGET mainwindow)
+  find_package(Qt6 COMPONENTS Test QUIET)
+  if(Qt6Test_FOUND)
+    add_executable(batch4_close_tests test_batch4_close.cpp)
+    target_link_libraries(batch4_close_tests PRIVATE mainwindow Qt6::Test)
+    add_test(NAME batch4_close_tests COMMAND batch4_close_tests)
+    set_tests_properties(batch4_close_tests PROPERTIES
+      ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+      LABELS "connection;app;controls;export-pro;search;ui-theme")
+  endif()
+endif()
+
+# 批4-A 控件细节（❓扩围/菜单/确认/禁用/空状态/拖放/右键）
+if(TARGET mainwindow)
+  find_package(Qt6 COMPONENTS Test QUIET)
+  if(Qt6Test_FOUND)
+    add_executable(batch4a_controls_tests test_batch4a_controls.cpp)
+    target_link_libraries(batch4a_controls_tests PRIVATE mainwindow Qt6::Test)
+    add_test(NAME batch4a_controls_tests COMMAND batch4a_controls_tests)
+    set_tests_properties(batch4a_controls_tests PROPERTIES
+      ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+      LABELS "connection;app;controls")
+  endif()
+endif()
+
+# ❓残留补测（逐控件覆盖率/豁免清单/菜单57/无死键）
+if(TARGET mainwindow)
+  find_package(Qt6 COMPONENTS Test QUIET)
+  if(Qt6Test_FOUND)
+    add_executable(help_coverage_tests test_help_coverage.cpp)
+    target_link_libraries(help_coverage_tests PRIVATE mainwindow Qt6::Test)
+    add_test(NAME help_coverage_tests COMMAND help_coverage_tests)
+    set_tests_properties(help_coverage_tests PROPERTIES
+      ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+      LABELS "connection;app;controls")
+  endif()
+endif()

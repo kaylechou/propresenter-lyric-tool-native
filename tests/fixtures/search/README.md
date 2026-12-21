@@ -24,3 +24,8 @@ DOM 结构（类名/层级）手工构造；标题、摘要、链接均为虚构
 | `google_fallback.html` | 无 `div.g` 时 `#search` 内 `/url?q=http` 通用回落（Electron 备选路径） |
 | `google_blocked.html` | `enablejs` 拦截页（Electron 注释的纯 fetch 常见回包） |
 | `google_no_results.html` | 未找到相关结果页（干净 0 条，非拦截） |
+| `junk_results.html` | 批3-C 垃圾过滤：Bing 结果混百度首页/汉典单字/歌词合集/正常歌词页/视频页 |
+| `body_polluted.html` | 批3-C 正文去污染：歌词容器 + 导航/侧栏相关/评论/页脚 + 裸 captcha 脚本词 |
+| `body_no_container.html` | 批3-C 正文去污染：无容器整页，歌名定位 + 相关/评论尾部截断 |
+| `extra_lrclib_mixed.json` | 批3-C 额外来源相关性：LRCLIB 回错歌+对歌，错歌须过滤 |
+| `extra_central_list.json` | 批3-C 额外来源相关性：中央库列表错歌+对歌，取正文前过滤 |

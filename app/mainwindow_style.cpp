@@ -1,27 +1,39 @@
 // 补丁 C（2026-12-16）：mainwindow 按 9 模块分文件实现同一类，行为不变；
 // 共享状态集中在 mainwindow.hpp，本文件只实现本模块 builder + 方法。
+// 批2-C（2026-12-21）：34 主题缩略图/预览按主题描边·渐变·形状小样
+// （审计 B10/B11/G32）、装饰框按示例行实际宽高（B12）、初始选中与
+// 「已应用/预览中」两态、主题/模板应用后字体页回同步（B09）、
+// 模板 id 防撞（G7）。原地精修，objectName 不变。
 #include "mainwindow_internal.hpp"
+#include <QSet>
 #include <QComboBox>
 #include <QDir>
+#include <QEvent>
 #include <QFileDialog>
+#include <QFontDatabase>
 #include <QHBoxLayout>
 #include <QLineEdit>
 #include <QListWidget>
 #include <QListView>
 #include <QPushButton>
+#include <QTimer>
 #include <QVBoxLayout>
 #include <QLabel>
 #include <QPainter>
+#include <QPainterPath>
 #include <QPixmap>
 #include <QIcon>
 #include <QLinearGradient>
+#include <QSignalBlocker>
 #include "lyriccore/protheme_export.hpp"
 #include "lyriccore/theme.hpp"
 #include <algorithm>
+#include <functional>
 
 namespace {
-// 主题缩略/预览渲染（1.1.1）：按主题字体/颜色/粗斜/对齐/描边色 +
-// 当前装饰叠加，画小样图；深色底模拟敬拜输出画面。
+// 主题缩略/预览渲染：按主题字体/颜色/粗斜/对齐/描边/阴影/渐变 +
+// gen-* 与命名主题的形状小样 + 当前装饰叠加；深色底模拟敬拜输出。
+// 装饰框按示例行实际宽高算（B12），不再是固定比例盒。
 QPixmap renderThemeSample(const lyriccore::ThemeStyle& t, int decoration,
                           int w, int h, const QStringList& lines) {
   QPixmap pm(w, h);
@@ -35,23 +47,110 @@ QPixmap renderThemeSample(const lyriccore::ThemeStyle& t, int decoration,
   bg.setColorAt(0, dark);
   bg.setColorAt(1, QColor(12, 14, 20));
   p.fillRect(pm.rect(), bg);
-  const QRectF box(w * 0.12, h * 0.22, w * 0.76, h * 0.56);
-  QColor decoColor(QString::fromUtf8(t.colorHex));
-  if (!decoColor.isValid()) decoColor = Qt::white;
-  QPen decoPen(decoColor, qMax(1.5, h * 0.018));
+
+  QFont f(QString::fromUtf8(t.fontFamily));
+  int px = qMax(11, (int)(h * (lines.size() > 1 ? 0.17 : 0.22)));
+  f.setPixelSize(px);
+  f.setBold(t.bold);
+  f.setItalic(t.italic);
+  double textW = 0;
+  {
+    const QFontMetrics fm0(f);
+    for (const QString& l : lines)
+      textW = qMax(textW, (double)fm0.horizontalAdvance(l));
+  }
+  if (textW > w * 0.84) {  // 长行缩字号入卡，不溢出缩略图边缘
+    px = qMax(9, (int)(px * w * 0.84 / textW));
+    f.setPixelSize(px);
+    textW = 0;
+    const QFontMetrics fm0(f);
+    for (const QString& l : lines)
+      textW = qMax(textW, (double)fm0.horizontalAdvance(l));
+  }
+  p.setFont(f);
+  const QFontMetrics fm(f);
+  textW = qMin(textW, w * 0.84);
+  const double lineH = fm.height() * qMax(0.8, t.lineHeight);
+  const double textH = lineH * lines.size();
+  const Qt::Alignment align = t.align == lyriccore::TextAlign::Left
+                                  ? Qt::AlignLeft
+                              : t.align == lyriccore::TextAlign::Right
+                                  ? Qt::AlignRight
+                                  : Qt::AlignCenter;
+  const double boxX = align == Qt::AlignLeft    ? w * 0.08
+                      : align == Qt::AlignRight ? w * 0.92 - textW
+                                                : (w - textW) / 2.0;
+  const QRectF box(boxX, (h - textH) / 2.0, textW, textH);
+  QColor textColor(QString::fromUtf8(t.colorHex));
+  if (!textColor.isValid()) textColor = Qt::white;
+  QColor strokeColor = accent;
+
+  // 形状小样（G32）：gen-* 十个 + cmgw2 bar/frame 按 id 画对应几何，
+  // 让 34 张卡片靠形状也能区分；其余命名主题无形状，只靠字体/颜色。
+  const QString id = QString::fromUtf8(t.id);
+  QColor shapeColor = textColor;
+  shapeColor.setAlpha(90);
+  p.setPen(Qt::NoPen);
+  p.setBrush(shapeColor);
+  const double barH = qMax(3.0, h * 0.07);
+  if (id == QStringLiteral("gen-bottom-bar") ||
+      id == QStringLiteral("cmgw2bar")) {
+    p.drawRect(QRectF(0, h - barH * 1.6, w, barH * 1.6));
+  } else if (id == QStringLiteral("gen-top-bar")) {
+    p.drawRect(QRectF(0, 0, w, barH * 1.6));
+  } else if (id == QStringLiteral("gen-double-bars")) {
+    p.drawRect(QRectF(0, h * 0.10, w, barH));
+    p.drawRect(QRectF(0, h * 0.90 - barH, w, barH));
+  } else if (id == QStringLiteral("gen-side-bars")) {
+    p.drawRect(QRectF(0, 0, barH * 1.4, h));
+    p.drawRect(QRectF(w - barH * 1.4, 0, barH * 1.4, h));
+  } else if (id == QStringLiteral("gen-circle-center")) {
+    p.setBrush(Qt::NoBrush);
+    p.setPen(QPen(shapeColor, qMax(2.0, h * 0.02)));
+    const double d = h * 0.86;
+    p.drawEllipse(QRectF((w - d) / 2.0, (h - d) / 2.0, d, d));
+  } else if (id == QStringLiteral("gen-diamond-center")) {
+    p.setBrush(Qt::NoBrush);
+    p.setPen(QPen(shapeColor, qMax(2.0, h * 0.02)));
+    QPolygonF diamond;
+    diamond << QPointF(w / 2.0, h * 0.06) << QPointF(w * 0.94, h / 2.0)
+            << QPointF(w / 2.0, h * 0.94) << QPointF(w * 0.06, h / 2.0);
+    p.drawPolygon(diamond);
+  } else if (id == QStringLiteral("gen-translucent-box")) {
+    QColor fill = textColor;
+    fill.setAlpha(46);
+    p.setBrush(fill);
+    p.drawRoundedRect(box.adjusted(-w * 0.05, -h * 0.10, w * 0.05, h * 0.10),
+                      8, 8);
+  } else if (id == QStringLiteral("gen-frame-line") ||
+             id == QStringLiteral("cmgw2frame") ||
+             id == QStringLiteral("gen-title-frame")) {
+    p.setBrush(Qt::NoBrush);
+    p.setPen(QPen(shapeColor, qMax(2.0, h * 0.018)));
+    p.drawRect(QRectF(w * 0.045, h * 0.07, w * 0.91, h * 0.86));
+  } else if (id == QStringLiteral("gen-title-lines")) {
+    p.drawRect(QRectF(w * 0.30, h * 0.13, w * 0.40, barH * 0.7));
+    p.drawRect(QRectF(w * 0.30, h * 0.87 - barH * 0.7, w * 0.40, barH * 0.7));
+  }
+
+  // 装饰叠加：框随示例行实际宽高（与导出「随整首最长行」同口径的
+  // 小样版），线长 = 文本宽 + 两侧留白，不再固定比例。
+  const double m = qMax(4.0, h * 0.07);
+  const double padX = w * 0.035;
+  QPen decoPen(textColor, qMax(1.5, h * 0.018));
   p.setPen(decoPen);
-  const double m = h * 0.07;
+  p.setBrush(Qt::NoBrush);
   if (decoration == 1) {  // 上下横线
-    p.drawLine(QPointF(box.left(), box.top() - m),
-               QPointF(box.right(), box.top() - m));
-    p.drawLine(QPointF(box.left(), box.bottom() + m),
-               QPointF(box.right(), box.bottom() + m));
+    p.drawLine(QPointF(box.left() - padX, box.top() - m),
+               QPointF(box.right() + padX, box.top() - m));
+    p.drawLine(QPointF(box.left() - padX, box.bottom() + m),
+               QPointF(box.right() + padX, box.bottom() + m));
   } else if (decoration == 2) {  // 左侧竖线
-    p.drawLine(QPointF(box.left() - m, box.top()),
-               QPointF(box.left() - m, box.bottom()));
+    p.drawLine(QPointF(box.left() - padX - m * 0.6, box.top()),
+               QPointF(box.left() - padX - m * 0.6, box.bottom()));
   } else if (decoration == 3) {  // 四角「」
-    const double a = h * 0.16;
-    const QRectF r = box.adjusted(-m, -m, m, m);
+    const double a = qMax(8.0, h * 0.11);
+    const QRectF r = box.adjusted(-padX - m * 0.6, -m, padX + m * 0.6, m);
     p.drawLine(r.topLeft(), r.topLeft() + QPointF(a, 0));
     p.drawLine(r.topLeft(), r.topLeft() + QPointF(0, a));
     p.drawLine(r.topRight(), r.topRight() - QPointF(a, 0));
@@ -61,32 +160,75 @@ QPixmap renderThemeSample(const lyriccore::ThemeStyle& t, int decoration,
     p.drawLine(r.bottomRight(), r.bottomRight() - QPointF(a, 0));
     p.drawLine(r.bottomRight(), r.bottomRight() - QPointF(0, a));
   } else if (decoration == 4) {  // 边框
-    p.setBrush(Qt::NoBrush);
-    p.drawRect(box.adjusted(-m, -m, m, m));
+    p.drawRect(box.adjusted(-padX - m * 0.6, -m, padX + m * 0.6, m));
   }
-  QFont f(QString::fromUtf8(t.fontFamily));
-  f.setPixelSize(qMax(11, (int)(h * (lines.size() > 1 ? 0.17 : 0.22))));
-  f.setBold(t.bold);
-  f.setItalic(t.italic);
-  p.setFont(f);
-  const Qt::Alignment align = t.align == lyriccore::TextAlign::Left
-                                  ? Qt::AlignLeft
-                              : t.align == lyriccore::TextAlign::Right
-                                  ? Qt::AlignRight
-                                  : Qt::AlignCenter;
-  if (t.hasShadow) {
-    p.setPen(QColor(0, 0, 0, 170));
-    p.drawText(box.translated(2, 2), align | Qt::AlignVCenter,
-               lines.join(QLatin1Char('\n')));
+
+  // 文字：阴影 → 描边（路径描边，宽按主题字号口径缩放）→ 填充
+  // （有渐变数据时渐变填充，否则纯色）。逐行按对齐定位。
+  // 小样描边封顶随图高：白字白描边主题按原宽画会糊成一团（G32），
+  // 缩略图只示意描边存在，真实宽窄以分页预览/导出为准。
+  const double strokePx =
+      t.size > 0
+          ? qBound(0.0, t.strokeWidth * px / t.size, qMax(1.0, h * 0.014))
+          : 0.0;
+  for (int i = 0; i < lines.size(); ++i) {
+    const double lw = fm.horizontalAdvance(lines[i]);
+    const double x = align == Qt::AlignLeft    ? box.left()
+                     : align == Qt::AlignRight ? box.right() - lw
+                                               : box.left() + (textW - lw) / 2.0;
+    const double baseline = box.top() + fm.ascent() + i * lineH;
+    QPainterPath path;
+    path.addText(QPointF(x, baseline), f, lines[i]);
+    if (t.hasShadow) {
+      p.save();
+      p.translate(qMax(1.0, h * 0.008), qMax(1.0, h * 0.008));
+      p.fillPath(path, QColor(0, 0, 0, 170));
+      p.restore();
+    }
+    // 描边与文字同色（如白字白描边）时小样不画描边：画了只会糊字，
+    // 真实效果是字形加粗，分页预览/导出仍按主题原值。
+    if (strokePx > 0.3 && strokeColor != textColor) {
+      QPen sp(strokeColor, strokePx);
+      sp.setJoinStyle(Qt::RoundJoin);
+      p.strokePath(path, sp);
+    }
+    if (t.gradient) {
+      QLinearGradient grad(box.topLeft(), box.bottomRight());
+      const auto& g = *t.gradient;
+      grad.setColorAt(0, QColor::fromRgbF(g.start.r, g.start.g, g.start.b));
+      grad.setColorAt(1, QColor::fromRgbF(g.end.r, g.end.g, g.end.b));
+      p.fillPath(path, QBrush(grad));
+    } else {
+      p.fillPath(path, textColor);
+    }
   }
-  p.setPen(decoColor);
-  p.drawText(box, align | Qt::AlignVCenter, lines.join(QLatin1Char('\n')));
   return pm;
 }
+
+// 预览标签尺寸变化时防抖重渲染（B11：固定像素图小窗口裁切/大窗口
+// 留白）。无 Q_OBJECT 的 QObject 子类只重写 eventFilter 即可。
+class PreviewResizer : public QObject {
+ public:
+  explicit PreviewResizer(std::function<void()> fn, QObject* parent)
+      : QObject(parent), fn_(std::move(fn)) {
+    timer_ = new QTimer(this);
+    timer_->setSingleShot(true);
+    timer_->setInterval(120);
+    connect(timer_, &QTimer::timeout, this, [this] { fn_(); });
+  }
+ protected:
+  bool eventFilter(QObject*, QEvent* e) override {
+    if (e->type() == QEvent::Resize) timer_->start();
+    return false;
+  }
+ private:
+  std::function<void()> fn_;
+  QTimer* timer_ = nullptr;
+};
 }  // namespace
 
 QWidget* MainWindow::buildStylePage(QWidget* stack) {
-// 样式页（1.1.1 重排）：左主题卡片网格（缩略小样），右选中实时预览 +
+// 样式页：左主题卡片网格（缩略小样），右选中实时预览 +
 // 装饰说明与选择 + 模板；布局填满，不留大片空白。
 auto* page = new QWidget(stack);
 auto* root = new QHBoxLayout(page);
@@ -103,10 +245,15 @@ themeList_->setIconSize(QSize(168, 84));
 themeList_->setGridSize(QSize(188, 128));
 themeList_->setMovement(QListView::Static);
 themeList_->setSelectionMode(QAbstractItemView::SingleSelection);
+themeList_->setToolTip(QStringLiteral(
+    "单击看预览；双击或点「应用所选主题」才生效。加粗卡片为当前已应用主题。"));
 for (const auto& t : lyriccore::builtinThemes()) {
   auto* it = new QListWidgetItem(QString::fromUtf8(t.name), themeList_);
   it->setData(Qt::UserRole, QString::fromUtf8(t.id));
   it->setTextAlignment(Qt::AlignCenter);
+  it->setToolTip(uiTr(QStringLiteral("qt.themeCardFontTip"))
+                     .arg(QString::fromUtf8(t.name),
+                          QString::fromUtf8(t.fontFamily)));
 }
 left->addWidget(themeList_, 1);
 root->addLayout(left, 3);
@@ -117,11 +264,19 @@ previewLabel->setObjectName("themePreviewLabel");
 right->addWidget(previewLabel);
 themePreview_ = new QLabel(page);
 themePreview_->setObjectName("themePreview");
-themePreview_->setMinimumSize(420, 236);
+themePreview_->setMinimumSize(360, 202);
+themePreview_->setSizePolicy(QSizePolicy::Expanding,
+                             QSizePolicy::Preferred);
 themePreview_->setAlignment(Qt::AlignCenter);
 themePreview_->setStyleSheet(QStringLiteral(
     "background:#14181f;border-radius:12px"));
 right->addWidget(themePreview_);
+auto* themeState = new QLabel(page);
+themeState->setObjectName("themeStateLabel");
+themeState->setWordWrap(true);
+right->addWidget(themeState);
+themePreview_->installEventFilter(
+    new PreviewResizer([this] { refreshThemePreview(); }, themePreview_));
 auto* decoNote = new QLabel(QStringLiteral(
     "主题决定字体、颜色、描边与阴影；装饰是叠加在主题之上的线条/边框，"
     "可与任意主题组合，尺寸随整首最长行缩放。"), page);
@@ -149,6 +304,7 @@ right->addLayout(decoRow);
 auto* row = new QHBoxLayout();
 auto* applyBtn = new QPushButton(QStringLiteral("应用所选主题"), page);
 applyBtn->setObjectName("themeApply");
+applyBtn->setProperty("class", "primary");  // 批4-A/B28 主操作
 connect(applyBtn, &QPushButton::clicked, this, [this]{
   auto* it = themeList_->currentItem();
   if (it) setThemeId(it->data(Qt::UserRole).toString()); });
@@ -178,8 +334,12 @@ mkTpl("applyTemplate", QStringLiteral("应用模板"), [this]{
   if (auto* it = templateList_->currentItem())
     applyStyleTemplateByName(it->text()); });
 mkTpl("deleteTemplate", QStringLiteral("删除模板"), [this]{
-  if (auto* it = templateList_->currentItem())
-    deleteStyleTemplate(it->text()); });
+  if (auto* it = templateList_->currentItem()) {
+    if (!confirmDestructive(
+            uiTr(QStringLiteral("qt.confirmDeleteTemplate")).arg(it->text())))
+      return;
+    deleteStyleTemplate(it->text());
+  } });
 right->addLayout(tplRow);
 right->addStretch();
 root->addLayout(right, 2);
@@ -191,6 +351,15 @@ connect(themeList_, &QListWidget::itemDoubleClicked, this,
         [this](QListWidgetItem* it) {
           if (it) setThemeId(it->data(Qt::UserRole).toString());
         });
+// B10：初始选中当前已应用主题卡（无则首卡），不再无高亮。
+{
+  int rowIdx = 0;
+  for (int i = 0; i < themeList_->count(); ++i)
+    if (themeList_->item(i)->data(Qt::UserRole).toString() == themeId_)
+      rowIdx = i;
+  QSignalBlocker block(themeList_);
+  themeList_->setCurrentRow(rowIdx);
+}
 refreshThemeCards();
 refreshThemePreview();
 return page;
@@ -207,6 +376,13 @@ void MainWindow::refreshThemeCards() {
     if (!t) continue;
     it->setIcon(QIcon(renderThemeSample(
         *t, static_cast<int>(decoration_), 168, 84, sample)));
+    // 已应用主题卡加粗（文本不加前缀，五语重译会覆盖文本但不动字体）。
+    QFont cardFont = it->font();
+    cardFont.setBold(it->data(Qt::UserRole).toString() == themeId_);
+    it->setFont(cardFont);
+    it->setToolTip(uiTr(QStringLiteral("qt.themeCardFontTip"))
+                       .arg(QString::fromUtf8(t->name),
+                            QString::fromUtf8(t->fontFamily)));
   }
 }
 
@@ -227,8 +403,34 @@ void MainWindow::refreshThemePreview() {
   if (lines.isEmpty())
     lines = {uiTr(QStringLiteral("qt.fontPreviewSample")),
              QStringLiteral("一切都更新")};
+  // B11：按标签当前尺寸重渲染（16:9），小窗口不裁、大窗口不留白。
+  int w = themePreview_->width();
+  if (w < 360) w = 460;
+  w = qMin(w, 720);
   themePreview_->setPixmap(renderThemeSample(
-      *t, static_cast<int>(decoration_), 460, 258, lines));
+      *t, static_cast<int>(decoration_), w, w * 9 / 16, lines));
+  // 两态明示（B10）+ 主题字体可用性（G32：商业字体教会电脑多半没有，
+  // 导出后 ProPresenter 会静默替换，先在界面说清）。
+  if (auto* state = findChild<QLabel*>(QStringLiteral("themeStateLabel"))) {
+    const bool applied = id == themeId_;
+    const QString fam = QString::fromUtf8(t->fontFamily);
+    // 批4集成性能：不再每次刷新全量枚举字体库，查缓存族集合。
+    static const QSet<QString> kInstalled = [this] {
+      QSet<QString> set;
+      for (const QString& f : systemFontFamilies())
+        set.insert(f.toLower());
+      return set;
+    }();
+    const bool installed = kInstalled.contains(fam.toLower());
+    state->setText(
+        uiTr(QStringLiteral("qt.themeStateFmt"))
+            .arg(applied ? uiTr(QStringLiteral("qt.themeStateApplied"))
+                         : uiTr(QStringLiteral("qt.themeStatePreviewing")),
+                 QString::fromUtf8(t->name), fam,
+                 installed
+                     ? QString()
+                     : uiTr(QStringLiteral("qt.themeFontNotInstalled"))));
+  }
 }
 
 // 样式/翻译/装饰接线
@@ -238,6 +440,20 @@ void MainWindow::setThemeId(const QString& id) {
   fontPageTouched_ = false;  // 新选主题：主题样式为准，之后字体页改动再优先
   if (auto* t = resolveTheme(id))
     fontFamily_ = QString::fromUtf8(t->fontFamily);
+  // 同步选中卡 + 已应用加粗 + 两态文案 + 字体页回同步（B09/B10）。
+  // 阻断信号防 currentItemChanged 反复刷预览；手动刷一次即可。
+  if (themeList_) {
+    for (int i = 0; i < themeList_->count(); ++i) {
+      if (themeList_->item(i)->data(Qt::UserRole).toString() == id) {
+        QSignalBlocker block(themeList_);
+        themeList_->setCurrentRow(i);
+        break;
+      }
+    }
+  }
+  refreshThemeCards();
+  refreshThemePreview();
+  refreshFontPreview();
   refreshPreview();
   scheduleAutoSave();
   showStatusKey(QStringLiteral("qt.appliedTheme"), {id});
@@ -250,39 +466,78 @@ void MainWindow::setDecorationKind(int kind) {
 bool MainWindow::exportProThemeTo(const QString& dirPath) {
   // 各页分别文件（不要 zip 打包多页）：每页一个 .proTheme，生效层示例
   // 文本取该页首行，字体/字号取当前设置。
+  // 批3-A 真后台逐页生成+写盘，真实页数进度，页间可取消；
+  // 取消时已写出的页保留并如实报数，不假装全导出。
   auto* t = resolveTheme(themeId_);
   if (!t) { setErrorKey(QStringLiteral("qt.selectTheme")); return false; }
   if (pages_.empty()) { setErrorKey(QStringLiteral("qt.noPages")); return false; }
   QDir dir(dirPath);
   if (!dir.exists()) { setErrorKey(QStringLiteral("qt.targetDirMissing")); return false; }
-  beginOpProgress(uiTr(QStringLiteral("qt.progressExporting"))
-                      .arg(QStringLiteral(".proTheme")),
-                  0, (int)pages_.size());
-  for (size_t i = 0; i < pages_.size(); ++i) {
-    updateOpProgress(uiTr(QStringLiteral("qt.progressExporting"))
-                         .arg(QStringLiteral(".proTheme")),
-                     (int)i + 1, (int)pages_.size());
-    lyriccore::ProThemeEffectiveStyle eff;
-    eff.text = pages_[i].lines.empty() ? song_.title : pages_[i].lines[0];
-    eff.fontFamily = fontFamily_.toUtf8().toStdString();
-    eff.size = lyriccore::zhSizeAtCanvas(zhBaseSize_, canvas_.height);
-    eff.nameSuffix = " p" + std::to_string(i + 1) +
-        (pages_[i].isTitlePage ? " 歌名页" : " " + pages_[i].sectionName);
-    auto bytes = lyriccore::exportProTheme(*t, canvas_.width,
-                                           canvas_.height, eff);
-    const QString name = QStringLiteral("%1-p%2.proTheme")
-        .arg(QString::fromUtf8(t->name)).arg((int)i + 1);
-    QFile f(dir.filePath(name));
-    if (!f.open(QIODevice::WriteOnly) ||
-        f.write(reinterpret_cast<const char*>(bytes.data()),
-                (qint64)bytes.size()) != (qint64)bytes.size()) {
-      setErrorKey(QStringLiteral("qt.cannotWriteName"), {name}); endOpProgress(false, statusText()); return false;
-    }
+  const OpToken token = beginOpProgress(
+      uiTr(QStringLiteral("qt.progressExporting"))
+          .arg(QStringLiteral(".proTheme")),
+      0, (int)pages_.size());
+  const lyriccore::ThemeStyle themeCopy = *t;
+  const auto pagesCopy = pages_;
+  const std::string songTitle = song_.title;
+  const std::string fontFamily = fontFamily_.toUtf8().toStdString();
+  const double size = lyriccore::zhSizeAtCanvas(zhBaseSize_, canvas_.height);
+  const int canvasW = canvas_.width, canvasH = canvas_.height;
+  const QString stage = uiTr(QStringLiteral("qt.progressExporting"))
+                            .arg(QStringLiteral(".proTheme"));
+  struct ThemeResult { int written = 0; QString failName; };
+  auto result = std::make_shared<ThemeResult>();
+  auto reporter = std::make_shared<OpReporter>();
+  runOpInBackground(
+      [result, reporter, themeCopy, pagesCopy, songTitle, fontFamily, size,
+       canvasW, canvasH, dirPath, stage](const OpToken& tok) {
+        const QDir outDir(dirPath);
+        for (size_t i = 0; i < pagesCopy.size(); ++i) {
+          if (tok && tok->isCancelled()) return;
+          lyriccore::ProThemeEffectiveStyle eff;
+          eff.text =
+              pagesCopy[i].lines.empty() ? songTitle : pagesCopy[i].lines[0];
+          eff.fontFamily = fontFamily;
+          eff.size = size;
+          eff.nameSuffix =
+              " p" + std::to_string(i + 1) +
+              (pagesCopy[i].isTitlePage ? " 歌名页"
+                                        : " " + pagesCopy[i].sectionName);
+          auto bytes =
+              lyriccore::exportProTheme(themeCopy, canvasW, canvasH, eff);
+          const QString name = QStringLiteral("%1-p%2.proTheme")
+                                   .arg(QString::fromUtf8(themeCopy.name))
+                                   .arg((int)i + 1);
+          const QString partPath =
+              mwdetail::exportPartPath(outDir.filePath(name));
+          if (mwdetail::writeFileBytes(partPath, bytes.data(),
+                                       (qint64)bytes.size()) != 0 ||
+              mwdetail::renameExportPart(outDir.filePath(name)) != 0) {
+            QFile::remove(partPath);
+            result->failName = name;
+            return;
+          }
+          result->written = (int)i + 1;
+          reporter->report(stage, result->written, (int)pagesCopy.size());
+        }
+      },
+      reporter);
+  if (token->isCancelled()) {
+    showStatus(QStringLiteral("导出已取消：已写出 %1/%2 页 .proTheme。")
+                   .arg(result->written)
+                   .arg((int)pages_.size()));
+    endOpFrame(token, OpOutcome::Cancelled, statusText());
+    return false;
+  }
+  if (!result->failName.isEmpty()) {
+    setErrorKey(QStringLiteral("qt.cannotWriteName"), {result->failName});
+    endOpFrame(token, OpOutcome::Fail, statusText());
+    return false;
   }
   recordRecentFile(dirPath);
   showStatusKey(QStringLiteral("qt.proThemeExported"),
                 {QString::number((int)pages_.size())});
-  endOpProgress(true, statusText());
+  endOpFrame(token, OpOutcome::Ok, statusText());
   return true;
 }
 
@@ -290,7 +545,23 @@ bool MainWindow::saveStyleTemplate(const QString& name) {
   const QString n = name.trimmed();
   if (n.isEmpty()) { setErrorKey(QStringLiteral("qt.templateNameEmpty")); return false; }
   lyriccore::SectionStyleTemplate tpl;
-  tpl.id = "tpl-" + std::to_string(templates_.size() + 1);
+  // G7：id 取现有最大序号 +1 并避撞（旧口径 tpl-(数量+1) 删一个再建必撞）。
+  {
+    int next = 1;
+    for (const auto& t : templates_) {
+      const QString id = QString::fromUtf8(t.id);
+      if (id.startsWith(QStringLiteral("tpl-")))
+        next = qMax(next, id.mid(4).toInt() + 1);
+    }
+    auto taken = [this](const std::string& id) {
+      return std::any_of(templates_.begin(), templates_.end(),
+                         [&](const lyriccore::SectionStyleTemplate& t) {
+                           return t.id == id;
+                         });
+    };
+    while (taken("tpl-" + std::to_string(next))) ++next;
+    tpl.id = "tpl-" + std::to_string(next);
+  }
   tpl.name = n.toUtf8().toStdString();
   tpl.font = fontFamily_.toUtf8().toStdString();
   tpl.size = zhBaseSize_;
@@ -354,6 +625,10 @@ bool MainWindow::applyStyleTemplateByName(const QString& name) {
     for (int i = 0; i < sectionCount(); ++i)
       lyriccore::applySectionStyleTemplate(song_, i, t);
     repaginate();
+    // B09/G7：字体页控件回同步（色块/粗斜/对齐/行距），且纯颜色模板
+    // 也落盘，不靠字体/字号 setter 顺带触发。
+    refreshFontPreview();
+    scheduleAutoSave();
     showStatusKey(QStringLiteral("qt.templateApplied"), {name});
     return true;
   }
@@ -377,4 +652,3 @@ QStringList MainWindow::styleTemplateNames() const {
   for (auto& t : templates_) out << QString::fromUtf8(t.name);
   return out;
 }
-

@@ -1,5 +1,8 @@
 cmake_minimum_required(VERSION 3.21)
-project(ProPagesTool VERSION 1.1.1 LANGUAGES CXX)
+project(ProPagesTool VERSION 1.2.0 LANGUAGES CXX)
+# 验收版显示版本（pre-release）：project VERSION 须为纯数字供 Mac bundle/
+# 资源版本用；产物名/CPack/界面显示/更新检查用带 -beta 后缀的显示版本。
+set(LYRICTOOL_DISPLAY_VERSION "1.2.0-beta.1")
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_AUTOMOC ON)
@@ -28,7 +31,7 @@ if(TARGET ProPagesTool)
   set(CPACK_PACKAGE_NAME "ProPagesTool")
   set(CPACK_PACKAGE_VENDOR "JK SPACE")
   set(CPACK_PACKAGE_DESCRIPTION_SUMMARY "ProPresenter 歌词分页工具（Qt 原生版）")
-  set(CPACK_PACKAGE_VERSION "${PROJECT_VERSION}")
+  set(CPACK_PACKAGE_VERSION "${LYRICTOOL_DISPLAY_VERSION}")
   set(CPACK_PACKAGE_INSTALL_DIRECTORY "Pro Pages tool")
   set(CPACK_MONOLITHIC_INSTALL ON)
   set(CPACK_PACKAGE_CHECKSUM SHA256)
@@ -56,7 +59,7 @@ if(TARGET ProPagesTool)
 
   # NSIS（仅 Win 生成器用到）：exe 在包根目录，故 EXECUTABLES_DIRECTORY="."
   set(CPACK_NSIS_PACKAGE_NAME "Pro Pages tool")
-  set(CPACK_NSIS_DISPLAY_NAME "Pro Pages tool ${PROJECT_VERSION}")
+  set(CPACK_NSIS_DISPLAY_NAME "Pro Pages tool ${LYRICTOOL_DISPLAY_VERSION}")
   set(CPACK_NSIS_EXECUTABLES_DIRECTORY ".")
   set(CPACK_NSIS_INSTALLED_ICON_NAME "Pro Pages tool.exe")
   # NSIS 安装/卸载程序图标（与 exe 内嵌图标同源，见 app/icons/）

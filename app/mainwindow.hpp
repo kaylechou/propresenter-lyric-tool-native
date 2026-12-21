@@ -16,7 +16,11 @@
 #include "lyriccore/export_options.hpp"
 #include "lyriccore/import.hpp"
 #include <map>
+#include <atomic>
 #include <functional>
+#include <memory>
+#include <mutex>
+#include <vector>
 #include <QMap>
 #include <QStringList>
 #include <QElapsedTimer>
@@ -43,7 +47,7 @@ class QMenu;
 class QCloseEvent;
 class QDragEnterEvent;
 class QDropEvent;
-class PreviewCanvas;
+#include "preview_canvas.hpp"
 // 前后端连接层：界面只经本类调 core（清理/分页/拼音/导出），core 结果回填预览，
 // 错误经 statusMessage 信号 + 状态栏提示。集成测试直接驱动本类控件验证全链路。
 // 补丁 C（2026-12-16）：实现按 9 模块分文件（app/mainwindow_<模块>.cpp +
@@ -101,8 +105,13 @@ class MainWindow : public QMainWindow {
   // Line.translation，原文永不静默覆盖；行数不一致拒绝填入。
   QString translatedText() const { return lastTranslatedText_; }
   bool applyTranslationToLines();
-  // 可选 API 密钥：密码框输入、只存 QSettings 独立键
-  // tqQtTranslateApiKey（不进 settings snapshot/KV 白名单、不回显）；
+  // 批3-D 译文落盘：当前歌译文写 sidecar；按原文行恢复空译文行
+  // （重跑清理/管线完成时自动接线，见 040 pipelineFinished 钩子）。
+  bool persistCurrentTranslations();
+  int restorePersistedTranslations();
+  // 可选 API 密钥：密码框输入、经 secret_store 保护后存 QSettings
+  // 独立键 tqQtTranslateApiKey[.<provider>]（Win DPAPI/Mac Keychain/
+  // 其它本机绑定混淆；不进 settings snapshot/KV 白名单、不回显）；
   // hasTranslateApiKey 只报有无，永不返回明文给界面/日志。
   bool hasTranslateApiKey() const { return !translateApiKey_.isEmpty(); }
   bool saveTranslateApiKey(const QString& key);  // 空=清除
@@ -128,9 +137,20 @@ class MainWindow : public QMainWindow {
   // 实时进度（1.1.1）：阶段/百分比/用时/每来源状态，测试可读
   QString opProgressText() const { return opStageText_; }
   int opProgressValue() const { return opDone_; }
+  int opProgressTotal() const { return opTotal_; }
   bool opProgressVisible() const;
+  // 批3-A 长操作统一取消：状态栏取消按钮与各模态对话框内取消按钮
+  // 共用入口；opRunning/opCancellable 供界面禁用与测试读状态。
+  bool opRunning() const { return !opStack_.empty(); }
+  bool opCancellable() const;
+  bool requestOpCancel();
+  bool lastOpCancelled() const { return lastOpCancelled_; }
+  QString lastOpOutcome() const { return lastOpOutcome_; }
   QString searchSourceStatusText() const {
-    return searchSourceStatuses_.join(QStringLiteral(" · "));
+    // 中文源状态行显示时动态译，切语言重译不残留上一语言（批4-B）。
+    QStringList out;
+    for (const QString& line : searchSourceStatuses_) out << dynTr(line);
+    return out.join(QStringLiteral(" · "));
   }
   // 搜索结果呈现（只推荐不覆盖：点选才填入输入框）
   int searchCandidateCount() const {
@@ -214,11 +234,30 @@ class MainWindow : public QMainWindow {
   QStringList recentFiles() const { return recentFiles_; }
   void recordRecentFile(const QString& path);
   bool handleDroppedFiles(const QStringList& paths);  // 拖放导入入口
+  // 批4-A 删除/覆盖确认（审计 E07）：用户点击层调用，函数 API 本身
+  // 不弹（测试/程序路径不变）。property tqSuppressConfirm=true 时
+  // 直接放行（自动化/截图 harness 用，生产默认确认）。
+  bool confirmDestructive(const QString& body);
+  // 批4-A 禁用态/空状态统一刷新（E07/E08）：预览翻页、段落移动、
+  // 歌库/模板/搜索空占位与相关按钮可用性。幂等，可反复调用。
+  void refreshControlStates();
   int findReplaceInInput(const QString& find, const QString& repl,
                          bool replaceAll);  // 返回替换处数；all=false 替一处
   bool findNextInInput(const QString& find);
   QDialog* createFindReplaceDialog();
   QDialog* createUsageDialog();
+  // 批3-E 顶栏网络测试：直连四引擎+备用线路分阶段真实请求，
+  // 每阶段结果/用时/失败原因，可取消（实现 mainwindow_shell.cpp）。
+  QDialog* createNetworkTestDialog();
+  // 离线测试注入点：非空时直连/备用各只测该 URL（假服务端），
+  // timeoutMs 为单阶段超时；生产默认空走真实线路、10 秒。
+  void setNetworkTestEndpoints(const QString& directUrl,
+                               const QString& backupUrl,
+                               int timeoutMs = 10000) {
+    netTestDirectUrl_ = directUrl;
+    netTestBackupUrl_ = backupUrl;
+    netTestTimeoutMs_ = timeoutMs < 100 ? 100 : timeoutMs;
+  }
   QDialog* createRunLogDialog();
   QDialog* createAboutDialog();
   QDialog* createPreviewZoomDialog(int pageIdx);  // 页列表放大弹层
@@ -266,12 +305,18 @@ class MainWindow : public QMainWindow {
                            const QString& backupApiBase = QString());
   bool saveGithubSyncSettings(const QString& owner, const QString& repo,
                               const QString& pat);
+  bool clearGithubPat();  // 显式清除 PAT（保存时留空=不改，审计 G11）
+  bool hasGithubPat() const { return !ghPat_.isEmpty(); }
   bool githubCreateRepo();   // 手动建仓（私有）
   bool githubSyncPush();     // 索引+单歌文件推送（删除不同步）
   bool githubSyncPull();     // 索引拉取（冲突保留双方）
   QString githubSyncStatus() const { return githubSyncStatus_; }
   QDialog* createGithubSyncDialog();
-  QDialog* createCentralLibraryDialog();
+  // 中央共享歌库对话框（唯一版，mainwindow_library.cpp）：多槽同步
+  // 状态、查重查全且失败不上传、同意撤回落盘复核、空正文不载入；
+  // 批3集成接批3-A 取消令牌/防重入/阶段状态（对话框内取消钮）。
+  // 歌库页与菜单入口均指此函数；services030 旧版已删，不双存。
+  QDialog* createCentralLibraryDialogFixed();
   // 更新自动下载（GitHub 线路+sha256 校验，备用注入点默认空）
   bool downloadUpdateTo(const QString& dirPath);
   bool downloadUpdateFile(const QString& url, const QString& sha256Url,
@@ -350,7 +395,13 @@ class MainWindow : public QMainWindow {
   QDialog* createOcrPacksDialog();
   bool downloadOcrPack(const QString& code);
   bool ocrPackInstalled(const QString& code) const;
+  // 下载/有效语言包目录：恒为可写设置目录 ocr-tessdata（批3B 审计
+  // F22：旧实现优先随包只读目录，下载写不进或装了识别不认）。
+  // 识别前 prepareOcrTessdataDir 把随包包合并进该目录，tesseract
+  // --tessdata-dir 只认这一个目录，下载包与随包包同目录共存。
   QString ocrTessdataDir() const;
+  QStringList ocrBundledTessdataDirs() const;
+  bool prepareOcrTessdataDir() const;  // 合并随包包到可写目录
   void setOcrPackBaseUrl(const QString& base) { ocrPackBaseUrl_ = base; }
   // 文件关联/双击打开（命令行参数）
   bool openCommandLineFile(const QString& path);
@@ -432,17 +483,92 @@ class MainWindow : public QMainWindow {
   void setErrorKey(const QString& key, const QStringList& args = {});
   void fitNavText();
   void setStatusLabel(const QString& msg);  // 省略显示+tooltip 全文（1.1.1）
-  // 长操作实时反馈：begin/update/end + 用时定时器 + 成败变色。
-  // done<0 或 total<=0 为忙碌动画（不确定进度）；否则百分比。
-  void beginOpProgress(const QString& stageText, int done = -1,
-                       int total = 0);
+  // ---- 批3-A 长操作真后台/取消令牌/实时反馈（审计 A L1/L2/L13）----
+  // 取消令牌：UI 线程点取消置位并触发 abort 钩子（网络 reply abort/
+  // 搜索停止/翻译 cancelAll）；后台线程与阶段边界轮询 isCancelled。
+  // 钩子只许做线程安全动作（abort 经 queued 投递、原子置位），
+  // 不许直接碰控件。setAbort 时若已取消立即触发，防竞态漏 abort。
+  struct OpCancelToken {
+    std::atomic<bool> cancelled{false};
+    std::mutex mutex;
+    std::function<void()> abortHook;
+    bool isCancelled() const { return cancelled.load(); }
+    void setAbort(std::function<void()> hook) {
+      {
+        std::lock_guard<std::mutex> lock(mutex);
+        abortHook = std::move(hook);
+      }
+      if (isCancelled()) fireAbort();
+    }
+    void clearAbort() {
+      std::lock_guard<std::mutex> lock(mutex);
+      abortHook = nullptr;
+    }
+    void fireAbort() {
+      std::function<void()> hook;
+      {
+        std::lock_guard<std::mutex> lock(mutex);
+        hook = abortHook;
+      }
+      if (hook) hook();
+    }
+    void cancel() {
+      if (!cancelled.exchange(true)) fireAbort();
+    }
+  };
+  using OpToken = std::shared_ptr<OpCancelToken>;
+  // 后台线程进度汇报：只写共享结构，主线程等待循环轮询后上屏，
+  // 后台永不直接碰控件。done/total 只报真实分母，无分母报 -1/0。
+  struct OpReporter {
+    std::mutex mutex;
+    QString stage;
+    int done = -1;
+    int total = 0;
+    bool dirty = false;
+    void report(const QString& s, int d = -1, int t = 0) {
+      std::lock_guard<std::mutex> lock(mutex);
+      stage = s; done = d; total = t; dirty = true;
+    }
+  };
+  using OpReporterPtr = std::shared_ptr<OpReporter>;
+  enum class OpOutcome { Ok, Fail, Cancelled };
+  // 长操作实时反馈：begin/update/end + 用时定时器 + 成败/取消变色。
+  // op 栈：嵌套操作（导出内管线、上传内查重、继续搜索内抓正文）
+  // 各有帧，内层 end 恢复外层阶段/进度/用时，不再互相覆盖（L1）。
+  // done<0 或 total<=0 为忙碌动画（不确定进度）；否则真实百分比，
+  // 禁止写死估算百分比（假百分比已清，见批3-A 报告）。
+  OpToken beginOpProgress(const QString& stageText, int done = -1,
+                          int total = 0, bool cancellable = true);
   void updateOpProgress(const QString& stageText, int done = -1,
                         int total = 0);
+  // 异步完成（翻译/更新检查）按令牌结束自己那帧，不误关栈顶。
+  void updateOpFrame(const OpToken& token, const QString& stageText,
+                     int done = -1, int total = 0);
   void endOpProgress(bool ok, const QString& finalText = QString());
+  void endOpFrame(const OpToken& token, OpOutcome outcome,
+                  const QString& finalText = QString());
+  void endOpCancelled(const QString& finalText = QString());
+  OpToken currentOpToken() const;
+  // 后台线程的当前令牌（thread_local）：syncHttp 在 worker 线程
+  // 取令牌不读 UI 线程的 opStack_，避免数据竞争。
+  static OpToken& tlsOpToken() {
+    static thread_local OpToken token;
+    return token;
+  }
+  bool currentOpCancelled() const;
+  // 真后台执行：work 在 QThread 跑（有事件分发器，云端 OCR 的
+  // syncHttp 在本线程自建 NAM 合法），主线程嵌套事件循环等待，
+  // 界面/用时/取消按钮全程可响应；reporter 轮询上屏。
+  // work 只许碰拷贝数据与 core，不许碰控件/成员共享状态。
+  void runOpInBackground(
+      const std::function<void(const OpToken&)>& work,
+      const OpReporterPtr& reporter = nullptr);
   struct OpProgressGuard {
     MainWindow* w = nullptr;
     bool ok = false;
     QString finalText;
+    OpToken token;      // begin 后赋值；空则结束栈顶（旧口径）
+    bool cancelled = false;
     ~OpProgressGuard();
   };
   QString opElapsedSuffix() const;
@@ -462,13 +588,29 @@ class MainWindow : public QMainWindow {
   QLabel* status_ = nullptr;
   QString statusFullText_;
   QProgressBar* opProgress_ = nullptr;
+  QPushButton* opCancelBtn_ = nullptr;  // 状态栏取消（模态时对话框内另有）
   QTimer* opTimer_ = nullptr;
+  struct OpFrame {
+    QString stage;
+    QString speed;
+    int done = -1;
+    int total = 0;
+    bool cancellable = true;
+    QElapsedTimer elapsed;
+    OpToken token;
+  };
+  std::vector<OpFrame> opStack_;
+  bool lastOpCancelled_ = false;
+  QString lastOpOutcome_;  // ok/fail/cancelled（最近结束帧）
+  // 旧成员口径保留为栈顶镜像（测试/既有读点不变）。
   QElapsedTimer opElapsed_;
   bool opActive_ = false;
   QString opStageText_;
   QString opSpeedText_;
   int opDone_ = -1;
   int opTotal_ = 0;
+  void syncOpMirror();
+  void applyOpFrameToUi();
   QStringList searchSourceStatuses_;  // 每来源差异化状态行
   QLabel* searchProgressLabel_ = nullptr;
   QString uiLang_ = QStringLiteral("zh-CN");
@@ -481,6 +623,20 @@ class MainWindow : public QMainWindow {
   QCheckBox* toneCheck_ = nullptr;
   QCheckBox* titleFollowCheck_ = nullptr;
   bool titleFollows_ = true;
+  // 输出段落标签（1.1.1）：语言 follow/zh-CN/zh-TW/en/ja/ko + 背景/文字色
+  QString labelLang_ = QStringLiteral("follow");
+  QString labelBgHex_ = QStringLiteral("#335577");
+  QString labelTextHex_ = QStringLiteral("#ffffff");
+  QString effectiveLabelLang() const {
+    return labelLang_ == QStringLiteral("follow") ? uiLang_ : labelLang_;
+  }
+  template <typename Opt> void applyLabelOptions(Opt& opt) const {
+    opt.labelLang = effectiveLabelLang().toStdString();
+    opt.labelBgColor =
+        lyriccore::hexToRgb(labelBgHex_.toStdString());
+    opt.labelTextColor =
+        lyriccore::hexToRgb(labelTextHex_.toStdString());
+  }
   lyriccore::SearchClient searchClient_;
   SearchNetClient* searchNet_ = nullptr;  // 真实 transport（默认直连四引擎）
   QListWidget* searchResults_ = nullptr;
@@ -492,6 +648,8 @@ class MainWindow : public QMainWindow {
   QPushButton* searchApplyRecBtn_ = nullptr;
   lyriccore::SearchOutcome lastSearchOutcome_;
   bool searchRunning_ = false;  // 同步 transport 嵌套事件循环防重入
+  int searchEnginesDone_ = 0;   // 每来源真实完成数（进度分母=引擎数）
+  lyriccore::SearchQuery lastSearchQuery_;  // 继续搜索复用同一查询
   void refreshSearchUi();       // 结果列表/共识高亮/按钮状态按 outcome 刷新
   // ---- 校对模块（六开关）----
   QCheckBox* optNotation_ = nullptr; QCheckBox* optChords_ = nullptr;
@@ -541,6 +699,8 @@ class MainWindow : public QMainWindow {
   QString pendingTargetLang_;       // 在途请求的目标语言（填入时判大写）
   QString lastTranslatedText_;      // 最近一次译文（与译文区同步）
   bool translateInFlight_ = false;
+  OpToken translateOpToken_;    // 翻译帧令牌（取消/换腿阶段按帧更新）
+  bool translateCancelled_ = false;
   QString translateApiKey_;         // 内存镜像；落盘只走独立 QSettings 键
   bool translateKeyLoaded_ = false;
   QString translateDirectUrl_;      // AI 端点注入（空=未注入，走机翻）
@@ -572,6 +732,9 @@ class MainWindow : public QMainWindow {
   // ---- 帮助（更新/反馈，mainwindow_services.cpp）----
   QNetworkAccessManager* updateNam_ = nullptr;
   bool updateInFlight_ = false;
+  OpToken updateOpToken_;       // 更新检查帧令牌
+  bool updateCheckCancelled_ = false;
+  class QNetworkReply* updateReply_ = nullptr;  // 在途检查 reply（取消 abort）
   QString updateBackupApiBase() const;  // env 优先，其次 QSettings，空=无
   void startUpdateLeg(const lyriccore::UpdateConfig& cfg, bool useBackup);
   // ---- 设置持久化 + 画布屏幕 ----
@@ -617,10 +780,17 @@ class MainWindow : public QMainWindow {
   QString pluwenBase_, pluwenShareId_, feedbackWorkerBase_;
   QString lastDownloadRoute_;
   QString enzonicMirrorUrl_, enzonicUsageUrl_;
+  QString netTestDirectUrl_, netTestBackupUrl_;  // 批3-E 测试注入（默认空）
+  int netTestTimeoutMs_ = 10000;
   lyriccore::EnzonicUsage enzonicServerUsage_;  // 最近一次服务端汇总
   int lastEnzonicAlert_ = 0;
   std::vector<lyriccore::FeedbackIssue> feedbackIssues_;
   QString ocrPackBaseUrl_;  // 空=core 钉版地址；测试注入假服务端
+  // 服务类长操作防重入（对话框连点/嵌套事件循环期间重复触发）
+  bool githubOpInFlight_ = false;
+  bool downloadInFlight_ = false;
+  bool ocrPackInFlight_ = false;
+  bool feedbackListInFlight_ = false;
   lyriccore::OcrEngineConfig loadOcrEngineConfig();
   lyriccore::OcrResult cloudOcrTransport(
       const std::string& imagePath,
@@ -628,7 +798,7 @@ class MainWindow : public QMainWindow {
   QTimer* draftTimer_ = nullptr;
   QString draftFilePath() const;
   void scheduleDraftSave();
-  struct SyncHttpResult { int status = 0; QByteArray body; bool networkError = false; bool timeout = false; QMap<QString, QString> headers; };
+  struct SyncHttpResult { int status = 0; QByteArray body; bool networkError = false; bool timeout = false; QMap<QString, QString> headers; bool cancelled = false; };
   SyncHttpResult syncHttp(
       const QString& method, const QString& url, const QByteArray& body,
       const QString& bearerToken = QString(),
@@ -638,6 +808,16 @@ class MainWindow : public QMainWindow {
   QString githubApiBase() const;
   QStringList categoryNamesForSong(const lyriccore::LibSong& song) const;
   // ---- 0.4.0 状态 ----
+  // 批3B 单一来源：adv_ 是 67 字段唯一权威；fontFamily_/zhBaseSize_/
+  // maxChars_ 等 UI 成员只是镜像。保存/存预设前 syncAdvFromUi 把
+  // UI 镜像写回 adv_ 全字段；载入/应用预设后 syncUiFromAdv 把
+  // adv_ 全字段推回 UI（含此前 16 个双轨字段）。presentFields 非空
+  // 时只同步预设中实际存在的字段（部分预设不重置未写字段，审计 G6）。
+  void syncAdvFromUi();
+  void syncUiFromAdv(const QStringList& presentFields = {});
+  // 翻译九家密钥 + GitHub PAT 旧明文迁移（loadSettingsNow 调用；
+  // 逐键 secret_store 迁移，失败键保留原文件并在状态栏点名）。
+  void migratePlaintextSecrets(const QString& iniPath);
   lyriccore::Settings adv_;  // 高级设置（67 字段口径，预设共用）
   bool fontPageTouched_ = false;  // 字体页改动后优先于主题
   std::map<int, QString> pageThemes_;  // 页序->主题 id（逐页主题）
@@ -652,7 +832,45 @@ class MainWindow : public QMainWindow {
   QWidget* presentWindow_ = nullptr;
   int presentPage_ = -1;
   void refreshPresentWindow();
+  void fillNextLinePreviewOpt(int pageIdx, PreviewCanvas::Options& opt) const;
+  // 批4集成 C⑥ caller：全歌装饰基准（整首最长行/最大块，与 .pro
+  // 导出同一 fitBlock/估宽口径）+ 歌名跟随档 + 字距填入预览选项；
+  // 主预览与放大查看共用，翻页装饰不跳动。实现 mainwindow_preview。
+  void fillSongBasisPreviewOpt(PreviewCanvas::Options& opt) const;
   const lyriccore::ThemeStyle* resolveTheme(const QString& id) const;
   void applyAdvToProOptions(lyriccore::ProOptions& opt) const;
   void applyAdvToPptxOptions(lyriccore::PptxOptions& opt) const;
+  // 批3-D 文件夹批量同源：高级设置同一套组装，但逐页主题/标签分组
+  // 页取被导出歌曲自身的（不串当前歌的 pageThemes_/pages_），且不
+  // 触发当前输入保鲜重跑（保鲜由文件夹导出入口统一做一次）。
+  void applyAdvToProOptionsFor(lyriccore::ProOptions& opt,
+                               const std::map<int, QString>& pageThemes,
+                               const std::vector<lyriccore::Page>& labelPages) const;
+  void applyAdvToPptxOptionsFor(lyriccore::PptxOptions& opt,
+                                const std::map<int, QString>& pageThemes) const;
+  // 批3集成：组装所需成员的值快照。文件夹批量真后台在后台线程
+  // 用入口快照组装每首选项，与单首同一套逻辑且不与主线程改
+  // 设置竞态；For 版 = 取当前快照委托快照版，单首行为不变。
+  struct AdvExportSnapshot {
+    lyriccore::Settings adv;
+    QString labelLang;       // effectiveLabelLang() 入口值
+    QString labelBgHex;
+    QString labelTextHex;
+    QString previewBgPath;        // pptx 背景图
+    QString previewBgVideoPath;   // pro 背景视频引用
+    std::vector<lyriccore::ThemeStyle> importedThemes;
+  };
+  AdvExportSnapshot advExportSnapshot() const;
+  static const lyriccore::ThemeStyle* resolveThemeIn(
+      const QString& id,
+      const std::vector<lyriccore::ThemeStyle>& importedThemes);
+  static void applyAdvToProOptionsFor(
+      lyriccore::ProOptions& opt,
+      const std::map<int, QString>& pageThemes,
+      const std::vector<lyriccore::Page>& labelPages,
+      const AdvExportSnapshot& snap);
+  static void applyAdvToPptxOptionsFor(
+      lyriccore::PptxOptions& opt,
+      const std::map<int, QString>& pageThemes,
+      const AdvExportSnapshot& snap);
 };

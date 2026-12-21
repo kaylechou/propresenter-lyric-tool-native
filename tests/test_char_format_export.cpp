@@ -332,9 +332,17 @@ int main(int argc, char** argv) {
     auto bpro = exportPro(bs, bp, bopt, uuids);
     std::string bps = strOf(bpro);
     CHECK(writeFile(proPath + ".big3x.pro", bpro));
-    std::string expectFs = "\\fs" +
-        std::to_string((int)(m.zhSize * 3.0 * 2.0));
-    CHECK(has(bps, expectFs));
+    // 审计 C①（批4-C）：装饰 fit 缩小时整页同缩，3x run fs
+    // <= fitBlock 口径值（可能再被装饰 shrink 缩小），且远小于未缩 504。
+    {
+      int maxFs = 0;
+      for (size_t pos = 0; (pos = bps.find("\\fs", pos)) != std::string::npos;
+           pos += 3) {
+        int v = std::atoi(bps.c_str() + pos + 3);
+        if (v > maxFs) maxFs = v;
+      }
+      CHECK(maxFs > 0 && maxFs <= (int)(m.zhSize * 3.0 * 2.0) + 1);
+    }
     CHECK(!has(bps, "\\fs504"));
     // .pptx：字号同样已缩（3x run 小于未缩的 252 单位 sz18900）
     PptxOptions bxopt; bxopt.withPinyin = true; bxopt.withEnglish = true;

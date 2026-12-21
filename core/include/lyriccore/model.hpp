@@ -105,6 +105,11 @@ bool sectionColorForLabel(const std::string& label, double* r, double* g, double
 // inferLabel 规范名：单表中 flags bit1 且 lang+class 命中者；
 // 无则回退 en 规范名，再无返回空串。verse 编号拼法由 clean 处理。
 std::string sectionCanonicalLabel(const std::string& classId, const std::string& lang);
+// 输出段落标签语言（1.1.1）：label 按目标语言规范名输出
+// （zh-CN/zh-TW/en/ja/ko；空=原文）。未知段落名原样返回；
+// 编号与 final 修饰保留。预览/txt/pptx/.pro 分组名同口径。
+std::string localizedSectionLabel(const std::string& label,
+                                  const std::string& lang);
 
 // Parse plain text: blank line separates sections; a line that is only a
 // section label (主歌/副歌/桥段/…) starts a named section. Labels recognized

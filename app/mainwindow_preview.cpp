@@ -6,6 +6,7 @@
 #include <QCheckBox>
 #include <QHBoxLayout>
 #include <QLabel>
+#include <QColor>
 #include <QListWidget>
 #include <QPushButton>
 #include <QSpinBox>
@@ -123,27 +124,42 @@ QString prevSection;
 for (const auto& page: pages_) {
 QStringList lines;
 // 段落名标签只标一次：同一段落首个分组标，后续页不重复（1.1.1）。
-if (!page.sectionName.empty() && !page.isTitlePage &&
-    QString::fromUtf8(page.sectionName) != prevSection)
-lines << QStringLiteral("\u3010%1\u3011").arg(QString::fromUtf8(page.sectionName));
+const bool sectionHead = !page.sectionName.empty() && !page.isTitlePage &&
+    QString::fromUtf8(page.sectionName) != prevSection;
+if (sectionHead)
+lines << QStringLiteral("\u3010%1\u3011").arg(QString::fromUtf8(
+    lyriccore::localizedSectionLabel(page.sectionName,
+                                     effectiveLabelLang().toStdString())));
 if (!page.isTitlePage) prevSection = QString::fromUtf8(page.sectionName);
 for (size_t i = 0; i < page.lines.size(); ++i) {
-if (pinyinCheck_->isChecked() && !page.isTitlePage)
+// 歌名页同样列拼音（审计 C②.4：画布/导出歌名页有拼音层）。
+if (pinyinCheck_->isChecked())
 lines << QString::fromUtf8(lyriccore::pinyinLine(page.lines[i], popt));
 lines << QString::fromUtf8(page.lines[i]);
 if (englishCheck_ && englishCheck_->isChecked() && i < page.translations.size() &&
     !page.translations[i].empty())
 lines << QString::fromUtf8(page.translations[i]);
 }
-preview_->addItem(lines.join('\n'));
+{
+auto* item = new QListWidgetItem(lines.join('\n'), preview_);
+// 标签背景只刷段落首标页（审计 C③缺陷3，批2-D）：此前同段每页
+// 整项刷标签底色，整列深底与「只标一次」视觉矛盾、歌词可读性差；
+// 后续页保持幻灯纯色（QSS pagePreview），标签色只出现在首标页。
+if (sectionHead) {
+  item->setBackground(QColor(labelBgHex_));
+  item->setForeground(QColor(labelTextHex_));
+}
+}
 }
 if (!pages_.empty()) { preview_->setCurrentRow(0); selectPreviewPage(0); }
 else { currentPreviewPage_ = -1; refreshPreviewCanvas(); }
+refreshControlStates();
 }
 
 void MainWindow::selectPreviewPage(int idx) {
 if (idx < 0 || idx >= static_cast<int>(pages_.size())) return;
 currentPreviewPage_ = idx;
+refreshControlStates();
 if (preview_->currentRow() != idx) preview_->setCurrentRow(idx);
 const auto& page = pages_[idx];
 if (previewDetail_) {
@@ -165,11 +181,17 @@ if (previewDetail_) {
     if (!page.sectionName.empty() && !page.isTitlePage &&
         (idx == 0 || pages_[idx - 1].isTitlePage ||
          pages_[idx - 1].sectionName != page.sectionName))
-      html << QStringLiteral("【%1】").arg(
-          QString::fromUtf8(page.sectionName).toHtmlEscaped());
+      html << QStringLiteral(
+                  "<span style=\"background:%1;color:%2\">【%3】</span>")
+                  .arg(labelBgHex_, labelTextHex_,
+                       QString::fromUtf8(lyriccore::localizedSectionLabel(
+                                             page.sectionName,
+                                             effectiveLabelLang()
+                                                 .toStdString()))
+                           .toHtmlEscaped());
     lyriccore::PinyinOptions popt{toneCheck_->isChecked()};
     for (size_t i = 0; i < page.lines.size(); ++i) {
-      if (pinyinCheck_->isChecked() && !page.isTitlePage)
+      if (pinyinCheck_->isChecked())  // 歌名页同列拼音（审计 C②.4）
         html << QString::fromUtf8(
                     lyriccore::pinyinLine(page.lines[i], popt))
                     .toHtmlEscaped();
@@ -206,7 +228,15 @@ if (previewDetail_) {
   }
 }
 if (previewFit_) {
-const bool en = englishCheck_ && englishCheck_->isChecked();
+// 英文层只在本页有译文时预留（任务A，同预览画布/.pro pageHasEn
+// 口径）：此前无译文页也预留，校验块高虚增、误报自动缩字号。
+bool en = englishCheck_ && englishCheck_->isChecked();
+if (en) {
+  bool anyEn = false;
+  for (const auto& tr : page.translations)
+    if (!tr.empty()) anyEn = true;
+  en = anyEn;
+}
 // 与 .pro 同一几何（补丁 B）：歌名页基准 110/92 随 zhBaseSize、
 // 拼音/英文显式基准、逐字最大倍率进 fitBlock 自动缩整页字号。
 const int nLines = static_cast<int>(page.lines.size());
@@ -216,7 +246,9 @@ const double s = lyriccore::canvasScaleH(canvasH);
 auto m = page.isTitlePage
     ? lyriccore::fitBlock(canvasH, nLines,
           (nLines <= 1 ? 110.0 : 92.0) * s * zhBaseSize_ / 84.0,
-          pinyinCheck_->isChecked(), en, 26.0, 36.0 * s, 48.0 * s,
+          pinyinCheck_->isChecked(), en, 26.0,
+          lyriccore::kTitlePinSizeAt720 * s * zhBaseSize_ / 84.0,
+          lyriccore::kTitleEnSizeAt720 * s * zhBaseSize_ / 84.0,
           lyriccore::maxCharSizeScale(page))
     : lyriccore::fitBlock(canvasH, nLines, zhBaseSize_ * s,
           pinyinCheck_->isChecked(), en, 26.0, 0.0, 0.0,
@@ -237,15 +269,35 @@ for (size_t i = 0; i < page.lines.size(); ++i) {
   }
   textW = std::max(textW, w * m.zhSize);
 }
-auto deco = lyriccore::fitDecorationCentered(decoration_, canvas_.width,
+// 与画布同一缩小口径（批2-D）：长行超可用宽整块等比缩、装饰 fit
+// shrink 同步字号，校验行报告的块高/字号才是画布实际所画，
+// 不再报未缩的乐观数值。
+bool widthShrunk = false;
+{
+  const double availW = canvas_.width - 140.0 * s;
+  if (textW > availW && textW > 0 && availW > 0) {
+    const double f = availW / textW;
+    m.zhSize *= f; m.pinSize *= f; m.enSize *= f;
+    m.zhBoxHeight *= f; m.blockHeight *= f; m.totalHeight *= f;
+    textW = availW;
+    widthShrunk = true;
+  }
+}
+auto decoFit = lyriccore::fitDecorationCentered(decoration_, canvas_.width,
   canvasH, (canvasH - m.totalHeight) / 2, m.totalHeight, m.totalHeight,
-  m.zhSize, textW).geometry;
+  m.zhSize, textW);
+const auto& deco = decoFit.geometry;
+if (decoFit.shrunk && m.zhSize > 0) {
+  const double f = decoFit.zhSize / m.zhSize;
+  m.zhSize *= f; m.pinSize *= f; m.enSize *= f;
+  m.zhBoxHeight *= f; m.blockHeight *= f; m.totalHeight = decoFit.totalHeight;
+}
 decoArgs_ = decoration_ == lyriccore::DecorationKind::None
     ? QStringList()
     : QStringList{QString::number(deco.arm, 'f', 0),
                   QString::number(deco.thickness, 'f', 1),
                   QString::number(deco.gapV, 'f', 0)};
-if (m.fitsCanvas) {
+if (m.fitsCanvas && !widthShrunk && !decoFit.shrunk) {
   previewFitKey_ = QStringLiteral("qt.previewFitOk");
   previewFitArgs_ = {QString::number(m.totalHeight, 'f', 0),
                      QString::number(canvasH * 0.92, 'f', 0)};
@@ -256,6 +308,50 @@ if (m.fitsCanvas) {
 renderPreviewFit();
 }
 refreshPreviewCanvas();
+}
+void MainWindow::fillSongBasisPreviewOpt(
+    PreviewCanvas::Options& opt) const {
+  // 与 core exportPro 装饰基准同一口径：逐页 fitBlock（歌名页
+  // 110/92 基准、拼音/英文按开关上限）取最大 totalHeight；行宽
+  // 1.02em/字×逐字倍率×该页 zhSize 取最大。空白页跳过。
+  const double s = lyriccore::canvasScaleH(canvas_.height);
+  const bool withPin = pinyinCheck_ && pinyinCheck_->isChecked();
+  const bool withEn = !englishCheck_ || englishCheck_->isChecked();
+  double songTextW = 0, songBlockH = 0;
+  for (const auto& pg : pages_) {
+    if (pg.blank()) continue;
+    const int nn = static_cast<int>(pg.lines.size());
+    const auto mm = pg.isTitlePage
+        ? lyriccore::fitBlock(canvas_.height, nn,
+              (nn <= 1 ? 110.0 : 92.0) * s * zhBaseSize_ / 84.0,
+              withPin, withEn, 26.0,
+              lyriccore::kTitlePinSizeAt720 * s * zhBaseSize_ / 84.0,
+              lyriccore::kTitleEnSizeAt720 * s * zhBaseSize_ / 84.0,
+              lyriccore::maxCharSizeScale(pg))
+        : lyriccore::fitBlock(canvas_.height, nn, zhBaseSize_ * s,
+              withPin, withEn, 26.0, 0.0, 0.0,
+              lyriccore::maxCharSizeScale(pg));
+    songBlockH = std::max(songBlockH, mm.totalHeight);
+    for (size_t i = 0; i < pg.lines.size(); ++i) {
+      double w = 0;
+      const auto& fmts = i < pg.charFormats.size()
+          ? pg.charFormats[i]
+          : std::vector<std::optional<lyriccore::CharFormat>>{};
+      const QString q = QString::fromUtf8(pg.lines[i]);
+      for (int c = 0; c < q.size(); ++c) {
+        double scale = 1.0;
+        if (c < static_cast<int>(fmts.size()) && fmts[c] &&
+            fmts[c]->sizeScale && *fmts[c]->sizeScale > 0)
+          scale = *fmts[c]->sizeScale;
+        w += 1.02 * scale;
+      }
+      songTextW = std::max(songTextW, w * mm.zhSize);
+    }
+  }
+  opt.songTextW = songTextW;
+  opt.songBlockH = songBlockH;
+  opt.titleFollowsSongRule = titleFollows_;
+  opt.charSpacing = adv_.charSpacing;
 }
 QString MainWindow::previewDetailText() const {
 return previewDetail_ ? previewDetail_->text() : QString();

@@ -29,4 +29,23 @@ bool isProtected(const QString& stored);
 // 当前平台保护方式标识："dpapi"/"keychain"/"obfuscated"（UI 如实显示）。
 QString backendName();
 
+// ---- settings.ini 密钥键助手（批3B：翻译九家 + GitHub PAT 与云端 OCR
+// 同口径，不再明文存 ini）----
+// storeSecret：plain 非空时 protect 后写 ini 键；protect 失败绝不回退
+// 明文写入（返回 false 且不改原值）。plain 空 = 清除（删 ini 键 +
+// erase Keychain 项）。
+bool storeSecret(const QString& iniPath, const QString& key,
+                 const QString& account, const QString& plain);
+// loadSecret：读 ini 键并 unprotect。旧版明文（无前缀）读到即迁移：
+// protect 后回写同一键并 sync、回读校验，校验通过才返回明文且
+// 文件中不再有明文；迁移/校验失败返回空串且保留原文件不毁密钥
+// （调用方按未配置处理并提示，绝不静默把明文继续当可用密钥用
+// 却不迁移——但为不丢用户密钥，原明文留在文件中待下次重试）。
+QString loadSecret(const QString& iniPath, const QString& key,
+                   const QString& account);
+// migrateSecret：只做旧明文迁移不清值；无键/已受保护返回 true，
+// 明文迁移成功返回 true，失败返回 false（原文件保留）。
+bool migrateSecret(const QString& iniPath, const QString& key,
+                   const QString& account);
+
 }  // namespace secretstore

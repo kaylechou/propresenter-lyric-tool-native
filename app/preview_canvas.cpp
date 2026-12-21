@@ -67,7 +67,77 @@ void PreviewCanvas::setBackgroundFrame(const QPixmap& frame) {
   update();
 }
 void PreviewCanvas::paintEvent(QPaintEvent*) {
+  // 渲染缓存：key 覆盖尺寸/页内容/主题/装饰/画布/全部 Options/
+  // 背景图路径；背景视频帧（bgFrame_ 非空）逐帧变，不走缓存。
+  if (bgFrame_.isNull() && width() > 0 && height() > 0) {
+    QString key = QString::number(width()) + QLatin1Char('x') +
+                  QString::number(height()) + QLatin1Char('|') +
+                  QString::number(static_cast<int>(decoration_)) +
+                  QLatin1Char('|') + QString::number(canvas_.width) +
+                  QLatin1Char('x') + QString::number(canvas_.height) +
+                  QLatin1Char('|') + bgPath_ + QLatin1Char('|') +
+                  (theme_ ? QString::fromUtf8(theme_->id) +
+                                QString::fromUtf8(theme_->colorHex) +
+                                QString::fromUtf8(theme_->fontFamily)
+                          : QString()) +
+                  QLatin1Char('|') + opt_.fontFamily + opt_.textColorHex +
+                  opt_.themeId + opt_.shapeKind + opt_.shapeFill +
+                  opt_.shapeStrokeColor + opt_.shapePos + opt_.nextLine +
+                  opt_.nextLineColor + opt_.nextLinePos + opt_.emptyText +
+                  QString::number(opt_.withPinyin) +
+                  QString::number(opt_.pinyinTone) +
+                  QString::number(opt_.withEnglish) +
+                  QString::number(opt_.zhBaseSizeAt720, 'f', 3) +
+                  QString::number(opt_.bold) + QString::number(opt_.italic) +
+                  QString::number(opt_.align) +
+                  QString::number(opt_.zoom, 'f', 4) +
+                  QString::number(opt_.shapeFillAlpha, 'f', 4) +
+                  QString::number(opt_.shapeStrokeOn) +
+                  QString::number(opt_.shapeStrokeW, 'f', 3) +
+                  QString::number(opt_.nextLineSize, 'f', 3) +
+                  QString::number(opt_.songTextW, 'f', 2) +
+                  QString::number(opt_.songBlockH, 'f', 2) +
+                  QString::number(opt_.titleFollowsSongRule) +
+                  QString::number(opt_.charSpacing, 'f', 3) +
+                  QString::number(hasPage_) +
+                  QString::number(page_.isTitlePage) +
+                  QString::fromUtf8(page_.sectionName);
+    for (const auto& l : page_.lines) key += QLatin1Char('\n') + QString::fromUtf8(l);
+    for (const auto& l : page_.translations)
+      key += QLatin1Char('\t') + QString::fromUtf8(l);
+    for (const auto& row : page_.charFormats)
+      for (const auto& f : row)
+        if (f) key += QString::number(f->sizeScale.value_or(1.0), 'f', 3) +
+                      (f->colorHex ? QString::fromUtf8(*f->colorHex)
+                                   : QString());
+    if (auto it = cacheMap_.find(key); it != cacheMap_.end()) {
+      cacheOrder_.removeAll(key);
+      cacheOrder_.push_back(key);
+      QPainter p(this);
+      p.drawPixmap(0, 0, it.value());
+      return;
+    }
+    QPixmap pm(size() * devicePixelRatioF());
+    pm.setDevicePixelRatio(devicePixelRatioF());
+    pm.fill(Qt::transparent);
+    {
+      QPainter p(&pm);
+      paintContent(p);
+    }
+    cacheMap_.insert(key, pm);
+    cacheOrder_.push_back(key);
+    while (cacheOrder_.size() > 16) {
+      cacheMap_.remove(cacheOrder_.front());
+      cacheOrder_.pop_front();
+    }
+    QPainter p(this);
+    p.drawPixmap(0, 0, pm);
+    return;
+  }
   QPainter p(this);
+  paintContent(p);
+}
+void PreviewCanvas::paintContent(QPainter& p) {
   p.setRenderHint(QPainter::Antialiasing, true);
   p.setRenderHint(QPainter::TextAntialiasing, true);
   // 主题文字色决定底色明暗：浅字深底、深字浅底（无背景图时渐变底，
@@ -142,7 +212,10 @@ void PreviewCanvas::paintEvent(QPaintEvent*) {
   auto Y = [&](double v) { return oy + v * scale; };
   auto S = [&](double v) { return v * scale; };
 
-  const bool withPin = opt_.withPinyin && !page_.isTitlePage;
+  // 歌名页同样画拼音（审计 C②.4）：.pro/.pptx 歌名页有拼音层，
+  // 预览此前排除歌名页、与导出不一致；fitBlock 校验侧本就按
+  // 含拼音算歌名页整块高，此处对齐。
+  const bool withPin = opt_.withPinyin;
   bool withEn = opt_.withEnglish;
   if (withEn) {  // 无译文不占英文框高，行距不虚增（1.1.1）
     bool anyEn = false;
@@ -155,10 +228,16 @@ void PreviewCanvas::paintEvent(QPaintEvent*) {
   const double baseZh = page_.isTitlePage
       ? (nLines <= 1 ? 110.0 : 92.0) * s * opt_.zhBaseSizeAt720 / 84.0
       : opt_.zhBaseSizeAt720 * s;
-  auto m = lyriccore::fitBlock(ch, nLines, baseZh, withPin, withEn, 26.0,
-                               page_.isTitlePage ? 36.0 * s : 0.0,
-                               page_.isTitlePage ? 48.0 * s : 0.0,
-                               lyriccore::maxCharSizeScale(page_));
+  // 歌名拼音/英文随用户字号等比（任务A，同 .pro 口径；默认不变）
+  auto m = lyriccore::fitBlock(
+      ch, nLines, baseZh, withPin, withEn, 26.0,
+      page_.isTitlePage
+          ? lyriccore::kTitlePinSizeAt720 * s * opt_.zhBaseSizeAt720 / 84.0
+          : 0.0,
+      page_.isTitlePage
+          ? lyriccore::kTitleEnSizeAt720 * s * opt_.zhBaseSizeAt720 / 84.0
+          : 0.0,
+      lyriccore::maxCharSizeScale(page_));
   // 文本实际宽（逐字倍率计入），装饰按整块包住（与预览校验同一口径）
   double textW = 0;
   for (size_t i = 0; i < page_.lines.size(); ++i) {
@@ -176,21 +255,46 @@ void PreviewCanvas::paintEvent(QPaintEvent*) {
     }
     textW = std::max(textW, w * m.zhSize);
   }
+  // 长行防溢出（审计 C②.3 预览侧，铁律：所有文本完整入画布）：
+  // 此前只有装饰 fit 能缩字号，装饰关时长行直接溢出画布左右。
+  // 文本宽超可用宽（左右各留 70s 边距，与左/右对齐锚点一致）时
+  // 整块等比缩小（拼音/英文/框高/间隙同缩，紧贴关系不变），
+  // 缩后重锚 blockTop；装饰 fit 在其后按缩小后几何包住。
+  {
+    const double availW = cw - 140.0 * s;
+    if (textW > availW && textW > 0 && availW > 0) {
+      const double f = availW / textW;
+      m.zhSize *= f; m.pinSize *= f; m.enSize *= f;
+      m.zhBoxHeight *= f; m.blockHeight *= f; m.totalHeight *= f;
+      m.gapAfterPinyin *= f; m.gapAfterLyrics *= f; m.lineGap *= f;
+      textW = availW;
+    }
+  }
   double blockTop = (ch - m.totalHeight) / 2;
   // 装饰 fit 若缩小字号，文字块必须同步缩小（1.1.1）：此前只取
   // geometry 不取 shrunk 尺寸，装饰行落进原文字块压住拼音行。
   lyriccore::DecoGeometry decoGeo;
   if (decoration_ != lyriccore::DecorationKind::None) {
+    // 全歌基准（审计 C⑥）：跟随档用整首最长行/最大块，歌名页
+    // 不跟随档按自身；未传基准（0）回退本页（旧行为）。
+    const bool ownBasis = page_.isTitlePage && !opt_.titleFollowsSongRule;
+    const double basisH = !ownBasis && opt_.songBlockH > 0
+                              ? opt_.songBlockH : m.totalHeight;
+    const double basisW = !ownBasis && opt_.songTextW > 0
+                              ? opt_.songTextW : textW;
+    const double decoZh = ownBasis ? m.zhSize
+                                   : opt_.zhBaseSizeAt720 * s;
     auto fit = lyriccore::fitDecorationCentered(
-        decoration_, cw, ch, blockTop, m.totalHeight, m.totalHeight,
-        m.zhSize, textW);
+        decoration_, cw, ch, blockTop, m.totalHeight, basisH,
+        decoZh, basisW);
     decoGeo = fit.geometry;
-    if (fit.shrunk && m.zhSize > 0) {
-      const double f = fit.zhSize / m.zhSize;
+    if (fit.shrunk && decoZh > 0) {
+      const double f = fit.zhSize / decoZh;
       m.zhSize *= f; m.pinSize *= f; m.enSize *= f;
-      m.zhBoxHeight *= f; m.blockHeight *= f; m.totalHeight = fit.totalHeight;
-      blockTop = fit.blockTop;
-      textW = fit.textWidth;
+      m.zhBoxHeight *= f; m.blockHeight *= f; m.totalHeight *= f;
+      m.gapAfterPinyin *= f; m.gapAfterLyrics *= f; m.lineGap *= f;
+      blockTop = (ch - m.totalHeight) / 2;
+      textW *= f;
     }
   }
   // 主题形状 + 通用形状（底层，几何同导出 themeShapes/shapeRectFor）
@@ -243,8 +347,16 @@ void PreviewCanvas::paintEvent(QPaintEvent*) {
               qcolor(sh.strokeHex, Qt::white));
   }
   if (opt_.shapeKind != "none" && !opt_.shapeKind.isEmpty()) {
+    // 形状 text 位置随全歌基准（批4集成：此前只装饰随基准、形状
+    // 随本页，翻页形状跳动与导出不一致）；歌名不跟随档按自身。
+    const bool ownBasisShape =
+        page_.isTitlePage && !opt_.titleFollowsSongRule;
+    const double shapeW = !ownBasisShape && opt_.songTextW > 0
+                              ? opt_.songTextW : textW;
+    const double shapeH = !ownBasisShape && opt_.songBlockH > 0
+                              ? opt_.songBlockH : m.totalHeight;
     auto rect = lyriccore::shapeRectFor(opt_.shapePos.toStdString(), cw, ch,
-                                        textW, m.totalHeight, 0, 0);
+                                        shapeW, shapeH, 0, 0);
     QColor fill(opt_.shapeFill);
     if (!fill.isValid()) fill = Qt::black;
     fill.setAlphaF(std::clamp(opt_.shapeFillAlpha, 0.0, 1.0));
@@ -254,28 +366,54 @@ void PreviewCanvas::paintEvent(QPaintEvent*) {
               opt_.shapeStrokeOn, opt_.shapeStrokeW * s,
               QColor(opt_.shapeStrokeColor));
   }
-  // 装饰图形（主题色，半透明以免压字）
+  // 装饰图形（主题色，半透明以免压字）。预览层安全网（批2-D）：
+  // 横线/四角横臂的纵向范围若侵入文本整块（含拼音层），钳回块外
+  // 最近一侧——core 几何本就保证块外（decoration.hpp 钳制），此网
+  // 防 fit 缩小等路径回归时横线再压拼音（1.1.0 真机缺陷）。
+  // Frame 贴画布边、不参与钳制。线端圆角软化粗黑条观感（审计
+  // C①：大字号线厚达 12.5s 显粗），外包尺寸不变、不进文本块。
   if (decoration_ != lyriccore::DecorationKind::None) {
     const auto& deco = decoGeo;
     QColor dc = textColor;
-    dc.setAlpha(200);
+    dc.setAlpha(185);
     p.setPen(Qt::NoPen);
     p.setBrush(dc);
-    for (const auto& r : deco.rects) {
+    const double blockBottom = blockTop + m.totalHeight;
+    for (const auto& r0 : deco.rects) {
+      lyriccore::DecoRect r = r0;
+      if (!r.isFrame && r.rotation == 90) {
+        const double top = r.cy - r.thickness / 2;
+        const double bottom = r.cy + r.thickness / 2;
+        if (bottom > blockTop && top < blockBottom) {
+          // 侵入整块：按中心所在半区钳到块上/块下外侧贴边。
+          r.cy = (r.cy < (blockTop + blockBottom) / 2)
+                     ? blockTop - r.thickness / 2
+                     : blockBottom + r.thickness / 2;
+        }
+      }
       if (r.isFrame) {
         p.setBrush(Qt::NoBrush);
         QPen pen(dc, std::max(1.0, S(r.thickness)));
+        pen.setJoinStyle(Qt::RoundJoin);
         p.setPen(pen);
-        p.drawRect(QRectF(X(r.cx - r.length / 2), Y(r.cy - deco.frameH / 2),
-                          S(r.length), S(deco.frameH)));
+        p.drawRoundedRect(
+            QRectF(X(r.cx - r.length / 2), Y(r.cy - deco.frameH / 2),
+                   S(r.length), S(deco.frameH)),
+            S(r.thickness), S(r.thickness));
         p.setPen(Qt::NoPen);
         p.setBrush(dc);
       } else if (r.rotation == 90) {
-        p.drawRect(QRectF(X(r.cx - r.length / 2), Y(r.cy - r.thickness / 2),
-                          S(r.length), std::max(1.0, S(r.thickness))));
+        const double h = std::max(1.0, S(r.thickness));
+        p.drawRoundedRect(
+            QRectF(X(r.cx - r.length / 2), Y(r.cy - r.thickness / 2),
+                   S(r.length), h),
+            h / 2, h / 2);
       } else {
-        p.drawRect(QRectF(X(r.cx - r.thickness / 2), Y(r.cy - r.length / 2),
-                          std::max(1.0, S(r.thickness)), S(r.length)));
+        const double w = std::max(1.0, S(r.thickness));
+        p.drawRoundedRect(
+            QRectF(X(r.cx - r.thickness / 2), Y(r.cy - r.length / 2), w,
+                   S(r.length)),
+            w / 2, w / 2);
       }
     }
   }
@@ -303,6 +441,7 @@ void PreviewCanvas::paintEvent(QPaintEvent*) {
           sc = *fmts2[c]->sizeScale;
         double w = S(m.zhSize) * sc;
         if (perChar[c].ch == " ") w *= 0.32;
+        else w += S(opt_.charSpacing * s);  // 字距进槽（审计 C②）
         slotW.push_back(w);
         slotLineW += w;
       }
@@ -311,7 +450,7 @@ void PreviewCanvas::paintEvent(QPaintEvent*) {
                                 : (full.width() - slotLineW) / 2;
       // 拼音层：全行统一字号（最长音节决定缩比，shuāng/shǒu 同号），
       // 逐字居中于汉字正上方，不挤不漂移。
-      const double pinBoxH = m.pinSize * 1.32;
+      const double pinBoxH = m.pinSize * lyriccore::kPinBoxRatio;
       // 拼音字体回退链（1.1.1）：主题字体缺拉丁/声调字形时逐字形
       // 替换会把音节拆开、声调错位；整音节同字体绘制不拆字母。
       QFont pinFont;
@@ -331,10 +470,21 @@ void PreviewCanvas::paintEvent(QPaintEvent*) {
           const double pw = pfm0.horizontalAdvance(
               QString::fromUtf8(perChar[c].py));
           if (pw > 0)
-            shrink = std::min(shrink, (slotW[c] - S(6 * s)) / pw);
+            // 内缩随 zh 等比（任务A，同 .pptx inset 口径）
+            shrink = std::min(
+                shrink, (slotW[c] - S(m.zhSize * 6.0 / 84.0)) / pw);
         }
         if (shrink < 1.0) ps *= std::max(0.35, shrink);
         pinFont.setPixelSize(std::max(6, int(std::round(ps))));
+        // 声调防裁（批2-D）：带调音节字高（ascent+descent）超拼音
+        // 框高 1.32 倍时等比缩字号，声调符号不被框顶/装饰线裁掉、
+        // 基线位置不变（逐字槽位与中文对齐不受影响）。
+        const QFontMetricsF pfm1(pinFont);
+        const double boxPx = S(pinBoxH);
+        if (pfm1.height() > boxPx && pfm1.height() > 0) {
+          ps *= boxPx / pfm1.height();
+          pinFont.setPixelSize(std::max(6, int(std::round(ps))));
+        }
       }
       const QFontMetricsF pfm(pinFont);
       p.setFont(pinFont);
@@ -387,8 +537,16 @@ void PreviewCanvas::paintEvent(QPaintEvent*) {
             if (parsed.isValid()) col = parsed;
           }
           const QString t = QString::fromUtf8(perChar[c].ch);
-          draws.push_back(
-              {t, f, col, slotW[c], QFontMetricsF(f).horizontalAdvance(t)});
+          double adv = QFontMetricsF(f).horizontalAdvance(t);
+          // 宽字形（粗体/全角标点）超槽宽时只缩该字字号进槽，
+          // 槽位划分不变、拼音逐字对齐不漂移（批2-D）。
+          if (adv > slotW[c] && adv > 0 && slotW[c] > 0) {
+            const int px = std::max(
+                8, int(std::floor(f.pixelSize() * slotW[c] / adv)));
+            f.setPixelSize(px);
+            adv = QFontMetricsF(f).horizontalAdvance(t);
+          }
+          draws.push_back({t, f, col, slotW[c], adv});
           lineW += slotW[c];
         }
       }
@@ -443,17 +601,29 @@ void PreviewCanvas::paintEvent(QPaintEvent*) {
       }
       y += m.zhBoxHeight;
     }
-    // 译文层：紧贴中文下方，框高留足下行部
+    // 译文层：紧贴中文下方，框高留足下行部（>=1.38 倍）。
+    // 本页任一行有译文时整页预留英文层高（任务A，同 .pro/.pptx）：
+    // 空译文行不画字但推进层高，行间对齐、整块与 fitBlock 一致。
     const bool hasEn = withEn && i < page_.translations.size() &&
                        !page_.translations[i].empty();
-    if (hasEn) {
+    if (withEn) {
       y += m.gapAfterLyrics;
-      const double enBoxH = m.enSize * 1.38;
+      const double enBoxH = m.enSize * lyriccore::kEnBoxRatio;
+      if (!hasEn) { y += enBoxH; if (i + 1 < page_.lines.size()) y += m.lineGap; continue; }
       QFont f(family);
       f.setPixelSize(std::max(8, int(std::round(S(m.enSize)))));
       f.setBold(true);
-      p.setFont(f);
       const QString t = QString::fromUtf8(page_.translations[i]);
+      // 英文长行防溢出（批2-D）：超可用宽时等比缩字号整行入画布，
+      // 不截断、不出左右边距（框高推进不变，紧贴关系保持）。
+      {
+        const double availPx = S(cw - 140.0 * s);
+        const double w0 = QFontMetricsF(f).horizontalAdvance(t);
+        if (w0 > availPx && w0 > 0)
+          f.setPixelSize(std::max(
+              8, int(std::floor(f.pixelSize() * availPx / w0))));
+      }
+      p.setFont(f);
       const double w = QFontMetricsF(f).horizontalAdvance(t);
       double x = align == 0 ? X(70 * s)
                  : align == 1 ? X(cw - 70 * s) - w
@@ -471,12 +641,17 @@ void PreviewCanvas::paintEvent(QPaintEvent*) {
   }
   if (!opt_.nextLine.isEmpty() && !page_.isTitlePage) {
     QFont f(family);
-    f.setPixelSize(std::max(9, int(S(36 * s))));
+    f.setPixelSize(std::max(9, int(S(opt_.nextLineSize * s))));
     p.setFont(f);
-    QColor nc = textColor;
-    nc.setAlpha(190);
+    QColor nc = opt_.nextLineColor.isEmpty() ? textColor
+                                             : QColor(opt_.nextLineColor);
+    if (opt_.nextLineColor.isEmpty()) nc.setAlpha(190);
     p.setPen(nc);
-    p.drawText(QRectF(X(70 * s), Y(ch - 84 * s), S(cw - 140 * s), S(50 * s)),
+    p.drawText(QRectF(X(70 * s),
+                      Y(opt_.nextLinePos == QStringLiteral("top")
+                            ? 34 * s
+                            : ch - 84 * s),
+                      S(cw - 140 * s), S(50 * s)),
                align == 0 ? Qt::AlignLeft : align == 1 ? Qt::AlignRight
                                                        : Qt::AlignCenter,
                opt_.nextLine);

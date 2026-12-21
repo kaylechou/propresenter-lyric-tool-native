@@ -332,7 +332,8 @@ int main(int argc, char** argv) {
                   "https://www.jgospel.net/c/2/11787/x.aspx")));
     CHECK(isRelevantSearchCandidate(
         song, web("祢使一切都更新 歌词", "https://example.com/a")));
-    CHECK(isRelevantSearchCandidate(
+    // 审计 S2（批4-C）：合集/列表页降权，不再占自动抓正文名额
+    CHECK(!isRelevantSearchCandidate(
         song, web("约书亚乐团 歌词合集", "https://example.com/b")));
     // 过滤计数+排序：垃圾丢弃、相关保留
     int filtered = 0;

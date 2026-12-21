@@ -14,7 +14,12 @@
 #include <QFile>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QMessageBox>
 #include <QPlainTextEdit>
+#include <QElapsedTimer>
+#include <QSettings>
+#include <QTimer>
+#include <QTimer>
 #include <QTcpServer>
 #include <QTcpSocket>
 #include <QTemporaryDir>
@@ -83,6 +88,68 @@ struct FakeServer {
     int n = 0;
     for (const QString& r : requests) if (r.contains(s)) ++n;
     return n;
+  }
+};
+// 慢滴/停滞假服务端（P0-D）：按路径配置分块间隔或发一半停滞，
+// 验无活动超时续期/停滞断开/取消。无外网。
+struct DripServer {
+  struct Route {
+    int status = 200;
+    QByteArray body;
+    int chunk = 0;       // >0 时每 intervalMs 发 chunk 字节
+    int intervalMs = 0;
+    bool stall = false;  // 只发头部+少量字节后停滞
+  };
+  QTcpServer server;
+  std::map<QString, Route> routes;
+  bool listen() {
+    QObject::connect(&server, &QTcpServer::newConnection, [this] {
+      while (QTcpSocket* sock = server.nextPendingConnection()) {
+        auto* buf = new QByteArray;
+        QObject::connect(sock, &QTcpSocket::readyRead, [this, sock, buf] {
+          *buf += sock->readAll();
+          if (!buf->contains("\r\n\r\n")) return;
+          const QString head = QString::fromLatin1(*buf);
+          const QString path = QUrl(head.split(QLatin1Char(' ')).value(1)).path();
+          delete buf;
+          Route route{404, "not found", 0, 0, false};
+          auto it = routes.find(path);
+          if (it != routes.end()) route = it->second;
+          sock->write("HTTP/1.1 " + QByteArray::number(route.status) +
+                      " X\r\nContent-Length: " +
+                      QByteArray::number(route.body.size()) +
+                      "\r\nConnection: close\r\n\r\n");
+          if (route.stall) {
+            sock->write(route.body.left(10));
+            sock->flush();
+            return;  // 停滞：等客户端无活动超时断开
+          }
+          if (route.chunk > 0 && route.intervalMs > 0) {
+            auto pos = std::make_shared<int>(0);
+            auto* timer = new QTimer(sock);
+            QObject::connect(timer, &QTimer::timeout, sock,
+                             [sock, timer, route, pos] {
+                               const int n = qMin(route.chunk,
+                                                  (int)route.body.size() - *pos);
+                               if (n > 0) sock->write(route.body.mid(*pos, n));
+                               *pos += qMax(0, n);
+                               if (*pos >= route.body.size()) {
+                                 timer->stop();
+                                 sock->disconnectFromHost();
+                               }
+                             });
+            timer->start(route.intervalMs);
+            return;
+          }
+          sock->write(route.body);
+          sock->disconnectFromHost();
+        });
+      }
+    });
+    return server.listen(QHostAddress::LocalHost, 0);
+  }
+  QString base() const {
+    return QStringLiteral("http://127.0.0.1:%1").arg(server.serverPort());
   }
 };
 const char* kLyrics =
@@ -269,6 +336,22 @@ int main(int argc, char** argv) {
     if (p == QStringLiteral("/bad.zip")) return {200, assetBody};
     if (p == QStringLiteral("/bad.zip.sha256"))
       return {200, QByteArray(64, '0') + "  bad.zip\n"};
+    // P0-D：GitHub 404/403 限流、校验也取不到，镜像自带包+校验
+    if (p == QStringLiteral("/gone.zip") ||
+        p == QStringLiteral("/gone.zip.sha256"))
+      return {404, "gone"};
+    if (p == QStringLiteral("/download/gone.zip")) return {200, assetBody};
+    if (p == QStringLiteral("/download/gone.zip.sha256"))
+      return {200, (assetSha + QStringLiteral("  gone.zip\n")).toUtf8()};
+    if (p == QStringLiteral("/limited.zip") ||
+        p == QStringLiteral("/limited.zip.sha256"))
+      return {403, "rate limited"};
+    if (p == QStringLiteral("/download/limited.zip"))
+      return {200, assetBody};
+    if (p == QStringLiteral("/download/limited.zip.sha256"))
+      return {200, (assetSha + QStringLiteral("  limited.zip\n")).toUtf8()};
+    if (p == QStringLiteral("/nosha.zip")) return {200, assetBody};
+    if (p == QStringLiteral("/nosha.zip.sha256")) return {404, "no sha"};
     if (p.endsWith(QStringLiteral("/issues")))
       return {200, "[{\"number\":7,\"title\":\"[bug] 测试\",\"state\":"
                    "\"open\",\"html_url\":\"https://example.invalid/7\"}]"};
@@ -382,7 +465,7 @@ int main(int argc, char** argv) {
     auto* dlg = win.createGithubSyncDialog();
     CHECK(dlg != nullptr);
     delete dlg;
-    auto* central = win.createCentralLibraryDialog();
+    auto* central = win.createCentralLibraryDialogFixed();
     CHECK(central != nullptr);
     delete central;
     // 1.1.1 中央库上传/同步状态（假服务器，env 注入地址）
@@ -393,7 +476,7 @@ int main(int argc, char** argv) {
       cwin.setTitleArtist(QStringLiteral("如鹿切慕溪水"),
                           QStringLiteral("赞美之泉"));
       cwin.setInputText(QString::fromUtf8(kLyrics));
-      auto* cdlg = cwin.createCentralLibraryDialog();
+      auto* cdlg = cwin.createCentralLibraryDialogFixed();
       CHECK(cdlg != nullptr);
       auto* uploadBtn = cdlg->findChild<QPushButton*>(
           QStringLiteral("centralUploadBtn"));
@@ -425,6 +508,25 @@ int main(int argc, char** argv) {
       if (uploadBtn) uploadBtn->click();
       CHECK(syncLabel &&
             syncLabel->text().contains(QStringLiteral("已同步")));
+      // P0-D：同意撤回双向落盘（取消勾选立即写 false，重开不回弹）
+      if (consent) consent->setChecked(false);
+      {
+        QSettings st(tmp.path() + QStringLiteral("/central/settings.ini"),
+                     QSettings::IniFormat);
+        CHECK(st.contains(QStringLiteral("tqQtCentralConsent")) &&
+              !st.value(QStringLiteral("tqQtCentralConsent")).toBool());
+      }
+      auto* cdlg2 = cwin.createCentralLibraryDialogFixed();
+      auto* consent2 = cdlg2->findChild<QCheckBox*>(
+          QStringLiteral("centralConsentCheck"));
+      CHECK(consent2 && !consent2->isChecked());
+      if (consent2) consent2->setChecked(true);
+      {
+        QSettings st(tmp.path() + QStringLiteral("/central/settings.ini"),
+                     QSettings::IniFormat);
+        CHECK(st.value(QStringLiteral("tqQtCentralConsent")).toBool());
+      }
+      delete cdlg2;
       delete cdlg;
     }
     qunsetenv("LYRICTOOL_CENTRAL_BASE");
@@ -448,6 +550,106 @@ int main(int argc, char** argv) {
                                   base + QStringLiteral("/bad.zip.sha256"),
                                   badDest));
     CHECK(!QFile::exists(badDest));  // 校验不过不落盘
+    // P0-D：GitHub 404（含校验 404）换镜像，镜像自带 .sha256 校验
+    win.setEnzonicMirrorConfig(base);
+    const QString goneDest = tmp.path() + QStringLiteral("/gone.zip");
+    CHECK(win.downloadUpdateFile(base + QStringLiteral("/gone.zip"),
+                                 base + QStringLiteral("/gone.zip.sha256"),
+                                 goneDest));
+    CHECK(QFile::exists(goneDest));
+    CHECK(win.lastDownloadRoute() == QStringLiteral("enzonic"));
+    CHECK(win.statusText().contains(QStringLiteral("校验通过")));
+    // P0-D：GitHub 403 限流同样换镜像
+    const QString limitedDest = tmp.path() + QStringLiteral("/limited.zip");
+    CHECK(win.downloadUpdateFile(
+        base + QStringLiteral("/limited.zip"),
+        base + QStringLiteral("/limited.zip.sha256"), limitedDest));
+    CHECK(QFile::exists(limitedDest));
+    CHECK(win.lastDownloadRoute() == QStringLiteral("enzonic"));
+    // P0-D：包下到但各来源校验都取不到 -> 不保存未校验包、如实报错
+    win.setEnzonicMirrorConfig(QStringLiteral("off"));
+    const QString noshaDest = tmp.path() + QStringLiteral("/nosha.zip");
+    CHECK(!win.downloadUpdateFile(base + QStringLiteral("/nosha.zip"),
+                                  base + QStringLiteral("/nosha.zip.sha256"),
+                                  noshaDest));
+    CHECK(!QFile::exists(noshaDest));
+    CHECK(win.statusText().contains(QStringLiteral("校验文件")));
+    // P0-D：发布未带校验文件 -> 保存但文案明说未校验
+    const QString plainDest = tmp.path() + QStringLiteral("/plain.zip");
+    CHECK(win.downloadUpdateFile(base + QStringLiteral("/pkg.zip"),
+                                 QString(), plainDest));
+    CHECK(QFile::exists(plainDest));
+    CHECK(win.statusText().contains(QStringLiteral("未校验")));
+    CHECK(!win.statusText().contains(QStringLiteral("校验通过")));
+  }
+
+  // ---- P0-D 无活动超时/停滞换腿/取消（慢滴假服务端）----
+  {
+    DripServer drip;
+    CHECK(drip.listen());
+    const QString dbase = drip.base();
+    const QByteArray dripBody(6000, 'd');
+    const QString dripSha = QString::fromLatin1(
+        QCryptographicHash::hash(dripBody, QCryptographicHash::Sha256)
+            .toHex());
+    // 12 块 x 120ms = 约 1.44s 总时长，无活动上限只给 350ms：
+    // 整腿超时必失败，有进度续期才下得完。
+    drip.routes[QStringLiteral("/drip.zip")] = {200, dripBody, 500, 120,
+                                                false};
+    drip.routes[QStringLiteral("/drip.zip.sha256")] = {
+        200, (dripSha + QStringLiteral("  drip.zip\n")).toUtf8(), 0, 0,
+        false};
+    drip.routes[QStringLiteral("/stall.zip")] = {
+        200, QByteArray(6000, 's'), 0, 0, true};
+    drip.routes[QStringLiteral("/stall.zip.sha256")] = {404, "no", 0, 0,
+                                                         false};
+    drip.routes[QStringLiteral("/download/stall.zip")] = {200, assetBody, 0,
+                                                           0, false};
+    drip.routes[QStringLiteral("/download/stall.zip.sha256")] = {
+        200, (assetSha + QStringLiteral("  stall.zip\n")).toUtf8(), 0, 0,
+        false};
+    const QByteArray slowBody(60000, 'x');
+    const QString slowSha = QString::fromLatin1(
+        QCryptographicHash::hash(slowBody, QCryptographicHash::Sha256)
+            .toHex());
+    drip.routes[QStringLiteral("/slow.zip")] = {200, slowBody, 500, 100,
+                                                false};
+    drip.routes[QStringLiteral("/slow.zip.sha256")] = {
+        200, (slowSha + QStringLiteral("  slow.zip\n")).toUtf8(), 0, 0,
+        false};
+    qputenv("LYRICTOOL_DOWNLOAD_INACTIVITY_MS", "350");
+    MainWindow win;
+    win.setSettingsDir(tmp.path() + QStringLiteral("/w9"));
+    win.setEnzonicMirrorConfig(QStringLiteral("off"));
+    QElapsedTimer timer;
+    timer.start();
+    CHECK(win.downloadUpdateFile(dbase + QStringLiteral("/drip.zip"),
+                                 dbase + QStringLiteral("/drip.zip.sha256"),
+                                 tmp.path() + QStringLiteral("/drip.zip")));
+    CHECK(timer.elapsed() >= 1000);  // 确实慢滴超过无活动上限
+    // 停滞腿无活动超时断开后换镜像（镜像包+镜像校验）
+    win.setEnzonicMirrorConfig(dbase);
+    timer.restart();
+    CHECK(win.downloadUpdateFile(dbase + QStringLiteral("/stall.zip"),
+                                 dbase + QStringLiteral("/stall.zip.sha256"),
+                                 tmp.path() + QStringLiteral("/stall.zip")));
+    CHECK(win.lastDownloadRoute() == QStringLiteral("enzonic"));
+    CHECK(timer.elapsed() < 5000);
+    // 取消：慢滴中点状态栏取消按钮，立即停、不保存、不换腿
+    win.setEnzonicMirrorConfig(QStringLiteral("off"));
+    QTimer::singleShot(300, &win, [&win] {
+      auto* b = win.findChild<QPushButton*>(
+          QStringLiteral("updateDownloadCancelBtn"));
+      if (b) b->click();
+    });
+    timer.restart();
+    CHECK(!win.downloadUpdateFile(dbase + QStringLiteral("/slow.zip"),
+                                  dbase + QStringLiteral("/slow.zip.sha256"),
+                                  tmp.path() + QStringLiteral("/slow.zip")));
+    CHECK(!QFile::exists(tmp.path() + QStringLiteral("/slow.zip")));
+    CHECK(win.statusText().contains(QStringLiteral("已取消")));
+    CHECK(timer.elapsed() < 5000);
+    qunsetenv("LYRICTOOL_DOWNLOAD_INACTIVITY_MS");
   }
 
   // ---- 反馈列表/回执、OCR 包、草稿、打印、双击打开 ----
@@ -514,6 +716,58 @@ int main(int argc, char** argv) {
     CHECK(input && input->toPlainText().contains(QStringLiteral("如鹿")));
     win2.clearDraft();
     CHECK(!win2.hasDraft());
+
+    // ---- 批1b P0-E（G8 后半）：正常关窗清草稿/重启询问恢复 ----
+    {
+      const QString ddir = tmp.path() + QStringLiteral("/w6draft");
+      MainWindow dw;
+      dw.setSettingsDir(ddir);
+      dw.setAutoSaveEnabled(true);
+      dw.setTitleArtist(QStringLiteral("关窗歌"),
+                        QStringLiteral("歌手"));
+      dw.setInputText(QString::fromUtf8(kLyrics));
+      CHECK(dw.saveDraftNow());
+      CHECK(dw.hasDraft());
+      dw.show();
+      CHECK(dw.close());  // 正常关窗
+      CHECK(!dw.hasDraft());  // 草稿已清除，下次启动不 resurrect
+      // 崩溃场景模拟：草稿在、重启询问选「否」-> 不恢复且清除
+      CHECK(dw.saveDraftNow());
+      CHECK(dw.hasDraft());
+      MainWindow dw2;
+      dw2.setSettingsDir(ddir);
+      dw2.setAutoSaveEnabled(true);
+      dw2.show();
+      QTimer::singleShot(100, [] {
+        auto* mb = qobject_cast<QMessageBox*>(
+            QApplication::activeModalWidget());
+        if (mb && mb->button(QMessageBox::No))
+          mb->button(QMessageBox::No)->click();
+      });
+      CHECK(!dw2.restoreDraft());
+      CHECK(!dw2.hasDraft());
+      // 询问选「是」-> 恢复且重分页（pageCount>0）
+      CHECK(dw.saveDraftNow());
+      QTimer::singleShot(100, [] {
+        auto* mb = qobject_cast<QMessageBox*>(
+            QApplication::activeModalWidget());
+        if (mb && mb->button(QMessageBox::Yes))
+          mb->button(QMessageBox::Yes)->click();
+      });
+      CHECK(dw2.restoreDraft());
+      auto* dinput = dw2.findChild<QPlainTextEdit*>(
+          QStringLiteral("lyricInput"));
+      CHECK(dinput &&
+            dinput->toPlainText().contains(QStringLiteral("如鹿")));
+      CHECK(dw2.pageCount() > 0);
+      // 长操作运行中关窗被拦截（tqShellOpRunning 同 import 守卫）
+      dw2.setProperty("tqShellOpRunning", true);
+      CHECK(!dw2.close());
+      CHECK(dw2.isVisible());
+      dw2.setProperty("tqShellOpRunning", false);
+      CHECK(dw2.close());
+      CHECK(!dw2.hasDraft());  // 正常关窗再次清草稿
+    }
     CHECK(win.runPipeline());
     const QString pdf = tmp.path() + QStringLiteral("/print.pdf");
     CHECK(win.printLyricsToPdf(pdf));

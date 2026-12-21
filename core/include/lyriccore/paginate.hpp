@@ -40,10 +40,13 @@ struct BlockMetrics {
 double maxCharSizeScale(
     const std::vector<std::optional<CharFormat>>& charFormats);
 double maxCharSizeScale(const Page& page);
-// 给定画布高与行数，自动缩小字号直至整块入画布（下限 minZhSize）。
-// 比例/框高/间隙对齐 2026-12-15 对照版（720 高基准，s=canvasH/720）：
-// 中文框高 1.16 倍、拼音 1.32 倍、英文 1.38 倍；拼音→中文 +2s、
-// 中文→英文 +4s、行间隙 26s（间隙固定按 s，不随 shrink 缩）。
+// 给定画布高与行数，自动缩小字号直至整块入画布。minZhSize 是
+// 常规 shrink 下限；到下限仍放不下（行数过多等）时继续等比缩
+// 直至整块入画布——不溢出/不裁优先于字号下限（任务A）。
+// 比例/框高/间隙对齐 2026-12-15 对照版（zh=84 时拼音→中文 +2、
+// 中文→英文 +4、行间隙 26，框高中文 1.16/拼音 1.32/英文 1.38）；
+// 间隙与拼音/英文字号随 zh 等比（layout_const.hpp 单一来源），
+// 用户改字号与整块 shrink 时成组联动。
 // basePinSize/baseEnSize >0 时用显式基准（歌名页 pin 36s/en 48s），
 // shrink 时与 zh 等比缩；=0 时按歌词页比例 pin=zh*34/84、en=zh*42/84。
 // maxCharScale>1（补丁 B）：中文框高按最大倍率重算（zh*1.16*倍率），

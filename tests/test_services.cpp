@@ -59,12 +59,13 @@ int main() {
   // en 先于 zh-CN：ja 缺译回退 en，不回退中文
   CHECK_EQ(uiTextIn(partial, "k2", UiLang::Ja), std::string("English"));
   CHECK_EQ(uiTextIn(partial, "k3", UiLang::Ja), std::string("English three"));
-  CHECK_EQ(uiTextIn(partial, "k3", UiLang::ZhTW),
-           std::string("English three"));
+  // zh-TW 缺译先回退 zh-CN（G28），不先看英文
+  CHECK_EQ(uiTextIn(partial, "k3", UiLang::ZhTW), std::string("中文三"));
   CHECK_EQ(uiTextIn(partial, "k3", UiLang::ZhCN), std::string("中文三"));
-  // themeSuffix zh 空格走通用链回退 en（不再特判）
-  CHECK_EQ(uiText("themeSuffix", UiLang::ZhCN), std::string(" Theme"));
-  CHECK_EQ(uiText("themeSuffix", UiLang::ZhTW), std::string(" Theme"));
+  // themeSuffix zh 空串为有意值（中文主题名不加后缀），不回退 en（G28）
+  CHECK_EQ(uiText("themeSuffix", UiLang::ZhCN), std::string(""));
+  CHECK_EQ(uiText("themeSuffix", UiLang::ZhTW), std::string(""));
+  CHECK_EQ(uiText("themeSuffix", UiLang::En), std::string(" Theme"));
   CHECK_EQ(uiTextIn(partial, "nope", UiLang::En), std::string("nope"));
   CHECK(missingUiTexts(partial).size() == 11);
 
@@ -96,6 +97,13 @@ int main() {
   CHECK(compareVersions("v1.8", "1.8.0") == 0);
   CHECK(compareVersions("1.10.0", "1.9.9") > 0);
   CHECK(compareVersions("2.0.0-beta.1", "1.9.9") > 0);
+  // 1.2.0-beta.1 验收版：-beta 后缀剥离后按数字版本比较
+  CHECK(compareVersions("1.2.0-beta.1", "1.1.0") > 0);
+  CHECK(compareVersions("v1.2.0-beta.1", "1.2.0") == 0);
+  CHECK(compareVersions("1.2.0-beta.1", "1.2.0-beta.2") == 0);
+  CHECK(compareVersions("1.2.0-beta.1", "1.2.1") < 0);
+  CHECK(isNewerVersion("v1.2.0-beta.1", "1.1.0"));
+  CHECK(!isNewerVersion("1.2.0", "1.2.0-beta.1"));  // 后缀不参与比较
   CHECK(compareVersions("bad", "1.0") == 0);
   CHECK(isNewerVersion("1.9.0", "1.8.1") && !isNewerVersion("1.8.1", "1.8.1"));
 

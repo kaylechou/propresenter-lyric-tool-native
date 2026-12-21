@@ -162,6 +162,13 @@ void TranslateClient::startLeg(const std::shared_ptr<Job>& job, Leg leg) {
                       << job->targetLang << "chars" << job->text.size()
                       << "timeoutMs" << config_.timeoutMs;
 
+  emit legChanged(leg == Leg::AiDirect
+                      ? QStringLiteral("ai-direct")
+                      : leg == Leg::AiFallback
+                            ? QStringLiteral("ai-backup")
+                            : leg == Leg::MachineDirect
+                                  ? QStringLiteral("machine-direct")
+                                  : QStringLiteral("machine-backup"));
   QNetworkReply* reply = built.body.isEmpty()
                              ? nam_->get(request)
                              : nam_->post(request, built.body);

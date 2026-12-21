@@ -127,6 +127,40 @@ std::string extractLyricsFromHtml(const std::string& html,
         "svg", "form", "button", "select", "textarea"})
     work = stripBlocks(work, tag);
   std::string text = cleanLines(htmlToText(work), true);
+  // 审计 S7：整页转文本会把相关歌曲/推荐/评论区带进正文——命中
+  // 区段标记行且其前已有 >=4 行时截断其后（标记行本身亦删）。
+  {
+    static const char* kCut[] = {
+        "相关歌曲", "相关推荐", "热门推荐", "猜你喜欢", "网友评论",
+        "全部评论", "最新评论", "推荐歌单", "热门歌单", "大家都在听",
+        "related songs", "recommended", "comments"};
+    std::string kept;
+    int keptLines = 0;
+    size_t pos = 0;
+    bool cut = false;
+    while (pos <= text.size()) {
+      size_t nl = text.find('\n', pos);
+      std::string line = text.substr(
+          pos, nl == std::string::npos ? std::string::npos : nl - pos);
+      pos = nl == std::string::npos ? text.size() + 1 : nl + 1;
+      const std::string t = trim(line);
+      if (keptLines >= 4 && !t.empty()) {
+        const std::string lt = lower(t);
+        for (const char* m : kCut)
+          if (lt == m || lt.rfind(std::string(m) + ":", 0) == 0 ||
+              lt.rfind(std::string(m) + "：", 0) == 0 ||
+              (t.size() <= 24 && t.find(m) != std::string::npos)) {
+            cut = true;
+            break;
+          }
+        if (cut) break;
+      }
+      if (!kept.empty()) kept += '\n';
+      kept += line;
+      if (!t.empty()) ++keptLines;
+    }
+    if (cut) text = trim(kept);
+  }
   // 歌词行门槛：少于 4 个非空行视为没抓到正文（不拿导航冒充）。
   int lines = 0;
   size_t pos = 0;

@@ -65,6 +65,15 @@ int main() {
     CHECK(t2.find("桥段三\n我无法停止赞美") != std::string::npos);
     CHECK(t2.find("结尾\n哈利路亚") != std::string::npos);
     // 英文/序号变体
+    // 输出段落标签语言（1.1.1）
+    CHECK_EQ(localizedSectionLabel("桥段", "en"), std::string("Bridge"));
+    CHECK_EQ(localizedSectionLabel("Bridge", "zh-CN"),
+             sectionCanonicalLabel("bridge", "zh-CN"));
+    CHECK_EQ(localizedSectionLabel("主歌二", "en"), std::string("Verse 2"));
+    CHECK_EQ(localizedSectionLabel("副歌", "ja"),
+             sectionCanonicalLabel("chorus", "ja"));
+    CHECK_EQ(localizedSectionLabel("自定义段", "en"),
+             std::string("自定义段"));
     CHECK(isSectionLabel("Verse 2"));
     CHECK(isSectionLabel("[Pre-Chorus]"));
     CHECK(isSectionLabel("Bridge 3:"));
@@ -102,7 +111,9 @@ int main() {
   CHECK(near(m.blockHeight, 206.28) && near(m.totalHeight, 438.56));
   CHECK(near(m.gapAfterPinyin, 2) && near(m.gapAfterLyrics, 4) && near(m.lineGap, 26));
   auto mt = fitBlock(720, 1, 110, true, true, 26, 36, 48);  // 歌名页基准
-  CHECK(near(mt.blockHeight, 247.36));
+  // 任务A：间隙随 zh 等比（110 时拼音间隙 110*2/84、英文间隙
+  // 110*4/84），块高 247.36 -> 249.217；zh=84 歌词页逐值不变。
+  CHECK(near(mt.blockHeight, 249.21714285714286));
   auto mn = fitBlock(720, 2, 84, false, false);
   CHECK(near(mn.blockHeight, 97.44) && near(mn.totalHeight, 220.88));
   // 译文透传：Line.translation / 歌名译文 -> Page.translations 平行数组

@@ -1,22 +1,70 @@
 // 补丁 C（2026-12-16）：mainwindow 按 9 模块分文件实现同一类，行为不变；
 // 共享状态集中在 mainwindow.hpp，本文件只实现本模块 builder + 方法。
+// 批2-C（2026-12-21）：段落管理/逐字格式/段落标签/下一句分区与每控件
+// 标签（审计 B22/B33）、段落名只标首现的标签预览色块、输出标签语言
+// 简/繁/英/日/韩 + 背景/文字色可改（色块+色值）、下一句编辑回填与
+// 改名迁移（审计 C④次要）。原地精修，objectName 不变。
 #include "mainwindow_internal.hpp"
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDoubleSpinBox>
+#include <QFormLayout>
+#include <QGroupBox>
 #include <QHBoxLayout>
 #include <QLineEdit>
 #include <QListWidget>
 #include <QLabel>
+#include <QColor>
+#include <QColorDialog>
 #include <QPushButton>
+#include <QSignalBlocker>
 #include <QSpinBox>
 #include <QVBoxLayout>
 
+namespace {
+// 标签预览色块：按输出语言本地化段落名 + 背景/文字色实时呈现，
+// 与预览页列表首标、txt/pptx 页角标签同口径（只标同段首现页）。
+void updateLabelChip(QLabel* chip, const std::string& sectionName,
+                     const QString& effectiveLang, const QString& bgHex,
+                     const QString& textHex) {
+  if (!chip) return;
+  const std::string name = sectionName.empty() ? "主歌一" : sectionName;
+  QString localized = QString::fromUtf8(
+      lyriccore::localizedSectionLabel(name, effectiveLang.toStdString()));
+  if (localized.isEmpty()) localized = QString::fromUtf8(name);
+  chip->setText(localized);
+  const QColor bg(bgHex), fg(textHex);
+  chip->setStyleSheet(
+      QStringLiteral("background:%1;color:%2;border-radius:6px;"
+                     "padding:3px 12px;font-weight:bold")
+          .arg(bg.isValid() ? bg.name() : QStringLiteral("#335577"),
+               fg.isValid() ? fg.name() : QStringLiteral("#ffffff")));
+}
+QString swatchStyle(const QString& hex) {
+  const QColor c(hex);
+  return QStringLiteral(
+             "background:%1;border:1px solid #888;border-radius:6px;"
+             "min-width:36px;max-width:36px;min-height:28px;max-height:28px")
+      .arg(c.isValid() ? c.name() : QStringLiteral("#ffffff"));
+}
+}  // namespace
+
 QWidget* MainWindow::buildParaPage(QWidget* stack) {
-// 段落页：段落列表 + 改名/移动/删除/新增 + 逐段对齐行距
+// 段落页：段落管理 + 逐句/逐字格式 + 段落标签 + 下一句提示四分区
 auto* page = new QWidget(stack); auto* pl = new QVBoxLayout(page);
+auto* manageGroup = new QGroupBox(QStringLiteral("段落管理"), page);
+manageGroup->setObjectName("paraManageGroup");
+auto* manageLayout = new QVBoxLayout(manageGroup);
+manageLayout->setSpacing(5);
+auto* sectionListLabel = new QLabel(QStringLiteral("段落列表"), page);
+sectionListLabel->setObjectName("sectionListLabel");
+manageLayout->addWidget(sectionListLabel);
 sectionList_ = new QListWidget(page); sectionList_->setObjectName("sectionList");
-pl->addWidget(sectionList_);
+sectionList_->setMinimumHeight(84);
+sectionList_->setMaximumHeight(124);
+sectionList_->setToolTip(QStringLiteral(
+    "同段落连续多页只在首现页标一次标签；选中段落后可改名/移动/删除。"));
+manageLayout->addWidget(sectionList_);
 auto* nameEdit = new QLineEdit(page); nameEdit->setObjectName("sectionNameEdit");
 nameEdit->setPlaceholderText(QStringLiteral("段落名"));
 auto* alignCombo = new QComboBox(page); alignCombo->setObjectName("sectionAlign");
@@ -28,16 +76,31 @@ lhSpin->setMaximumWidth(160);
 auto* row = new QHBoxLayout();
 auto mk = [&](const char* n, const QString& label, auto fn) {
   auto* b = new QPushButton(label, page); b->setObjectName(n);
+  b->setMaximumWidth(170);
   connect(b, &QPushButton::clicked, this, fn); row->addWidget(b); };
 mk("sectionRename", QStringLiteral("改名"), [this, nameEdit]{
   renameSection(sectionList_->currentRow(), nameEdit->text()); });
 mk("sectionUp", QStringLiteral("上移"), [this]{ moveSection(sectionList_->currentRow(), -1); });
 mk("sectionDown", QStringLiteral("下移"), [this]{ moveSection(sectionList_->currentRow(), 1); });
-mk("sectionRemove", QStringLiteral("删除段落"), [this]{ removeSection(sectionList_->currentRow()); });
+mk("sectionRemove", QStringLiteral("删除段落"), [this]{
+  const int row = sectionList_->currentRow();
+  if (row < 0) return;
+  const QString name = sectionList_->item(row)
+                           ? sectionList_->item(row)->text() : QString();
+  if (!confirmDestructive(
+          uiTr(QStringLiteral("qt.confirmRemoveSection")).arg(name)))
+    return;
+  removeSection(row); });
 mk("sectionAdd", QStringLiteral("新增段落"), [this, nameEdit]{ addSection(nameEdit->text()); });
 mk("sectionFormatApply", QStringLiteral("应用对齐/行距"), [this, alignCombo, lhSpin]{
   setSectionFormat(sectionList_->currentRow(), alignCombo->currentIndex(), lhSpin->value()); });
-pl->addWidget(nameEdit);
+{
+  auto* nameRow = new QHBoxLayout();
+  auto* nl = new QLabel(QStringLiteral("段落名"), page);
+  nl->setObjectName("sectionNameLabel");
+  nameRow->addWidget(nl); nameRow->addWidget(nameEdit, 1);
+  manageLayout->addLayout(nameRow);
+}
 {
   auto* r1 = new QHBoxLayout();
   auto* al = new QLabel(QStringLiteral("对齐方式"), page);
@@ -46,10 +109,17 @@ pl->addWidget(nameEdit);
   auto* ll = new QLabel(QStringLiteral("行距倍数"), page);
   ll->setObjectName("sectionLineHeightLabel");
   r1->addWidget(ll); r1->addWidget(lhSpin); r1->addStretch();
-  pl->addLayout(r1);
+  manageLayout->addLayout(r1);
 }
-pl->addLayout(row);
+row->addStretch();
+manageLayout->addLayout(row);
+pl->addWidget(manageGroup);
+
 // 逐句/逐字格式入口：段号/行号/字区间/颜色/粗体
+auto* cfGroup = new QGroupBox(QStringLiteral("逐句 / 逐字格式"), page);
+cfGroup->setObjectName("paraCharFormatGroup");
+auto* cfLayout = new QVBoxLayout(cfGroup);
+cfLayout->setSpacing(5);
 auto* cfRow = new QHBoxLayout();
 auto* cfLine = new QSpinBox(page); cfLine->setObjectName("charFormatLine");
 cfLine->setRange(0, 99); cfLine->setMaximumWidth(110);
@@ -59,6 +129,7 @@ auto* cfEnd = new QSpinBox(page); cfEnd->setObjectName("charFormatEnd");
 cfEnd->setRange(0, 99); cfEnd->setValue(2); cfEnd->setMaximumWidth(110);
 auto* cfColor = new QLineEdit(page); cfColor->setObjectName("charFormatColor");
 cfColor->setText(QStringLiteral("#ffd54f"));
+cfColor->setMaximumWidth(120);
 auto* cfBtn = new QPushButton(QStringLiteral("应用逐字格式"), page);
 cfBtn->setObjectName("applyCharFormat");
 connect(cfBtn, &QPushButton::clicked, this,
@@ -88,10 +159,12 @@ connect(afBtn, &QPushButton::clicked, this, [this, cfStart, cfEnd, cfColor]{
   mkLab("charFormatLineLabel", QStringLiteral("行号"), cfLine);
   mkLab("charFormatStartLabel", QStringLiteral("起字"), cfStart);
   mkLab("charFormatEndLabel", QStringLiteral("止字"), cfEnd);
+  mkLab("charFormatColorLabel", QStringLiteral("颜色"), cfColor);
 }
-cfRow->addWidget(cfColor); cfRow->addWidget(cfBtn); cfRow->addWidget(lfBtn);
+cfRow->addWidget(cfBtn); cfRow->addWidget(lfBtn);
 cfRow->addWidget(tfBtn); cfRow->addWidget(afBtn);
-pl->addLayout(cfRow);
+cfRow->addStretch();
+cfLayout->addLayout(cfRow);
 // 逐字格式补全（0.4.0）：斜体/字号倍率/字体与颜色粗体同行生效
 auto* cfRow2 = new QHBoxLayout();
 auto* cfBold = new QCheckBox(QStringLiteral("粗体"), page);
@@ -125,34 +198,328 @@ connect(cfFullBtn, &QPushButton::clicked, this,
             showStatus(QStringLiteral("逐字格式已应用（颜色/粗斜/倍率/字体）。"));
           }
         });
+auto* cfStyleLabel = new QLabel(QStringLiteral("粗体 / 斜体"), page);
+cfStyleLabel->setObjectName("charFormatStyleLabel");
+cfRow2->addWidget(cfStyleLabel);
 cfRow2->addWidget(cfBold); cfRow2->addWidget(cfItalic);
 {
   auto* l = new QLabel(QStringLiteral("字号倍率"), page);
   l->setObjectName("charFormatScaleLabel");
   cfRow2->addWidget(l);
 }
-cfRow2->addWidget(cfScale); cfRow2->addWidget(cfFont);
+cfRow2->addWidget(cfScale);
+{
+  auto* l = new QLabel(QStringLiteral("逐字字体"), page);
+  l->setObjectName("charFormatFontLabel");
+  cfRow2->addWidget(l);
+}
+cfRow2->addWidget(cfFont);
 cfRow2->addWidget(cfFullBtn);
-pl->addLayout(cfRow2);
+cfRow2->addStretch();
+cfLayout->addLayout(cfRow2);
+pl->addWidget(cfGroup);
+
+// 输出段落标签：语言可选简/繁/英/日/韩 + 背景/文字色（色块+色值）
+// + 预览色块；同段落只在首现页标一次，预览与导出同步。
+auto* labelGroup = new QGroupBox(QStringLiteral("段落标签"), page);
+labelGroup->setObjectName("paraLabelGroup");
+auto* labelLayout = new QVBoxLayout(labelGroup);
+labelLayout->setSpacing(5);
+auto* chip = new QLabel(page);
+chip->setObjectName("labelPreviewChip");
+auto refreshChip = [this, chip] {
+  const int r = sectionList_ ? sectionList_->currentRow() : -1;
+  const std::string name =
+      (r >= 0 && r < (int)song_.sections.size())
+          ? song_.sections[(size_t)r].name
+          : std::string();
+  updateLabelChip(chip, name, effectiveLabelLang(), labelBgHex_,
+                  labelTextHex_);
+};
+{
+  auto* labRow = new QHBoxLayout();
+  auto* ll = new QLabel(QStringLiteral("段落标签语言"), page);
+  ll->setObjectName("labelLangLabel");
+  labRow->addWidget(ll);
+  auto* langCombo = new QComboBox(page);
+  langCombo->setObjectName("labelLangCombo");
+  langCombo->addItem(uiTr(QStringLiteral("qt.labelLangFollow")),
+                     QStringLiteral("follow"));
+  langCombo->addItem(QStringLiteral("简体中文"), QStringLiteral("zh-CN"));
+  langCombo->addItem(QStringLiteral("繁體中文"), QStringLiteral("zh-TW"));
+  langCombo->addItem(QStringLiteral("English"), QStringLiteral("en"));
+  langCombo->addItem(QStringLiteral("日本語"), QStringLiteral("ja"));
+  langCombo->addItem(QStringLiteral("한국어"), QStringLiteral("ko"));
+  const int li = langCombo->findData(labelLang_);
+  langCombo->setCurrentIndex(li >= 0 ? li : 0);
+  langCombo->setMaximumWidth(200);
+  connect(langCombo, &QComboBox::currentIndexChanged, this,
+          [this, langCombo, refreshChip](int i) {
+            labelLang_ = langCombo->itemData(i).toString();
+            refreshChip();
+            refreshSectionList();
+            refreshSplitPreview();
+            refreshPreview();
+            scheduleAutoSave();
+          });
+  labRow->addWidget(langCombo);
+  auto mkSwatch = [&](const char* name, const QString& labelText,
+                      QString* target) {
+    auto* l = new QLabel(labelText, page);
+    l->setObjectName(QString::fromUtf8(name) + QStringLiteral("Label"));
+    labRow->addWidget(l);
+    auto* b = new QPushButton(page);
+    b->setObjectName(QString::fromUtf8(name));
+    b->setFixedSize(36, 28);
+    b->setToolTip(labelText + QStringLiteral("（点选色块选色）"));
+    b->setStyleSheet(swatchStyle(*target));
+    auto* hex = new QLineEdit(page);
+    hex->setObjectName(QString::fromUtf8(name) + QStringLiteral("HexEdit"));
+    hex->setText(*target);
+    hex->setMaximumWidth(100);
+    hex->setPlaceholderText(QStringLiteral("#rrggbb"));
+    connect(b, &QPushButton::clicked, this,
+            [this, b, hex, target, refreshChip] {
+              const QColor picked =
+                  QColorDialog::getColor(QColor(*target), this);
+              if (!picked.isValid()) return;
+              *target = picked.name();
+              b->setStyleSheet(swatchStyle(*target));
+              QSignalBlocker block(hex);
+              hex->setText(*target);
+              hex->setStyleSheet(QString());
+              refreshChip();
+              refreshPreview();
+              scheduleAutoSave();
+            });
+    connect(hex, &QLineEdit::textChanged, this,
+            [this, b, hex, target, refreshChip](const QString& t) {
+              const QString v = t.trimmed();
+              const QColor c(v);
+              hex->setStyleSheet(
+                  c.isValid() ? QString()
+                              : QStringLiteral("border:1px solid #c0392b;"
+                                               "border-radius:4px"));
+              if (!c.isValid()) return;  // 非法色值不落状态，只红框提示
+              *target = c.name();
+              b->setStyleSheet(swatchStyle(*target));
+              refreshChip();
+              refreshPreview();
+              scheduleAutoSave();
+            });
+    labRow->addWidget(b);
+    labRow->addWidget(hex);
+  };
+  mkSwatch("labelBgSwatch", QStringLiteral("标签背景色"), &labelBgHex_);
+  mkSwatch("labelTextSwatch", QStringLiteral("标签文字色"), &labelTextHex_);
+  labRow->addStretch();
+  labelLayout->addLayout(labRow);
+  auto* chipRow = new QHBoxLayout();
+  auto* chipLabel = new QLabel(QStringLiteral("标签预览"), page);
+  chipLabel->setObjectName("labelPreviewLabel");
+  chipRow->addWidget(chipLabel);
+  chipRow->addWidget(chip);
+  auto* onceNote = new QLabel(QStringLiteral(
+      "同段落连续多页只在首现页标一次；非连续复现（如副歌再现）会再标。"
+      "标签作分组标记，不上屏歌词。"), page);
+  onceNote->setObjectName("labelOnceNote");
+  onceNote->setWordWrap(true);
+  chipRow->addWidget(onceNote, 1);
+  labelLayout->addLayout(chipRow);
+}
+pl->addWidget(labelGroup);
+
+// 本段落下一句提示：开关/自定义文本（段末页）/字号/颜色/位置
+auto* nxGroup = new QGroupBox(QStringLiteral("下一句提示"), page);
+nxGroup->setObjectName("paraNextLineGroup");
+auto* nxLayout = new QVBoxLayout(nxGroup);
+QLineEdit* nxEditPtr = nullptr;
+{
+  auto* nxRow = new QHBoxLayout();
+  auto* nxCheck = new QCheckBox(QStringLiteral("显示下一句"), page);
+  nxCheck->setObjectName("nextLineCheck");
+  if (auto* v = adv_.extra.find("tqQtNextLine"); v && v->isBool())
+    nxCheck->setChecked(v->boolValue);
+  connect(nxCheck, &QCheckBox::toggled, this, [this](bool on) {
+    adv_.extra.set("tqQtNextLine", lyriccore::JsonValue(on));
+    refreshPreview();
+    scheduleAutoSave();
+  });
+  nxRow->addWidget(nxCheck);
+  auto* nxLabel = new QLabel(QStringLiteral("本段下一句"), page);
+  nxLabel->setObjectName("nextLineLabel");
+  nxRow->addWidget(nxLabel);
+  auto* nxEdit = new QLineEdit(page);
+  nxEditPtr = nxEdit;
+  nxEdit->setObjectName("nextLineEdit");
+  nxEdit->setPlaceholderText(
+      QStringLiteral("段末页自定义，留空自动取下一页首行"));
+  nxEdit->setMaximumWidth(320);
+  connect(nxEdit, &QLineEdit::editingFinished, this, [this, nxEdit] {
+    const int row = sectionList_ ? sectionList_->currentRow() : -1;
+    if (row < 0 || row >= (int)song_.sections.size()) return;
+    auto* obj = adv_.extra.find("tqQtNextLineCustom");
+    if (!obj) {
+      adv_.extra.set("tqQtNextLineCustom",
+                     lyriccore::JsonValue::makeObject());
+      obj = adv_.extra.find("tqQtNextLineCustom");
+    }
+    obj->set(song_.sections[(size_t)row].name,
+             lyriccore::JsonValue(nxEdit->text().toUtf8().toStdString()));
+    refreshPreview();
+    scheduleAutoSave();
+  });
+  nxRow->addWidget(nxEdit);
+  auto* nxSizeLabel = new QLabel(QStringLiteral("字号"), page);
+  nxSizeLabel->setObjectName("nextLineSizeLabel");
+  nxRow->addWidget(nxSizeLabel);
+  auto* nxSize = new QSpinBox(page);
+  nxSize->setObjectName("nextLineSizeSpin");
+  nxSize->setRange(12, 96);
+  nxSize->setValue(36);
+  if (auto* v = adv_.extra.find("tqQtNextLineSize"); v && v->isNumber())
+    nxSize->setValue((int)v->numberValue);
+  nxSize->setMaximumWidth(110);
+  connect(nxSize, &QSpinBox::valueChanged, this, [this](int v) {
+    adv_.extra.set("tqQtNextLineSize", lyriccore::JsonValue(v));
+    refreshPreview();
+    scheduleAutoSave();
+  });
+  nxRow->addWidget(nxSize);
+  auto* nxColorLabel = new QLabel(QStringLiteral("颜色"), page);
+  nxColorLabel->setObjectName("nextLineColorLabel");
+  nxRow->addWidget(nxColorLabel);
+  auto* nxColor = new QPushButton(page);
+  nxColor->setObjectName("nextLineColorSwatch");
+  nxColor->setFixedSize(36, 28);
+  nxColor->setToolTip(QStringLiteral("下一句颜色（点选色块选色）"));
+  QString cur = QStringLiteral("#bbbbbb");
+  if (auto* v = adv_.extra.find("tqQtNextLineColor");
+      v && v->isString() && !v->stringValue.empty())
+    cur = QString::fromUtf8(v->stringValue);
+  nxColor->setStyleSheet(swatchStyle(cur));
+  connect(nxColor, &QPushButton::clicked, this, [this, nxColor] {
+    QString curHex = QStringLiteral("#bbbbbb");
+    if (auto* v = adv_.extra.find("tqQtNextLineColor");
+        v && v->isString() && !v->stringValue.empty())
+      curHex = QString::fromUtf8(v->stringValue);
+    const QColor picked = QColorDialog::getColor(QColor(curHex), this);
+    if (!picked.isValid()) return;
+    adv_.extra.set("tqQtNextLineColor",
+                   lyriccore::JsonValue(picked.name().toStdString()));
+    nxColor->setStyleSheet(swatchStyle(picked.name()));
+    refreshPreview();
+    scheduleAutoSave();
+  });
+  nxRow->addWidget(nxColor);
+  auto* nxPosLabel = new QLabel(QStringLiteral("位置"), page);
+  nxPosLabel->setObjectName("nextLinePosLabel");
+  nxRow->addWidget(nxPosLabel);
+  auto* nxPos = new QComboBox(page);
+  nxPos->setObjectName("nextLinePosCombo");
+  nxPos->addItem(QStringLiteral("页底"), QStringLiteral("bottom"));
+  nxPos->addItem(QStringLiteral("页顶"), QStringLiteral("top"));
+  if (auto* v = adv_.extra.find("tqQtNextLinePos");
+      v && v->isString() && v->stringValue == "top")
+    nxPos->setCurrentIndex(1);
+  nxPos->setMaximumWidth(120);
+  connect(nxPos, &QComboBox::currentIndexChanged, this,
+          [this, nxPos](int i) {
+            adv_.extra.set(
+                "tqQtNextLinePos",
+                lyriccore::JsonValue(
+                    nxPos->itemData(i).toString().toStdString()));
+            refreshPreview();
+            scheduleAutoSave();
+          });
+  nxRow->addWidget(nxPos);
+  nxRow->addStretch();
+  nxLayout->addLayout(nxRow);
+}
+pl->addWidget(nxGroup);
+// 选中段落变化：段落名/下一句自定义回填（C④次要：此前不回填，
+// 用户看不到已存下一句、误以为没存）+ 标签预览色块跟随。
+connect(sectionList_, &QListWidget::currentRowChanged, this,
+        [this, nameEdit, nxEditPtr, refreshChip](int r) {
+          if (r >= 0 && r < (int)song_.sections.size()) {
+            const std::string& secName = song_.sections[(size_t)r].name;
+            QSignalBlocker blockName(nameEdit);
+            nameEdit->setText(QString::fromUtf8(secName));
+            QString custom;
+            if (auto* obj = adv_.extra.find("tqQtNextLineCustom");
+                obj && obj->isObject())
+              if (auto* v = obj->find(secName); v && v->isString())
+                custom = QString::fromUtf8(v->stringValue);
+            QSignalBlocker blockNx(nxEditPtr);
+            nxEditPtr->setText(custom);
+          }
+          refreshChip();
+        });
+refreshChip();
 return page;
 }
 
 void MainWindow::refreshSectionList() {
 if (!sectionList_) return;
-sectionList_->clear();
-for (const auto& sec : song_.sections) {
-const QString secName = sec.name.empty()
-    ? uiTr(QStringLiteral("qt.noSectionName"))
-    : QString::fromUtf8(sec.name);
-sectionList_->addItem(secName + uiTr(QStringLiteral("qt.sectionLines"))
-    .replace(QStringLiteral("%1"),
-             QString::number(static_cast<int>(sec.lines.size()))));
+const int keepRow = sectionList_->currentRow();
+{
+  QSignalBlocker block(sectionList_);
+  sectionList_->clear();
+  std::string prevName;
+  for (const auto& sec : song_.sections) {
+    const QString secName = sec.name.empty()
+        ? uiTr(QStringLiteral("qt.noSectionName"))
+        : QString::fromUtf8(sec.name);
+    QString text = secName + uiTr(QStringLiteral("qt.sectionLines"))
+        .replace(QStringLiteral("%1"),
+                 QString::number(static_cast<int>(sec.lines.size())));
+    // 输出标签预览：本地化名与原名不同时附注；与上一段同名连续时
+    // 明示标签不重复标（只标首现）。
+    if (!sec.name.empty() && sec.name == prevName) {
+      text += uiTr(QStringLiteral("qt.sectionLabelNoRepeat"));
+    } else if (!sec.name.empty()) {
+      const QString localized = QString::fromUtf8(
+          lyriccore::localizedSectionLabel(
+              sec.name, effectiveLabelLang().toStdString()));
+      if (!localized.isEmpty() && localized != secName)
+        text += uiTr(QStringLiteral("qt.sectionLabelTag")).arg(localized);
+    }
+    prevName = sec.name;
+    sectionList_->addItem(text);
+  }
+  if (keepRow >= 0 && keepRow < sectionList_->count())
+    sectionList_->setCurrentRow(keepRow);
 }
+// 标签预览色块跟随当前段落/语言/颜色。
+if (auto* chip = findChild<QLabel*>(QStringLiteral("labelPreviewChip"))) {
+  const int r = sectionList_->currentRow();
+  const std::string name =
+      (r >= 0 && r < (int)song_.sections.size())
+          ? song_.sections[(size_t)r].name
+          : std::string();
+  updateLabelChip(chip, name, effectiveLabelLang(), labelBgHex_,
+                  labelTextHex_);
+}
+// 导入管线只调 refreshSectionList 不调拆页刷新：此处顺带刷新拆页
+// 实时预览，避免导入后拆页页仍显示「尚未导入歌词」空状态。
+refreshSplitPreview();
 }
 
 bool MainWindow::renameSection(int idx, const QString& name) {
 if (idx < 0 || idx >= sectionCount()) { setErrorKey(QStringLiteral("qt.selectSection")); return false; }
-song_.sections[idx].name = name.trimmed().toUtf8().toStdString();
+const std::string oldName = song_.sections[idx].name;
+const std::string newName = name.trimmed().toUtf8().toStdString();
+song_.sections[idx].name = newName;
+// 下一句自定义以段落名为键：改名同步迁移，不留孤儿（C④次要）。
+if (oldName != newName) {
+  if (auto* obj = adv_.extra.find("tqQtNextLineCustom");
+      obj && obj->isObject()) {
+    if (auto* v = obj->find(oldName); v && v->isString()) {
+      const std::string custom = v->stringValue;
+      obj->set(newName, lyriccore::JsonValue(custom));
+    }
+  }
+}
 return repaginate();
 }
 bool MainWindow::moveSection(int idx, int delta) {
@@ -247,4 +614,3 @@ QString MainWindow::charFormatSummary() const {
               QString::fromUtf8(*run.format->colorHex));
   return parts.join(QStringLiteral(";"));
 }
-

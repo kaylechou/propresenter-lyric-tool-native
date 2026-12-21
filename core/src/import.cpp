@@ -649,13 +649,25 @@ std::string normalizeSlashes(std::string v) {
   std::replace(v.begin(), v.end(), '\\', '/');
   return v;
 }
+// 审计 F19/F20：OCR 子进程超时（卡死不再永久挂起）。POSIX 用
+// coreutils timeout（存在才用，120s 上限、5s 后强杀，退出码 124）；
+// Windows 无等价保证，未做（如实标注，靠上层取消/关窗拦截兜底）。
+std::string ocrTimeoutPrefix() {
+#if defined(_WIN32)
+  return "";
+#else
+  if (access("/usr/bin/timeout", X_OK) == 0) return "/usr/bin/timeout -k 5 120 ";
+  if (access("/bin/timeout", X_OK) == 0) return "/bin/timeout -k 5 120 ";
+  return "";
+#endif
+}
 // 外部命令行引擎共用执行：拼引号、跑、收 stdout、判退出码。
 OcrResult runCliOcr(const std::string& exe,
                     const std::vector<std::string>& args,
                     const std::string& engineLabel) {
   OcrResult r;
   bool ok = true;
-  std::string cmd = quoteArg(exe, &ok);
+  std::string cmd = ocrTimeoutPrefix() + quoteArg(exe, &ok);
   for (const std::string& a : args) cmd += " " + quoteArg(a, &ok);
 #if defined(_WIN32)
   cmd += " 2>nul";
@@ -684,7 +696,9 @@ OcrResult runCliOcr(const std::string& exe,
   int exitCode = WIFEXITED(status) ? WEXITSTATUS(status) : -1;
 #endif
   if (exitCode != 0) {
-    r.error = std::string(ocrComponentLoadFailedNotice()) + "（" +
+    r.error = exitCode == 124
+        ? engineLabel + " 识别超时（120 秒），已停止；可换小图或换引擎重试。"
+        : std::string(ocrComponentLoadFailedNotice()) + "（" +
               engineLabel + " 执行失败，退出码 " +
               std::to_string(exitCode) + "。）";
     return r;
@@ -751,6 +765,33 @@ OcrResolution resolveTesseract(const std::string& appDir,
   return resolveTesseract(appDir, pathEnv ? pathEnv : "",
                           currentOcrPlatform(), languages);
 }
+OcrResolution resolveTesseract(const std::string& appDir,
+                               const std::string& pathEnv,
+                               OcrPlatform platform,
+                               const std::string& languages,
+                               const std::string& extraTessdataDir) {
+  OcrResolution base = resolveTesseract(appDir, pathEnv, platform, languages);
+  if (extraTessdataDir.empty()) return base;
+  // 可写目录所需语言齐全才接管 --tessdata-dir；缺包回退原解析，
+  // 已安装状态与识别可用性同口径，不报「已安装」却用不上。
+  if (!missingOcrLanguages(extraTessdataDir, languages).empty()) return base;
+  if (base.found) {
+    base.usable = true;
+    base.tessdataDir = extraTessdataDir;
+    base.missingLanguages.clear();
+    base.notice.clear();
+    return base;
+  }
+  // 无 exe 时仍不假装可用，保留原降级文案。
+  return base;
+}
+OcrResolution resolveTesseract(const std::string& appDir,
+                               const std::string& languages,
+                               const std::string& extraTessdataDir) {
+  const char* pathEnv = std::getenv("PATH");
+  return resolveTesseract(appDir, pathEnv ? pathEnv : "",
+                          currentOcrPlatform(), languages, extraTessdataDir);
+}
 
 TesseractCliOcrEngine::TesseractCliOcrEngine(std::string exePath,
                                              std::string languages,
@@ -768,6 +809,12 @@ TesseractCliOcrEngine::TesseractCliOcrEngine(OcrResolution resolution,
 TesseractCliOcrEngine makeTesseractEngine(const std::string& appDir,
                                           const std::string& languages) {
   return TesseractCliOcrEngine(resolveTesseract(appDir, languages), languages);
+}
+TesseractCliOcrEngine makeTesseractEngine(
+    const std::string& appDir, const std::string& languages,
+    const std::string& extraTessdataDir) {
+  return TesseractCliOcrEngine(
+      resolveTesseract(appDir, languages, extraTessdataDir), languages);
 }
 
 // ---------------- OCR 多引擎（Paddle / 云端 / 降级组合）----------------
@@ -983,7 +1030,7 @@ OcrResult FallbackOcrEngine::recognize(const std::string& imagePath) {
 std::unique_ptr<OcrEngine> makeOcrEngine(const std::string& appDir,
                                          const OcrEngineConfig& config) {
   auto tesseract = std::make_unique<TesseractCliOcrEngine>(
-      makeTesseractEngine(appDir, config.languages));
+      makeTesseractEngine(appDir, config.languages, config.tessdataDir));
   if (config.kind == OcrEngineKind::Tesseract) return tesseract;
   std::unique_ptr<OcrEngine> primary;
   if (config.kind == OcrEngineKind::Paddle) {
@@ -1817,7 +1864,8 @@ OcrResult TesseractCliOcrEngine::recognize(const std::string& imagePath) {
     }
   }
   bool ok = true;
-  std::string cmd = quoteArg(exe, &ok) + " " + quoteArg(imagePath, &ok) +
+  std::string cmd = ocrTimeoutPrefix() + quoteArg(exe, &ok) + " " +
+                    quoteArg(imagePath, &ok) +
                     " stdout -l " + languages_ + " --psm 6";
   if (!tessdataDir_.empty())
     cmd += " --tessdata-dir " + quoteArg(tessdataDir_, &ok);

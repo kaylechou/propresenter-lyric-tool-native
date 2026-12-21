@@ -15,6 +15,8 @@
 #include <QTcpServer>
 #include <QTcpSocket>
 #include <QTextEdit>
+#include <QElapsedTimer>
+#include <QTimer>
 #include <cstdio>
 #include "../app/mainwindow.hpp"
 #include "../app/search_client.hpp"
@@ -328,7 +330,339 @@ int main(int argc, char** argv) {
     CHECK(calls == 1);
   }
 
-  // 7) 真实四引擎冒烟（环境变量开关，默认跳过；结果如实打印）
+  // 7) 批3-C 垃圾过滤：百度首页/汉典单字/合集页丢弃，正常页与
+  //    视频页保留，百度跳转链接保留。
+  {
+    const auto parsed = lyriccore::parseSearchHtml(
+        SearchEngineKind::Bing,
+        readFixture(fixtures, QStringLiteral("junk_results.html"))
+            .toStdString(),
+        200);
+    CHECK(parsed.candidates.size() == 5);
+    int junk = 0;
+    const auto kept =
+        SearchNetClient::filterJunkCandidates(parsed.candidates, &junk);
+    CHECK(junk == 3);
+    CHECK(kept.size() == 2);
+    bool hasGood = false, hasVideo = false;
+    for (const auto& c : kept) {
+      if (c.url.find("lyrics.example.com") != std::string::npos)
+        hasGood = true;
+      if (c.url.find("youtube.com") != std::string::npos) hasVideo = true;
+    }
+    CHECK(hasGood && hasVideo);
+    lyriccore::SearchCandidate baiduLink;
+    baiduLink.title = "如鹿切慕溪水 歌词";
+    baiduLink.url = "https://www.baidu.com/link?url=abc";
+    CHECK(!SearchNetClient::isJunkSearchCandidate(baiduLink));
+    lyriccore::SearchCandidate login;
+    login.title = "用户登录 - 歌词站";
+    login.url = "https://lyrics.example.com/login";
+    CHECK(SearchNetClient::isJunkSearchCandidate(login));
+  }
+
+  // 8) 批3-C 正文去污染：容器优先、无容器歌名定位+尾部截断、
+  //    裸 captcha 不误报、组合信号才算验证码墙。
+  {
+    const QString polluted = QString::fromUtf8(
+        readFixture(fixtures, QStringLiteral("body_polluted.html")));
+    const QString body = SearchNetClient::extractBodyText(
+        polluted, QStringLiteral("https://lyrics.example.com/rulu"),
+        QStringLiteral("如鹿切慕溪水"), QStringLiteral("赞美之泉"));
+    CHECK(body.contains(QStringLiteral("我心切慕祢")));
+    CHECK(!body.contains(QStringLiteral("相关歌曲")));
+    CHECK(!body.contains(QStringLiteral("用户评论")));
+    CHECK(!body.contains(QStringLiteral("热门歌曲")));
+    CHECK(!SearchNetClient::looksLikeCaptchaWall(polluted));
+    const QString noContainer = QString::fromUtf8(
+        readFixture(fixtures, QStringLiteral("body_no_container.html")));
+    const QString body2 = SearchNetClient::extractBodyText(
+        noContainer, QStringLiteral("https://lyrics.example.com/rulu"),
+        QStringLiteral("如鹿切慕溪水"), QStringLiteral("赞美之泉"));
+    CHECK(body2.contains(QStringLiteral("惟有祢是我心所爱")));
+    CHECK(!body2.contains(QStringLiteral("另一首完全不同的歌")));
+    CHECK(!body2.contains(QStringLiteral("评论内容不要进正文")));
+    CHECK(!body2.contains(QStringLiteral("热门歌单")));
+    CHECK(SearchNetClient::looksLikeCaptchaWall(
+        QStringLiteral("<html>百度安全验证 captcha verify</html>")));
+    CHECK(SearchNetClient::looksLikeLoginWall(
+        QStringLiteral("<html>登录后查看完整歌词</html>")));
+    CHECK(SearchNetClient::cleanFetchedBodyText(
+              QStringLiteral("首页\n登录\n相关歌曲\n另一首歌"))
+              .isEmpty());
+  }
+
+  // 9) 批3-C 每来源状态文案 + 额外来源相关性（错歌不入池）。
+  {
+    SearchNetClient::SourceStatus st;
+    st.source = QStringLiteral("LRCLIB 歌词库");
+    st.kind = QStringLiteral("timeout");
+    CHECK(SearchNetClient::sourceStatusLine(st)
+              .contains(QStringLiteral("超时")));
+    st.kind = QStringLiteral("captcha");
+    CHECK(SearchNetClient::sourceStatusLine(st)
+              .contains(QStringLiteral("验证码")));
+    st.kind = QStringLiteral("empty");
+    st.filtered = 2;
+    const QString emptyLine = SearchNetClient::sourceStatusLine(st);
+    CHECK(emptyLine.contains(QStringLiteral("无结果")) &&
+          emptyLine.contains(QStringLiteral("已过滤")));
+    st.kind = QStringLiteral("skipped");
+    st.filtered = 0;
+    st.detail = QStringLiteral("未设置密钥");
+    CHECK(SearchNetClient::sourceStatusLine(st)
+              .contains(QStringLiteral("未查询")));
+
+    lyriccore::SearchQuery q;
+    q.title = "如鹿切慕溪水";
+    q.artist = "赞美之泉";
+    lyriccore::SearchCandidate wrong;
+    wrong.title = "完全另一首歌 · 别人";
+    wrong.text = "错歌一行\n错歌二行\n错歌三行\n错歌四行\n";
+    QString why;
+    CHECK(!SearchNetClient::candidateMatchesQuery(q, wrong, &why));
+    CHECK(!why.isEmpty());
+    lyriccore::SearchCandidate right;
+    right.title = "如鹿切慕溪水 · 赞美之泉";
+    right.text = wrong.text;
+    CHECK(SearchNetClient::candidateMatchesQuery(q, right));
+  }
+
+  // 10) 批3-C 额外来源逐来源状态：LRCLIB 错歌过滤、Musixmatch
+  //     无密钥未查询、中央库列表错歌过滤后取正文。
+  {
+    FakeServer fake;
+    CHECK(fake.listen());
+    fake.routes.push_back(
+        {"/api/search",
+         {200, readFixture(fixtures,
+                           QStringLiteral("extra_lrclib_mixed.json"))}});
+    fake.routes.push_back(
+        {"/song?id=7",
+         {200, QByteArray(
+                   "{\"title\":\"如鹿切慕溪水\",\"artist\":\"赞美之泉\","
+                   "\"lyrics\":\"如鹿切慕溪水\\n我心切慕祢\\n"
+                   "惟有祢是我心所爱\\n我渴慕来敬拜祢\\n"
+                   "我灵单单降服于祢\"}")}});
+    fake.routes.push_back(
+        {"/search?q=",
+         {200, readFixture(fixtures,
+                           QStringLiteral("extra_central_list.json"))}});
+    SearchNetClient client;
+    SearchNetClient::Config cfg;
+    cfg.fallbackBaseUrl.clear();
+    cfg.lrclibBaseUrl = fake.base();
+    cfg.centralBaseUrl = fake.base();
+    cfg.musixmatchKey.clear();
+    client.setConfig(cfg);
+    lyriccore::SearchQuery q;
+    q.title = "如鹿切慕溪水";
+    q.artist = "赞美之泉";
+    QStringList seen;
+    const auto extra = client.fetchExtraSourcesDetailed(
+        q, [&](const SearchNetClient::SourceStatus& st) {
+          seen << SearchNetClient::sourceStatusLine(st);
+        });
+    CHECK(extra.statuses.size() == 3);
+    CHECK(seen.size() == 3);  // 完成一个来源即回调，实时呈现
+    CHECK(extra.statuses[0].kind == QStringLiteral("ok"));
+    CHECK(extra.statuses[0].filtered == 1);  // LRCLIB 错歌过滤
+    CHECK(extra.statuses[1].kind == QStringLiteral("skipped"));
+    CHECK(extra.statuses[2].kind == QStringLiteral("ok"));
+    CHECK(extra.statuses[2].filtered == 1);  // 中央库错歌过滤
+    CHECK(extra.candidates.size() == 2);
+    for (const auto& c : extra.candidates)
+      CHECK(c.text.find("错歌") == std::string::npos);
+    // 取消后三来源都报已取消、不发请求凑数。
+    client.requestCancel();
+    const auto cancelled = client.fetchExtraSourcesDetailed(q);
+    CHECK(cancelled.cancelled && cancelled.candidates.empty());
+    CHECK(cancelled.statuses.size() == 3);
+    for (const auto& st : cancelled.statuses)
+      CHECK(st.kind == QStringLiteral("cancelled"));
+    client.resetCancel();
+  }
+
+  // 11) 批3-C 额外来源失败分类：HTTP/无结果不静默。
+  {
+    FakeServer fake;
+    CHECK(fake.listen());
+    fake.routes.push_back({"/api/search", {500, QByteArray("busy")}});
+    fake.routes.push_back(
+        {"/matcher.lyrics.get",
+         {200, QByteArray("{\"message\":{\"header\":{\"status_code\":404},"
+                          "\"body\":{}}}")}});
+    fake.routes.push_back(
+        {"/search?q=", {200, QByteArray("{\"ok\":true,\"results\":[]}")}});
+    SearchNetClient client;
+    SearchNetClient::Config cfg;
+    cfg.fallbackBaseUrl.clear();
+    cfg.lrclibBaseUrl = fake.base();
+    cfg.centralBaseUrl = fake.base();
+    cfg.musixmatchBaseUrl = fake.base();
+    cfg.musixmatchKey = QStringLiteral("test-key");
+    client.setConfig(cfg);
+    lyriccore::SearchQuery q;
+    q.title = "如鹿切慕溪水";
+    const auto extra = client.fetchExtraSourcesDetailed(q);
+    CHECK(extra.candidates.empty());
+    CHECK(extra.statuses.size() == 3);
+    CHECK(extra.statuses[0].kind == QStringLiteral("http"));
+    CHECK(extra.statuses[0].statusCode == 500);
+    CHECK(extra.statuses[1].kind == QStringLiteral("empty"));
+    CHECK(extra.statuses[2].kind == QStringLiteral("empty"));
+  }
+
+  // 12) 批3-C 共识：污染正文去污染后入池，推荐只推荐不覆盖，
+  //     待核对行高亮标记；多来源不一致不硬推。
+  {
+    const QString polluted = QString::fromUtf8(
+        readFixture(fixtures, QStringLiteral("body_polluted.html")));
+    const QString cleaned = SearchNetClient::extractBodyText(
+        polluted, QStringLiteral("https://a.example/rulu"),
+        QStringLiteral("如鹿切慕溪水"), QStringLiteral("赞美之泉"));
+    std::vector<lyriccore::SearchCandidate> cands;
+    auto mk = [](const char* host, const std::string& text) {
+      lyriccore::SearchCandidate c;
+      c.title = "如鹿切慕溪水 歌词";
+      c.source = std::string("网页搜索 · ") + host;
+      c.url = std::string("https://") + host + "/rulu";
+      c.text = text;
+      return c;
+    };
+    cands.push_back(mk("a.example", cleaned.toUtf8().toStdString()));
+    cands.push_back(mk("b.example",
+                       "如鹿切慕溪水\n我心切慕祢\n惟有祢是我心所爱\n"
+                       "我渴慕来敬拜祢\n祢是我的力量盾牌\n"
+                       "我灵单单降服于祢\n"));
+    cands.push_back(mk("c.example",
+                       "如鹿切慕溪水\n我心切慕祢\n惟有祢是我心所爱\n"
+                       "我渴慕来敬拜祢\n祢是我的力量盾牌\n"
+                       "这一行只有本站有\n"));
+    const auto before = cands;
+    const auto cmp = lyriccore::compareSearchCandidates(cands);
+    CHECK(cmp.recommendedIndex >= 0);
+    CHECK(cmp.independentSources >= 2);
+    CHECK(cmp.recommendedText.find("相关歌曲") == std::string::npos);
+    CHECK(cmp.recommendedText.find("用户评论") == std::string::npos);
+    bool anyUnmarked = false, anyConsensus = false;
+    for (const auto& mark : cmp.lineMarks) {
+      if (mark.consensus) anyConsensus = true;
+      else anyUnmarked = true;
+    }
+    CHECK(anyConsensus);
+    (void)anyUnmarked;
+    // 入参不被改动（只推荐副本）。
+    CHECK(cands.size() == before.size());
+    for (size_t i = 0; i < cands.size(); ++i)
+      CHECK(cands[i].text == before[i].text);
+    // 两首完全不同的歌：不形成共识、不硬推。
+    std::vector<lyriccore::SearchCandidate> diff;
+    diff.push_back(mk("a.example",
+                      "甲歌第一行\n甲歌第二行\n甲歌第三行\n甲歌第四行\n"
+                      "甲歌第五行\n"));
+    diff.push_back(mk("b.example",
+                      "乙歌第一行\n乙歌第二行\n乙歌第三行\n乙歌第四行\n"
+                      "乙歌第五行\n"));
+    const auto cmp2 = lyriccore::compareSearchCandidates(diff);
+    CHECK(cmp2.recommendedIndex == -1);
+    CHECK(cmp2.recommendedText.empty());
+  }
+
+  // 13) 批3-C 界面集成：垃圾过滤+每来源状态上屏、只推荐不覆盖；
+  //     自动抓正文段可取消（在途请求中止、保留已到结果）。
+  {
+    FakeServer fake;
+    CHECK(fake.listen());
+    fake.routes.push_back(
+        {"/api/search",
+         {200, readFixture(fixtures,
+                           QStringLiteral("extra_lrclib_mixed.json"))}});
+    fake.routes.push_back(
+        {"/search?q=",
+         {200, QByteArray("{\"ok\":true,\"results\":[]}")}});
+    MainWindow win;
+    win.show();
+    win.setInputText(QStringLiteral("原有歌词不要被覆盖"));
+    win.setSearchNetConfig(QString(), fake.base(), fake.base(), QString());
+    win.setExtraSourcesEnabled(true);
+    lyriccore::SearchClient::Config cfg;
+    cfg.engines.push_back({"Bing", "https://example.invalid/?q=%1", "", true});
+    win.setSearchConfig(cfg);
+    win.setSearchTransport([](const lyriccore::SearchTransportRequest&) {
+      lyriccore::SearchTransportResponse r;
+      r.statusCode = 200;
+      lyriccore::SearchCandidate junk;
+      junk.title = "百度一下，你就知道";
+      junk.source = "网页搜索 · Bing";
+      junk.url = "https://www.baidu.com/";
+      junk.needsFetch = true;
+      r.candidates.push_back(junk);
+      lyriccore::SearchCandidate good;
+      good.title = "如鹿切慕溪水 歌词";
+      good.source = "网页搜索 · a.example";
+      good.url = "https://a.example/rulu";
+      good.text =
+          "如鹿切慕溪水\n我心切慕祢\n惟有祢是我心所爱\n"
+          "我渴慕来敬拜祢\n祢是我的力量盾牌\n";
+      r.candidates.push_back(good);
+      return r;
+    });
+    CHECK(win.runSearch(QStringLiteral("如鹿切慕溪水"),
+                        QStringLiteral("赞美之泉")));
+    const QString statuses = win.searchSourceStatusText();
+    CHECK(statuses.contains(QStringLiteral("LRCLIB")));
+    CHECK(statuses.contains(QStringLiteral("Musixmatch")));
+    CHECK(statuses.contains(QStringLiteral("未查询")));
+    CHECK(statuses.contains(QStringLiteral("中央共享歌库")));
+    CHECK(statuses.contains(QStringLiteral("已过滤垃圾")));
+    auto* input = win.findChild<QPlainTextEdit*>(QStringLiteral("lyricInput"));
+    CHECK(input->toPlainText() == QStringLiteral("原有歌词不要被覆盖"));
+    CHECK(!win.searchRecommendText().isEmpty());
+    auto* recTitle =
+        win.findChild<QLabel*>(QStringLiteral("searchRecommendTitle"));
+    CHECK(recTitle && recTitle->text().contains(QStringLiteral("代表")));
+  }
+  {
+    // 在途正文请求取消：假服务端只接受不回复，300ms 后点停止。
+    QTcpServer slow;
+    CHECK(slow.listen(QHostAddress::LocalHost, 0));
+    QObject::connect(&slow, &QTcpServer::newConnection, [&slow] {
+      while (QTcpSocket* sock = slow.nextPendingConnection())
+        sock->setParent(&slow);  // 保持连接不回复
+    });
+    MainWindow win;
+    win.show();
+    win.setInputText(QStringLiteral("原有歌词不要被覆盖"));
+    lyriccore::SearchClient::Config cfg;
+    cfg.engines.push_back({"Bing", "https://example.invalid/?q=%1", "", true});
+    win.setSearchConfig(cfg);
+    const QString slowUrl =
+        QStringLiteral("http://127.0.0.1:%1/song").arg(slow.serverPort());
+    win.setSearchTransport(
+        [slowUrl](const lyriccore::SearchTransportRequest&) {
+          lyriccore::SearchTransportResponse r;
+          r.statusCode = 200;
+          lyriccore::SearchCandidate c;
+          c.title = "如鹿切慕溪水 歌词";
+          c.source = "网页搜索 · slow.example";
+          c.url = slowUrl.toUtf8().toStdString();
+          c.needsFetch = true;
+          r.candidates.push_back(c);
+          return r;
+        });
+    QTimer::singleShot(300, &win, [&win] { win.requestSearchStop(); });
+    QElapsedTimer timer;
+    timer.start();
+    win.runSearch(QStringLiteral("如鹿切慕溪水"), QString());
+    CHECK(timer.elapsed() < 5000);  // 不等 15s 超时，取消即停
+    CHECK(win.searchSourceStatusText().contains(QStringLiteral("已取消")));
+    CHECK(win.searchCandidateCount() == 1);  // 已到结果保留
+    auto* input = win.findChild<QPlainTextEdit*>(QStringLiteral("lyricInput"));
+    CHECK(input->toPlainText() == QStringLiteral("原有歌词不要被覆盖"));
+  }
+
+  // 14) 真实四引擎冒烟（环境变量开关，默认跳过；结果如实打印）
   if (qEnvironmentVariable("LYRICTOOL_SEARCH_SMOKE") == QStringLiteral("1")) {
     SearchNetClient client;
     lyriccore::SearchClient core;

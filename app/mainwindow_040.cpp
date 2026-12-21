@@ -6,6 +6,13 @@
 // 转场/滚动/CCLI/下一句等 67 字段外项存 adv_.extra 原始 JSON 保真。
 #include "mainwindow_internal.hpp"
 #include <QCheckBox>
+#include <QCryptographicHash>
+#include <QDir>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QSettings>
+#include <QStandardPaths>
 #include <QComboBox>
 #include <QDialog>
 #include <QDoubleSpinBox>
@@ -53,17 +60,430 @@ bool extraBool(const lyriccore::Settings& s, const char* k, bool dflt) {
   return dflt;
 }
 lyriccore::Rgb rgbOf(const std::string& hex) { return lyriccore::hexToRgb(hex); }
+
+template <typename Opt>
+void applyNextLineExtra(const lyriccore::Settings& a, Opt& opt) {
+  // 下一句开关必须进导出选项（审计 C④：此前此处误写自递归，
+  // .pro/.pptx 导出必经 applyAdv*，任何导出都栈溢出崩溃，
+  // 且 showNextLine 从未赋值、开关永远进不了导出）。
+  opt.showNextLine = extraBool(a, "tqQtNextLine", false);
+  // nxSizeMode=pt 时 adv.nxSizePt 为权威（批3B 单一来源），
+  // extra tqQtNextLineSize 只是段落页控件镜像；ratio 时镜像已由
+  // syncUiFromAdv 按 zh*nxRatioA/nxRatioB 算好。
+  opt.nextLineSize = (a.nxSizeMode == "pt" && a.nxSizePt)
+      ? *a.nxSizePt
+      : extraNum(a, "tqQtNextLineSize", 36.0);
+  const std::string col = extraStr(a, "tqQtNextLineColor");
+  if (!col.empty()) opt.nextLineColor = rgbOf(col);
+  opt.nextLinePos = extraStr(a, "tqQtNextLinePos", "bottom");
+  if (auto* v = a.extra.find("tqQtNextLineCustom");
+      v && v->isObject())
+    for (const auto& [k, val] : v->objectValue)
+      if (val.isString() && !val.stringValue.empty())
+        opt.nextLineCustom[k] = val.stringValue;
+}
+
+// ---- 标签背景色优先级（审计 C③）----
+// labelBgHex_ 无"未设置"态：默认值 #335577 会被持久化原样写回，
+// applyLabelOptions（mainwindow.hpp）恒把该色塞进导出选项，core
+// .pro 又在单表分组色与用户 labelColors 之后用它覆盖——所有分组
+// 被刷成同一深蓝。app 层在 applyAdvToProOptions 里纠正：
+// 未自定义（仍是默认值）时清掉 labelBgColor，恢复分组分色；
+// 已自定义且用户另设了逐段 labelColors 时，把自定义色展开到
+// 没有逐段色的分组再清掉 labelBgColor，使逐段色优先于统一背景。
+// 代价：用户恰好把背景色选成 #335577 时按未自定义处理（分组色
+// 保留），与"未改过"不可区分，属可接受取舍。
+bool isDefaultLabelBg(const QString& hex) {
+  QString h = hex.trimmed().toLower();
+  if (h.startsWith(QLatin1Char('#'))) h.remove(0, 1);
+  return h == QStringLiteral("335577");
+}
+void applyLabelBgPriority(lyriccore::ProOptions& opt, const QString& hex,
+                          const std::vector<lyriccore::Page>& pages) {
+  if (!opt.labelBgColor) return;
+  if (isDefaultLabelBg(hex)) {
+    opt.labelBgColor.reset();
+    return;
+  }
+  if (opt.labelColors.empty()) return;  // 自定义统一覆盖，保持原行为
+  const lyriccore::Rgb bg = *opt.labelBgColor;
+  for (const auto& page : pages) {
+    const std::string group =
+        page.isTitlePage
+            ? "歌名"
+            : (page.sectionName.empty()
+                   ? "歌词"
+                   : lyriccore::localizedSectionLabel(page.sectionName,
+                                                      opt.labelLang));
+    opt.labelColors.try_emplace(group, bg);
+  }
+  opt.labelBgColor.reset();
+}
+
+// ---- 过期分页导出防护（审计 G36）----
+// 输入框/歌名/歌手改动后不重跑管线直接导出，此前导出的是旧分页
+// 且无提示。脏标记存 QObject property（不加成员）：文本变更置脏；
+// pipelineFinished 时若输入已与 song_ 一致（手动跑过管线）清脏——
+// repaginate 也发该信号，但此时输入与 song_ 不一致、脏标记保留。
+// 段落页改名/移动/格式只改 song_ 不碰输入框，不置脏，不会被误
+// 重跑冲掉。导出必经的 applyAdv* 在组装选项前检查：脏且输入与
+// song_ 不一致时重跑管线（译文按页内容保全），重跑失败则清空
+// 分页，宁可导出空文件也不静默导出旧歌词。txt/文件夹导出不经
+// applyAdv*，不在本批覆盖内。
+constexpr const char* kInputDirtyProp = "tqInputDirty040";
+bool inputMatchesSong(QPlainTextEdit* input, QLineEdit* titleEdit,
+                      QLineEdit* artistEdit, const lyriccore::Song& song,
+                      const lyriccore::CleanOptions& clean) {
+  if (!input) return true;
+  if (titleEdit &&
+      titleEdit->text().toUtf8().toStdString() != song.title)
+    return false;
+  if (artistEdit &&
+      artistEdit->text().toUtf8().toStdString() != song.artist)
+    return false;
+  const std::string cleaned = lyriccore::cleanLyrics(
+      input->toPlainText().toUtf8().toStdString(), clean);
+  const lyriccore::Song parsed = lyriccore::parsePlainText(cleaned);
+  if (parsed.sections.size() != song.sections.size()) return false;
+  for (size_t i = 0; i < parsed.sections.size(); ++i) {
+    const auto& a = parsed.sections[i];
+    const auto& b = song.sections[i];
+    if (a.name != b.name || a.lines.size() != b.lines.size())
+      return false;
+    for (size_t j = 0; j < a.lines.size(); ++j)
+      if (a.lines[j].text != b.lines[j].text) return false;
+  }
+  return true;
+}
+void ensureFreshPagesForExport(
+    MainWindow* self, QPlainTextEdit* input, QLineEdit* titleEdit,
+    QLineEdit* artistEdit, const lyriccore::Song& song,
+    std::vector<lyriccore::Page>& pages,
+    const lyriccore::CleanOptions& clean,
+    const std::function<bool()>& runPipeline) {
+  if (!self->property(kInputDirtyProp).toBool()) return;
+  if (inputMatchesSong(input, titleEdit, artistEdit, song, clean)) {
+    self->setProperty(kInputDirtyProp, false);
+    return;
+  }
+  // 保全译文：重跑管线会重建 pages_，内容未变的页译文带回。
+  struct SavedTr {
+    std::string sectionName;
+    std::vector<std::string> lines;
+    std::vector<std::string> translations;
+    bool used = false;
+  };
+  std::vector<SavedTr> saved;
+  for (const auto& pg : pages)
+    if (!pg.translations.empty())
+      saved.push_back({pg.sectionName, pg.lines, pg.translations, false});
+  if (!runPipeline()) {
+    pages.clear();  // 输入已改但管线失败：不许拿旧分页冒充导出
+    return;         // 脏标记保留，修好输入后下次导出再重跑
+  }
+  for (auto& pg : pages) {
+    if (!pg.translations.empty()) continue;
+    for (auto& s : saved) {
+      if (!s.used && s.sectionName == pg.sectionName &&
+          s.lines == pg.lines) {
+        pg.translations = s.translations;
+        s.used = true;
+        break;
+      }
+    }
+  }
+  self->setProperty(kInputDirtyProp, false);
+}
 }  // namespace
 
-const lyriccore::ThemeStyle* MainWindow::resolveTheme(const QString& id) const {
+// ---- 批3-D：中央库同步状态/查重 + 译文落盘（mwdetail 实现）----
+namespace mwdetail {
+namespace {
+QString batch3dSettingsDir(const QString& dir) {
+  return dir.isEmpty()
+             ? QStandardPaths::writableLocation(
+                   QStandardPaths::AppDataLocation)
+             : dir;
+}
+QString centralSyncPath(const QString& settingsDir) {
+  return batch3dSettingsDir(settingsDir) +
+         QStringLiteral("/central-sync.json");
+}
+QJsonArray readJsonArrayFile(const QString& path, const char* key) {
+  QFile f(path);
+  if (!f.open(QIODevice::ReadOnly)) return {};
+  const QJsonDocument doc = QJsonDocument::fromJson(f.readAll());
+  if (doc.isArray()) return doc.array();
+  if (doc.isObject())
+    return doc.object().value(QLatin1String(key)).toArray();
+  return {};
+}
+bool writeJsonObjectFile(const QString& path, const QJsonObject& obj) {
+  QDir().mkpath(QFileInfo(path).absolutePath());
+  // 先写临时文件再 rename，崩溃不留半截覆盖旧好文件。
+  const QString tmp = path + QStringLiteral(".tmp");
+  QFile f(tmp);
+  if (!f.open(QIODevice::WriteOnly | QIODevice::Truncate)) return false;
+  const QByteArray bytes =
+      QJsonDocument(obj).toJson(QJsonDocument::Indented);
+  if (f.write(bytes) != bytes.size()) {
+    f.close();
+    QFile::remove(tmp);
+    return false;
+  }
+  f.close();
+  QFile::remove(path);
+  return QFile::rename(tmp, path);
+}
+QString normalizeLyricsForCompare(const QString& s) {
+  QStringList lines;
+  for (const QString& line : s.split(QLatin1Char('\n'))) {
+    const QString t = line.trimmed();
+    if (!t.isEmpty()) lines << t;
+  }
+  return lines.join(QLatin1Char('\n'));
+}
+}  // namespace
+
+QString centralSongHash(const QString& title, const QString& artist,
+                        const QString& lyrics) {
+  return QString::fromLatin1(
+      QCryptographicHash::hash(
+          (title.trimmed() + QLatin1Char('|') + artist.trimmed() +
+           QLatin1Char('|') + lyrics.trimmed())
+              .toUtf8(),
+          QCryptographicHash::Sha256)
+          .toHex());
+}
+
+QString normalizeCentralName(const QString& s) {
+  QString t = QString::fromUtf8(
+      lyriccore::toSimplified(s.trimmed().toUtf8().toStdString()));
+  t.replace(QStringLiteral("你"), QStringLiteral("祢"));
+  QString out;
+  for (const QChar c : t)
+    if (c.isLetterOrNumber()) out += c.toLower();
+  return out;
+}
+
+bool centralMarkSynced(const QString& settingsDir, const QString& title,
+                       const QString& artist, const QString& lyrics) {
+  const QString hash = centralSongHash(title, artist, lyrics);
+  QJsonArray entries =
+      readJsonArrayFile(centralSyncPath(settingsDir), "entries");
+  QJsonArray kept;
+  for (const QJsonValue& v : entries)
+    if (v.isObject() &&
+        v.toObject().value(QStringLiteral("hash")).toString() != hash)
+      kept.append(v);
+  QJsonObject e;
+  e.insert(QStringLiteral("hash"), hash);
+  e.insert(QStringLiteral("title"), title.trimmed());
+  e.insert(QStringLiteral("artist"), artist.trimmed());
+  kept.append(e);
+  while (kept.size() > 500) kept.removeFirst();  // 只留最近 500 首
+  QJsonObject root;
+  root.insert(QStringLiteral("version"), 1);
+  root.insert(QStringLiteral("entries"), kept);
+  if (!writeJsonObjectFile(centralSyncPath(settingsDir), root))
+    return false;
+  // 落盘复核：读回确认哈希在册才算记上。
+  return centralIsSynced(settingsDir, title, artist, lyrics);
+}
+
+bool centralIsSynced(const QString& settingsDir, const QString& title,
+                     const QString& artist, const QString& lyrics) {
+  const QString hash = centralSongHash(title, artist, lyrics);
+  for (const QJsonValue& v :
+       readJsonArrayFile(centralSyncPath(settingsDir), "entries"))
+    if (v.isObject() &&
+        v.toObject().value(QStringLiteral("hash")).toString() == hash)
+      return true;
+  // 旧单槽只读迁移：上次上传那一首仍认已同步，新记录走多槽。
+  QSettings st(batch3dSettingsDir(settingsDir) +
+                   QStringLiteral("/settings.ini"),
+               QSettings::IniFormat);
+  return st.value(QStringLiteral("tqQtCentralLastHash")).toString() ==
+         hash;
+}
+
+CentralDedup centralDedupDecision(
+    const QString& title, const QString& artist, const QString& lyrics,
+    const std::vector<CentralExisting>& existing, bool searchOk) {
+  if (!searchOk) return CentralDedup::CheckFailed;
+  const QString wantTitle = normalizeCentralName(title);
+  const QString wantArtist = normalizeCentralName(artist);
+  const QString wantLyrics = normalizeLyricsForCompare(lyrics);
+  bool conflict = false;
+  bool fetchFailedSameTitle = false;
+  for (const CentralExisting& e : existing) {
+    if (normalizeCentralName(e.title) != wantTitle) continue;
+    const QString otherArtist = normalizeCentralName(e.artist);
+    if (!wantArtist.isEmpty() && !otherArtist.isEmpty() &&
+        otherArtist != wantArtist)
+      continue;  // 同名不同歌手是另一首歌，不算冲突
+    if (!e.fetchOk) {
+      fetchFailedSameTitle = true;
+      continue;
+    }
+    if (normalizeLyricsForCompare(e.lyrics) == wantLyrics)
+      return CentralDedup::AlreadySame;  // 查完全部才下结论
+    conflict = true;
+  }
+  if (fetchFailedSameTitle && !conflict)
+    return CentralDedup::CheckFailed;  // 同名条目正文取不到，不敢传
+  if (conflict) return CentralDedup::Conflict;
+  return CentralDedup::NotFound;
+}
+
+QString translationsSidecarPath(const QString& settingsDir) {
+  return batch3dSettingsDir(settingsDir) +
+         QStringLiteral("/translations.json");
+}
+
+bool persistTranslations(const QString& settingsDir,
+                         const lyriccore::Song& song, const QString& lang) {
+  QJsonArray lines;
+  for (const auto& sec : song.sections)
+    for (const auto& ln : sec.lines)
+      if (!ln.translation.empty()) {
+        QJsonObject o;
+        o.insert(QStringLiteral("src"), QString::fromUtf8(ln.text));
+        o.insert(QStringLiteral("tr"),
+                 QString::fromUtf8(ln.translation));
+        lines.append(o);
+      }
+  if (lines.isEmpty()) return false;  // 无译文不写空记录冲掉旧的
+  const QString title = QString::fromUtf8(song.title).trimmed();
+  const QString artist = QString::fromUtf8(song.artist).trimmed();
+  QJsonArray songs =
+      readJsonArrayFile(translationsSidecarPath(settingsDir), "songs");
+  QJsonArray kept;
+  for (const QJsonValue& v : songs) {
+    if (!v.isObject()) continue;
+    const QJsonObject o = v.toObject();
+    if (o.value(QStringLiteral("title")).toString() == title &&
+        o.value(QStringLiteral("artist")).toString() == artist)
+      continue;  // 同歌新译文整体替换旧记录
+    kept.append(v);
+  }
+  QJsonObject rec;
+  rec.insert(QStringLiteral("title"), title);
+  rec.insert(QStringLiteral("artist"), artist);
+  rec.insert(QStringLiteral("lang"), lang);
+  rec.insert(QStringLiteral("lines"), lines);
+  kept.append(rec);
+  while (kept.size() > 200) kept.removeFirst();
+  QJsonObject root;
+  root.insert(QStringLiteral("version"), 1);
+  root.insert(QStringLiteral("songs"), kept);
+  return writeJsonObjectFile(translationsSidecarPath(settingsDir), root);
+}
+
+int applyPersistedTranslations(const QString& settingsDir,
+                               lyriccore::Song& song) {
+  const QString title = QString::fromUtf8(song.title).trimmed();
+  const QString artist = QString::fromUtf8(song.artist).trimmed();
+  if (title.isEmpty()) return 0;
+  QJsonArray storedLines;
+  for (const QJsonValue& v :
+       readJsonArrayFile(translationsSidecarPath(settingsDir), "songs")) {
+    if (!v.isObject()) continue;
+    const QJsonObject o = v.toObject();
+    if (o.value(QStringLiteral("title")).toString() == title &&
+        o.value(QStringLiteral("artist")).toString() == artist) {
+      storedLines = o.value(QStringLiteral("lines")).toArray();
+      break;
+    }
+  }
+  if (storedLines.isEmpty()) return 0;
+  // 同文多行（副歌重复）按出现序一一对应，已填行也消耗一条记录，
+  // 避免恢复时错位套到下一行。
+  std::map<QString, std::vector<QString>> bySrc;
+  for (const QJsonValue& v : storedLines)
+    if (v.isObject())
+      bySrc[v.toObject().value(QStringLiteral("src")).toString()]
+          .push_back(
+              v.toObject().value(QStringLiteral("tr")).toString());
+  std::map<QString, size_t> used;
+  int filled = 0;
+  for (auto& sec : song.sections)
+    for (auto& ln : sec.lines) {
+      const QString src = QString::fromUtf8(ln.text);
+      auto it = bySrc.find(src);
+      if (it == bySrc.end()) continue;
+      const size_t idx = used[src]++;
+      if (!ln.translation.empty() || idx >= it->second.size()) continue;
+      ln.translation = it->second[idx].toUtf8().toStdString();
+      ++filled;
+    }
+  return filled;
+}
+}  // namespace mwdetail
+
+bool MainWindow::persistCurrentTranslations() {
+  return mwdetail::persistTranslations(settingsDir_, song_, targetLang_);
+}
+
+int MainWindow::restorePersistedTranslations() {
+  const int filled =
+      mwdetail::applyPersistedTranslations(settingsDir_, song_);
+  if (filled > 0 && englishCheck_) englishCheck_->setChecked(true);
+  return filled;
+}
+
+const lyriccore::ThemeStyle* MainWindow::resolveThemeIn(
+    const QString& id,
+    const std::vector<lyriccore::ThemeStyle>& importedThemes) {
   if (auto* t = lyriccore::themeById(id.toUtf8().toStdString())) return t;
-  for (const auto& t : importedThemes_)
+  for (const auto& t : importedThemes)
     if (t.id == id.toUtf8().toStdString()) return &t;
   return nullptr;
 }
 
+const lyriccore::ThemeStyle* MainWindow::resolveTheme(const QString& id) const {
+  return resolveThemeIn(id, importedThemes_);
+}
+
+MainWindow::AdvExportSnapshot MainWindow::advExportSnapshot() const {
+  AdvExportSnapshot snap;
+  snap.adv = adv_;
+  snap.labelLang = effectiveLabelLang();
+  snap.labelBgHex = labelBgHex_;
+  snap.labelTextHex = labelTextHex_;
+  snap.previewBgPath = previewBgPath_;
+  snap.previewBgVideoPath = previewBgVideoPath_;
+  snap.importedThemes = importedThemes_;
+  return snap;
+}
+
 void MainWindow::applyAdvToProOptions(lyriccore::ProOptions& opt) const {
-  const auto& a = adv_;
+  // 导出前保鲜：歌词改过未重跑管线时先重跑（见 ensureFreshPagesForExport）。
+  // 本函数历史签名为 const，重跑需改 song_/pages_，故 const_cast 局部突破。
+  ensureFreshPagesForExport(
+      const_cast<MainWindow*>(this), input_, titleEdit_, artistEdit_, song_,
+      const_cast<std::vector<lyriccore::Page>&>(pages_), cleanOptions(),
+      [this] { return const_cast<MainWindow*>(this)->runPipeline(); });
+  applyAdvToProOptionsFor(opt, pageThemes_, pages_);
+}
+
+void MainWindow::applyAdvToProOptionsFor(
+    lyriccore::ProOptions& opt,
+    const std::map<int, QString>& pageThemes,
+    const std::vector<lyriccore::Page>& labelPages) const {
+  applyAdvToProOptionsFor(opt, pageThemes, labelPages,
+                          advExportSnapshot());
+}
+
+void MainWindow::applyAdvToProOptionsFor(
+    lyriccore::ProOptions& opt,
+    const std::map<int, QString>& pageThemes,
+    const std::vector<lyriccore::Page>& labelPages,
+    const AdvExportSnapshot& snap) {
+  // 批3-D：与单首同一套高级设置组装；逐页主题与标签分组页由调用方
+  // 传被导出歌曲自身的，文件夹批量不串当前歌的主题/分页。批3集成
+  // 改读入口快照（snap），后台组装不碰成员。
+  const auto& a = snap.adv;
   opt.charSpacing = a.charSpacing;
   opt.paraSpacing = a.paraSpacing;
   opt.marginL = a.marginL; opt.marginT = a.marginT;
@@ -112,11 +532,13 @@ void MainWindow::applyAdvToProOptions(lyriccore::ProOptions& opt) const {
   opt.shape.w = a.shapeW.value_or(0);
   opt.shape.h = a.shapeH.value_or(0);
   opt.revealMode = a.revealMode;
-  opt.showNextLine = extraBool(a, "tqQtNextLine", false);
+  applyNextLineExtra(a, opt);
   for (const auto& [k, v] : a.labelColors.objectValue)
     if (v.isString()) opt.labelColors[k] = rgbOf(v.stringValue);
   for (const auto& [k, v] : a.labelHotKeys.objectValue)
     if (v.isString()) opt.labelHotKeys[k] = v.stringValue;
+  // 标签背景色未自定义时不覆盖分组色；逐段色优先于统一背景。
+  applyLabelBgPriority(opt, snap.labelBgHex, labelPages);
   // 转场/滚动（extra）
   const int tr = (int)extraNum(a, "tqQtTransition", 0);
   opt.transition = tr == 1 ? lyriccore::TransitionKind::Door
@@ -139,10 +561,10 @@ void MainWindow::applyAdvToProOptions(lyriccore::ProOptions& opt) const {
   opt.ccli.year = (int)extraNum(a, "tqQtCcliYear", 0);
   opt.ccli.number = (int)extraNum(a, "tqQtCcliNumber", 0);
   // 逐页主题
-  for (const auto& [idx, id] : pageThemes_) {
+  for (const auto& [idx, id] : pageThemes) {
     lyriccore::PageStyleOverride po;
     po.themeId = id.toUtf8().toStdString();
-    if (auto* t = resolveTheme(id)) {
+    if (auto* t = resolveThemeIn(id, snap.importedThemes)) {
       po.fontName = t->fontName;
       po.fontFamily = t->fontFamily;
       po.color = t->color();
@@ -158,13 +580,59 @@ void MainWindow::applyAdvToProOptions(lyriccore::ProOptions& opt) const {
     opt.pageStyles[idx] = po;
   }
   // 背景视频每页挂载（引用本体路径；>100MB 仍只写引用，probundle 不进包）
-  if (!previewBgVideoPath_.isEmpty()) {
+  if (!snap.previewBgVideoPath.isEmpty()) {
     lyriccore::MediaRef media;
     media.kind = lyriccore::MediaRef::Kind::Video;
-    media.absolutePath = previewBgVideoPath_.toUtf8().toStdString();
+    media.absolutePath = snap.previewBgVideoPath.toUtf8().toStdString();
     media.displayName =
-        QFileInfo(previewBgVideoPath_).completeBaseName().toUtf8().toStdString();
+        QFileInfo(snap.previewBgVideoPath).completeBaseName().toUtf8().toStdString();
     opt.backgroundMedia = media;
+  }
+  // 编排/时间线（审计 F07/F08，批4集成补 app 入口）：高级设置
+  // 文本口径存 adv extra——编排每行「名称=分组1,分组2」（空=
+  // core 默认 Master 全分组）、触发点每行「秒,页序(1基),名称」。
+  // 解析容错：坏行跳过不整表丢弃；页序转 core 0 基 cue 序。
+  opt.writeArrangement = extraBool(a, "tqQtWriteArrangement", true);
+  opt.selectedArrangement = extraStr(a, "tqQtSelectedArrangement");
+  {
+    const QString text = QString::fromUtf8(
+        extraStr(a, "tqQtArrangements"));
+    for (const QString& line : text.split('\n')) {
+      const int eq = line.indexOf('=');
+      if (eq <= 0) continue;
+      lyriccore::ArrangementSettings arr;
+      arr.name = line.left(eq).trimmed().toUtf8().toStdString();
+      if (arr.name.empty()) continue;
+      for (const QString& g : line.mid(eq + 1).split(','))
+        if (!g.trimmed().isEmpty())
+          arr.groupNames.push_back(g.trimmed().toUtf8().toStdString());
+      opt.arrangements.push_back(arr);
+    }
+  }
+  opt.writeTimeline = extraBool(a, "tqQtWriteTimeline", true);
+  opt.timelineDuration = extraNum(a, "tqQtTimelineDuration", 300);
+  opt.timelineLoop = extraBool(a, "tqQtTimelineLoop", false);
+  opt.timelineTimecodeEnable =
+      extraBool(a, "tqQtTimelineTimecode", false);
+  opt.timelineTimecodeOffset =
+      extraNum(a, "tqQtTimelineTimecodeOffset", 0);
+  {
+    const QString text = QString::fromUtf8(
+        extraStr(a, "tqQtTimelineCues"));
+    for (const QString& line : text.split('\n')) {
+      const QStringList parts = line.split(',');
+      if (parts.size() < 2) continue;
+      bool okT = false, okP = false;
+      const double t = parts[0].trimmed().toDouble(&okT);
+      const int page1 = parts[1].trimmed().toInt(&okP);
+      if (!okT || !okP || page1 < 1) continue;
+      lyriccore::TimelineCueSettings cue;
+      cue.triggerTime = t;
+      cue.pageIndex = page1 - 1;
+      if (parts.size() > 2)
+        cue.name = parts.mid(2).join(',').trimmed().toUtf8().toStdString();
+      opt.timelineCues.push_back(cue);
+    }
   }
   const QString titleMedia = QString::fromUtf8(
       extraStr(a, "tqQtTitleMediaPath"));
@@ -182,7 +650,26 @@ void MainWindow::applyAdvToProOptions(lyriccore::ProOptions& opt) const {
 }
 
 void MainWindow::applyAdvToPptxOptions(lyriccore::PptxOptions& opt) const {
-  const auto& a = adv_;
+  // 同 .pro：导出前保鲜分页（.pptx 标签背景色是页角标签底色，
+  // 不覆盖分组色，默认 #335577 保持原样，不做优先级纠正）。
+  ensureFreshPagesForExport(
+      const_cast<MainWindow*>(this), input_, titleEdit_, artistEdit_, song_,
+      const_cast<std::vector<lyriccore::Page>&>(pages_), cleanOptions(),
+      [this] { return const_cast<MainWindow*>(this)->runPipeline(); });
+  applyAdvToPptxOptionsFor(opt, pageThemes_);
+}
+
+void MainWindow::applyAdvToPptxOptionsFor(
+    lyriccore::PptxOptions& opt,
+    const std::map<int, QString>& pageThemes) const {
+  applyAdvToPptxOptionsFor(opt, pageThemes, advExportSnapshot());
+}
+
+void MainWindow::applyAdvToPptxOptionsFor(
+    lyriccore::PptxOptions& opt,
+    const std::map<int, QString>& pageThemes,
+    const AdvExportSnapshot& snap) {
+  const auto& a = snap.adv;
   opt.charSpacing = a.charSpacing;
   opt.paraSpacing = a.paraSpacing;
   opt.marginL = a.marginL; opt.marginT = a.marginT;
@@ -218,11 +705,11 @@ void MainWindow::applyAdvToPptxOptions(lyriccore::PptxOptions& opt) const {
   opt.shape.sides = (int)a.shapeSides;
   opt.shape.w = a.shapeW.value_or(0);
   opt.shape.h = a.shapeH.value_or(0);
-  opt.showNextLine = extraBool(a, "tqQtNextLine", false);
-  for (const auto& [idx, id] : pageThemes_) {
+  applyNextLineExtra(a, opt);
+  for (const auto& [idx, id] : pageThemes) {
     lyriccore::PageStyleOverride po;
     po.themeId = id.toUtf8().toStdString();
-    if (auto* t = resolveTheme(id)) {
+    if (auto* t = resolveThemeIn(id, snap.importedThemes)) {
       po.fontFamily = t->fontFamily;
       po.color = t->color();
       po.gradient = t->gradient;
@@ -235,9 +722,9 @@ void MainWindow::applyAdvToPptxOptions(lyriccore::PptxOptions& opt) const {
     opt.pageStyles[idx] = po;
   }
   // 背景图进 pptx（预览背景图字节）
-  if (!previewBgPath_.isEmpty()) {
-    QFile f(previewBgPath_);
-    const QString ext = QFileInfo(previewBgPath_).suffix().toLower();
+  if (!snap.previewBgPath.isEmpty()) {
+    QFile f(snap.previewBgPath);
+    const QString ext = QFileInfo(snap.previewBgPath).suffix().toLower();
     if (f.open(QIODevice::ReadOnly) &&
         (ext == "png" || ext == "jpg" || ext == "jpeg")) {
       const QByteArray bytes = f.readAll();
@@ -255,7 +742,7 @@ void MainWindow::applyAdvancedToExports() {
 QDialog* MainWindow::createAdvancedSettingsDialog() {
   auto* dialog = new QDialog(this);
   dialog->setObjectName(QStringLiteral("advancedSettingsDialog"));
-  dialog->setWindowTitle(QStringLiteral("高级设置（描边/阴影/渐变/形状/转场…）"));
+  dialog->setWindowTitle(uiTr(QStringLiteral("qt.advTitle")));
   dialog->resize(640, 760);
   auto* outer = new QVBoxLayout(dialog);
   auto* scroll = new QScrollArea(dialog);
@@ -289,28 +776,28 @@ QDialog* MainWindow::createAdvancedSettingsDialog() {
     return c;
   };
   // 描边/阴影/渐变
-  auto* strokeOn = chk("advStrokeOn", QStringLiteral("启用描边"), a.strokeOn);
+  auto* strokeOn = chk("advStrokeOn", uiTr(QStringLiteral("qt.advStrokeOn")), a.strokeOn);
   auto* strokeW = dbl("advStrokeW", a.strokeWidth, 0, 40, 0.5);
   auto* strokeColor = edit("advStrokeColor", a.strokeColor);
-  auto* shadowOn = chk("advShadowOn", QStringLiteral("启用阴影"), a.shadowOn);
+  auto* shadowOn = chk("advShadowOn", uiTr(QStringLiteral("qt.advShadowOn")), a.shadowOn);
   auto* shadowAngle = dbl("advShadowAngle", a.shadowAngle, 0, 360, 5);
   auto* shadowOffset = dbl("advShadowOffset", a.shadowOffset, 0, 60);
   auto* shadowRadius = dbl("advShadowRadius", a.shadowRadius, 0, 60);
   auto* shadowOpacity = dbl("advShadowOpacity", a.shadowOpacity, 0, 1, 0.05);
   auto* shadowColor = edit("advShadowColor", a.shadowColor);
-  auto* gradOn = chk("advGradOn", QStringLiteral("文字渐变"), a.textGradOn);
+  auto* gradOn = chk("advGradOn", uiTr(QStringLiteral("qt.advGradOn")), a.textGradOn);
   auto* gradFrom = edit("advGradFrom", a.textGradFrom);
   auto* gradTo = edit("advGradTo", a.textGradTo);
   auto* gradAngle = dbl("advGradAngle", a.textGradAngle, 0, 360, 5);
   form->addRow(strokeOn, strokeW);
-  form->addRow(QStringLiteral("描边颜色 #rrggbb"), strokeColor);
+  form->addRow(uiTr(QStringLiteral("qt.advStrokeColor")), strokeColor);
   form->addRow(shadowOn, shadowAngle);
-  form->addRow(QStringLiteral("阴影偏移/半径"), shadowOffset);
+  form->addRow(uiTr(QStringLiteral("qt.advShadowOffset")), shadowOffset);
   form->addRow(QString(), shadowRadius);
-  form->addRow(QStringLiteral("阴影不透明度/颜色"), shadowOpacity);
+  form->addRow(uiTr(QStringLiteral("qt.advShadowOpacity")), shadowOpacity);
   form->addRow(QString(), shadowColor);
   form->addRow(gradOn, gradAngle);
-  form->addRow(QStringLiteral("渐变起色/止色"), gradFrom);
+  form->addRow(uiTr(QStringLiteral("qt.advGradColors")), gradFrom);
   form->addRow(QString(), gradTo);
   // 字距/段距/边距/大小写
   auto* charSpacing = dbl("advCharSpacing", a.charSpacing, -20, 60, 0.5);
@@ -320,65 +807,65 @@ QDialog* MainWindow::createAdvancedSettingsDialog() {
   auto* marginR = dbl("advMarginR", a.marginR, 0, 400);
   auto* marginB = dbl("advMarginB", a.marginB, 0, 300);
   auto* transform = combo("advTextTransform",
-      {QStringLiteral("不转换"), QStringLiteral("全大写"),
-       QStringLiteral("全小写"), QStringLiteral("首字母大写")},
+      {uiTr(QStringLiteral("qt.advTransformNone")), uiTr(QStringLiteral("qt.advTransformUpper")),
+       uiTr(QStringLiteral("qt.advTransformLower")), uiTr(QStringLiteral("qt.advTransformTitle"))},
       (int)a.textTransform);
-  form->addRow(QStringLiteral("字距"), charSpacing);
-  form->addRow(QStringLiteral("段距（行间额外）"), paraSpacing);
-  form->addRow(QStringLiteral("边距 左/上"), marginL);
+  form->addRow(uiTr(QStringLiteral("qt.advCharSpacing")), charSpacing);
+  form->addRow(uiTr(QStringLiteral("qt.advParaSpacing")), paraSpacing);
+  form->addRow(uiTr(QStringLiteral("qt.advMarginLT")), marginL);
   form->addRow(QString(), marginT);
-  form->addRow(QStringLiteral("边距 右/下"), marginR);
+  form->addRow(uiTr(QStringLiteral("qt.advMarginRB")), marginR);
   form->addRow(QString(), marginB);
-  form->addRow(QStringLiteral("大小写转换"), transform);
+  form->addRow(uiTr(QStringLiteral("qt.advTransform")), transform);
   // 歌名页单独
   auto* titleSep = chk("advTitleSeparate",
-      QStringLiteral("歌名页单独字体/颜色"), extraBool(a, "tqQtTitleSeparate", false));
+      uiTr(QStringLiteral("qt.advTitleSeparate")), extraBool(a, "tqQtTitleSeparate", false));
   auto* titleFont = edit("advTitleFont", a.titleFontKey);
   auto* titleColor = edit("advTitleColor", a.titleColor);
   auto* titleScale = dbl("advTitleScale",
       extraNum(a, "tqQtTitleSizeScale", 1.0), 0.4, 2.5, 0.05);
-  auto* titleBold = chk("advTitleBold", QStringLiteral("歌名粗体"), a.titleBold);
-  auto* titleItalic = chk("advTitleItalic", QStringLiteral("歌名斜体"), a.titleItalic);
+  auto* titleBold = chk("advTitleBold", uiTr(QStringLiteral("qt.advTitleBold")), a.titleBold);
+  auto* titleItalic = chk("advTitleItalic", uiTr(QStringLiteral("qt.advTitleItalic")), a.titleItalic);
   form->addRow(titleSep, titleScale);
-  form->addRow(QStringLiteral("歌名字体/颜色"), titleFont);
+  form->addRow(uiTr(QStringLiteral("qt.advTitleFontColor")), titleFont);
   form->addRow(QString(), titleColor);
   form->addRow(titleBold, titleItalic);
   // 形状/逐行/下一句
   const QStringList shapeKinds = {"none","rect","round","ellipse","triangle",
       "rtriangle","diamond","star","polygon","arrow"};
   auto* shapeKind = combo("advShapeKind",
-      {QStringLiteral("无形状"), QStringLiteral("矩形"), QStringLiteral("圆角矩形"),
-       QStringLiteral("椭圆"), QStringLiteral("三角形"), QStringLiteral("直角三角形"),
-       QStringLiteral("菱形"), QStringLiteral("星形"), QStringLiteral("多边形"),
-       QStringLiteral("箭头")},
+      {uiTr(QStringLiteral("qt.advShapeNone")), uiTr(QStringLiteral("qt.advShapeRect")), uiTr(QStringLiteral("qt.advShapeRound")),
+       uiTr(QStringLiteral("qt.advShapeEllipse")), uiTr(QStringLiteral("qt.advShapeTriangle")), uiTr(QStringLiteral("qt.advShapeRTriangle")),
+       uiTr(QStringLiteral("qt.advShapeDiamond")), uiTr(QStringLiteral("qt.advShapeStar")), uiTr(QStringLiteral("qt.advShapePolygon")),
+       uiTr(QStringLiteral("qt.advShapeArrow"))},
       qMax(0, (int)shapeKinds.indexOf(QString::fromUtf8(a.shapeKind))));
   auto* shapeFill = edit("advShapeFill", a.shapeFill);
   auto* shapeAlpha = dbl("advShapeAlpha", a.shapeFillAlpha, 0, 1, 0.05);
-  auto* shapeStrokeOn = chk("advShapeStrokeOn", QStringLiteral("形状描边"), a.shapeStrokeOn);
+  auto* shapeStrokeOn = chk("advShapeStrokeOn", uiTr(QStringLiteral("qt.advShapeStrokeOn")), a.shapeStrokeOn);
   auto* shapeStrokeW = dbl("advShapeStrokeW", a.shapeStrokeW, 0, 30, 0.5);
   auto* shapeStrokeColor = edit("advShapeStrokeColor", a.shapeStrokeColor);
   auto* shapeStyle = combo("advShapeStyle",
-      {QStringLiteral("实线"), QStringLiteral("方虚线"),
-       QStringLiteral("短虚线"), QStringLiteral("长虚线")}, (int)a.strokeStyle);
+      {uiTr(QStringLiteral("qt.advLineSolid")), uiTr(QStringLiteral("qt.advLineSquareDash")),
+       uiTr(QStringLiteral("qt.advLineShortDash")), uiTr(QStringLiteral("qt.advLineLongDash"))}, (int)a.strokeStyle);
   const QStringList shapePosList = {"text","full","bottom","top"};
   auto* shapePos = combo("advShapePos",
-      {QStringLiteral("贴合文本块"), QStringLiteral("全屏"),
-       QStringLiteral("底部条"), QStringLiteral("顶部条")},
+      {uiTr(QStringLiteral("qt.advShapePosText")), uiTr(QStringLiteral("qt.advShapePosFull")),
+       uiTr(QStringLiteral("qt.advShapePosBottom")), uiTr(QStringLiteral("qt.advShapePosTop"))},
       qMax(0, (int)shapePosList.indexOf(QString::fromUtf8(a.shapePos))));
   auto* reveal = combo("advRevealMode",
-      {QStringLiteral("整页显示"), QStringLiteral("逐行显示"),
-       QStringLiteral("逐词滚动")},
+      {uiTr(QStringLiteral("qt.advRevealPage")), uiTr(QStringLiteral("qt.advRevealLine")),
+       uiTr(QStringLiteral("qt.advRevealWord"))},
       a.revealMode == "line" ? 1 : a.revealMode == "word" ? 2 : 0);
-  auto* nextLine = chk("advNextLine", QStringLiteral("页底显示下一句"),
+  auto* nextLine = chk("advNextLine", uiTr(QStringLiteral("qt.advNextLine")),
                        extraBool(a, "tqQtNextLine", false));
-  form->addRow(QStringLiteral("背景形状"), shapeKind);
-  form->addRow(QStringLiteral("形状填充色/不透明度"), shapeFill);
+  form->addRow(uiTr(QStringLiteral("qt.advShapeKind")), shapeKind);
+  form->addRow(uiTr(QStringLiteral("qt.advShapeFill")), shapeFill);
   form->addRow(QString(), shapeAlpha);
   form->addRow(shapeStrokeOn, shapeStrokeW);
-  form->addRow(QStringLiteral("形状描边色/线型"), shapeStrokeColor);
+  form->addRow(uiTr(QStringLiteral("qt.advShapeStroke")), shapeStrokeColor);
   form->addRow(QString(), shapeStyle);
-  form->addRow(QStringLiteral("形状位置"), shapePos);
-  form->addRow(QStringLiteral("逐行显示"), reveal);
+  form->addRow(uiTr(QStringLiteral("qt.advShapePos")), shapePos);
+  form->addRow(uiTr(QStringLiteral("qt.advRevealLine")), reveal);
   form->addRow(nextLine);
   // 段落名颜色/快捷键（每行 段落名=#rrggbb 或 段落名=A）
   auto* labelColors = new QPlainTextEdit(body);
@@ -399,24 +886,24 @@ QDialog* MainWindow::createAdvancedSettingsDialog() {
         lines << QString::fromUtf8(k) + "=" + QString::fromUtf8(v.stringValue);
     labelKeys->setPlainText(lines.join('\n'));
   }
-  form->addRow(QStringLiteral("段落名颜色（每行 主歌=#ff0000）"), labelColors);
-  form->addRow(QStringLiteral("段落名快捷键（每行 主歌=A）"), labelKeys);
+  form->addRow(uiTr(QStringLiteral("qt.advLabelColors")), labelColors);
+  form->addRow(uiTr(QStringLiteral("qt.advLabelKeys")), labelKeys);
   // 转场/媒体/滚动
   auto* transition = combo("advTransition",
-      {QStringLiteral("无转场"), QStringLiteral("Door"),
+      {uiTr(QStringLiteral("qt.advTransitionNone")), QStringLiteral("Door"),
        QStringLiteral("Amoeba"), QStringLiteral("Kaleidoscope Wipe"),
        QStringLiteral("Fly In")},
       (int)extraNum(a, "tqQtTransition", 0));
   auto* transitionDur = dbl("advTransitionDur",
       extraNum(a, "tqQtTransitionDuration", 1.0), 0.1, 10, 0.1);
   auto* titleMedia = edit("advTitleMedia", extraStr(a, "tqQtTitleMediaPath"));
-  auto* scrollerOn = chk("advScrollerOn", QStringLiteral("滚动文本"),
+  auto* scrollerOn = chk("advScrollerOn", uiTr(QStringLiteral("qt.advScrollerOn")),
                          extraBool(a, "tqQtScrollerOn", false));
   auto* scrollerRate = dbl("advScrollerRate",
       extraNum(a, "tqQtScrollerRate", 0.15), 0.01, 3, 0.01);
-  form->addRow(QStringLiteral("歌名页转场/时长(秒)"), transition);
+  form->addRow(uiTr(QStringLiteral("qt.advTransition")), transition);
   form->addRow(QString(), transitionDur);
-  form->addRow(QStringLiteral("歌名页媒体路径（视频/音频）"), titleMedia);
+  form->addRow(uiTr(QStringLiteral("qt.advTitleMedia")), titleMedia);
   form->addRow(scrollerOn, scrollerRate);
   // CCLI
   auto* ccliAuthor = edit("advCcliAuthor", extraStr(a, "tqQtCcliAuthor"));
@@ -425,16 +912,56 @@ QDialog* MainWindow::createAdvancedSettingsDialog() {
   auto* ccliPublisher = edit("advCcliPublisher", extraStr(a, "tqQtCcliPublisher"));
   auto* ccliYear = dbl("advCcliYear", extraNum(a, "tqQtCcliYear", 0), 0, 2100);
   auto* ccliNumber = dbl("advCcliNumber", extraNum(a, "tqQtCcliNumber", 0), 0, 99999999);
-  form->addRow(QStringLiteral("CCLI 作者/艺人"), ccliAuthor);
+  form->addRow(uiTr(QStringLiteral("qt.advCcliAuthor")), ccliAuthor);
   form->addRow(QString(), ccliArtist);
-  form->addRow(QStringLiteral("CCLI 歌名/出版方"), ccliTitle);
+  form->addRow(uiTr(QStringLiteral("qt.advCcliTitle")), ccliTitle);
   form->addRow(QString(), ccliPublisher);
-  form->addRow(QStringLiteral("CCLI 年份/编号"), ccliYear);
+  form->addRow(uiTr(QStringLiteral("qt.advCcliYear")), ccliYear);
   form->addRow(QString(), ccliNumber);
+  // 编排/时间线（F07/F08）：开关 + 文本编辑（格式见行标签/❓）。
+  auto* arrangementOn = chk("advArrangementOn",
+      uiTr(QStringLiteral("qt.advArrangementOn")),
+      extraBool(a, "tqQtWriteArrangement", true));
+  auto* arrangements = new QPlainTextEdit(body);
+  arrangements->setObjectName(QStringLiteral("advArrangements"));
+  arrangements->setPlainText(
+      QString::fromUtf8(extraStr(a, "tqQtArrangements")));
+  arrangements->setPlaceholderText(
+      uiTr(QStringLiteral("qt.advArrangementsPh")));
+  auto* selectedArrangement = edit("advSelectedArrangement",
+      extraStr(a, "tqQtSelectedArrangement"));
+  auto* timelineOn = chk("advTimelineOn",
+      uiTr(QStringLiteral("qt.advTimelineOn")),
+      extraBool(a, "tqQtWriteTimeline", true));
+  auto* timelineDuration = dbl("advTimelineDuration",
+      extraNum(a, "tqQtTimelineDuration", 300), 0, 86400);
+  auto* timelineLoop = chk("advTimelineLoop",
+      uiTr(QStringLiteral("qt.advTimelineLoop")),
+      extraBool(a, "tqQtTimelineLoop", false));
+  auto* timelineTimecode = chk("advTimelineTimecode",
+      uiTr(QStringLiteral("qt.advTimelineTimecode")),
+      extraBool(a, "tqQtTimelineTimecode", false));
+  auto* timelineOffset = dbl("advTimelineOffset",
+      extraNum(a, "tqQtTimelineTimecodeOffset", 0), -86400, 86400, 0.1);
+  auto* timelineCues = new QPlainTextEdit(body);
+  timelineCues->setObjectName(QStringLiteral("advTimelineCues"));
+  timelineCues->setPlainText(
+      QString::fromUtf8(extraStr(a, "tqQtTimelineCues")));
+  timelineCues->setPlaceholderText(
+      uiTr(QStringLiteral("qt.advTimelineCuesPh")));
+  form->addRow(arrangementOn);
+  form->addRow(uiTr(QStringLiteral("qt.advArrangements")), arrangements);
+  form->addRow(uiTr(QStringLiteral("qt.advSelectedArrangement")),
+               selectedArrangement);
+  form->addRow(timelineOn, timelineDuration);
+  form->addRow(timelineLoop, timelineTimecode);
+  form->addRow(uiTr(QStringLiteral("qt.advTimelineOffset")),
+               timelineOffset);
+  form->addRow(uiTr(QStringLiteral("qt.advTimelineCues")), timelineCues);
   auto* btnRow = new QHBoxLayout();
-  auto* ok = new QPushButton(QStringLiteral("保存高级设置"), dialog);
+  auto* ok = new QPushButton(uiTr(QStringLiteral("qt.advSave")), dialog);
   ok->setObjectName(QStringLiteral("advOk"));
-  auto* cancel = new QPushButton(QStringLiteral("取消"), dialog);
+  auto* cancel = new QPushButton(uiTr(QStringLiteral("button.cancel")), dialog);
   cancel->setObjectName(QStringLiteral("advCancel"));
   btnRow->addStretch(); btnRow->addWidget(cancel); btnRow->addWidget(ok);
   outer->addLayout(btnRow);
@@ -504,8 +1031,27 @@ QDialog* MainWindow::createAdvancedSettingsDialog() {
                 JsonValue(ccliPublisher->text().trimmed().toUtf8().toStdString()));
     s.extra.set("tqQtCcliYear", JsonValue(ccliYear->value()));
     s.extra.set("tqQtCcliNumber", JsonValue(ccliNumber->value()));
+    s.extra.set("tqQtWriteArrangement",
+                JsonValue(arrangementOn->isChecked()));
+    s.extra.set("tqQtArrangements",
+                JsonValue(arrangements->toPlainText().trimmed()
+                              .toUtf8().toStdString()));
+    s.extra.set("tqQtSelectedArrangement",
+                JsonValue(selectedArrangement->text().trimmed()
+                              .toUtf8().toStdString()));
+    s.extra.set("tqQtWriteTimeline", JsonValue(timelineOn->isChecked()));
+    s.extra.set("tqQtTimelineDuration",
+                JsonValue(timelineDuration->value()));
+    s.extra.set("tqQtTimelineLoop", JsonValue(timelineLoop->isChecked()));
+    s.extra.set("tqQtTimelineTimecode",
+                JsonValue(timelineTimecode->isChecked()));
+    s.extra.set("tqQtTimelineTimecodeOffset",
+                JsonValue(timelineOffset->value()));
+    s.extra.set("tqQtTimelineCues",
+                JsonValue(timelineCues->toPlainText().trimmed()
+                              .toUtf8().toStdString()));
     applyAdvancedToExports();
-    showStatus(QStringLiteral("高级设置已保存，导出与预览已按新设置。"));
+    showStatusKey(QStringLiteral("qt.advSaved"));
     dialog->accept();
   });
   return dialog;
@@ -534,7 +1080,7 @@ bool MainWindow::importProFile(const QString& path) {
   auto r = lyriccore::parseProImport(
       std::vector<uint8_t>(bytes.begin(), bytes.end()));
   if (r.pages.empty()) {
-    setError(QStringLiteral("这个 .pro 里没有读到歌词页。"));
+    setErrorKey(QStringLiteral("qt.proNoLyricPage"));
     return false;
   }
   if (!r.name.empty()) titleEdit_->setText(QString::fromUtf8(r.name));
@@ -549,10 +1095,49 @@ bool MainWindow::importProFile(const QString& path) {
     blocks << lines.join('\n');
   }
   input_->setPlainText(blocks.join(QStringLiteral("\n\n")));
+  // 编排/时间线回填高级设置（F07/F08 往返）：导入文件带编排本体
+  // 或时间线时写入 adv extra，再导出不丢；样件只有 selected 无
+  // 本体时只记选中名（为空则不动现有设置，不编造 Master）。
+  if (!r.arrangements.empty()) {
+    QStringList lines;
+    for (const auto& arr : r.arrangements) {
+      QStringList groups;
+      for (const auto& g : arr.groupNames)
+        groups << QString::fromUtf8(g);
+      lines << QString::fromUtf8(arr.name) + QStringLiteral("=") +
+                   groups.join(',');
+    }
+    adv_.extra.set("tqQtArrangements",
+                   JsonValue(lines.join('\n').toUtf8().toStdString()));
+    adv_.extra.set("tqQtWriteArrangement", JsonValue(true));
+    if (!r.selectedArrangementName.empty())
+      adv_.extra.set("tqQtSelectedArrangement",
+                     JsonValue(r.selectedArrangementName));
+  }
+  if (r.timeline.present) {
+    adv_.extra.set("tqQtWriteTimeline", JsonValue(true));
+    adv_.extra.set("tqQtTimelineDuration",
+                   JsonValue(r.timeline.duration));
+    adv_.extra.set("tqQtTimelineLoop", JsonValue(r.timeline.loop));
+    adv_.extra.set("tqQtTimelineTimecode",
+                   JsonValue(r.timeline.timecodeEnable));
+    adv_.extra.set("tqQtTimelineTimecodeOffset",
+                   JsonValue(r.timeline.timecodeOffset));
+    QStringList lines;
+    for (const auto& cue : r.timeline.cues) {
+      if (cue.pageIndex < 0) continue;  // action 型无页序，文本口径存不了
+      lines << QStringLiteral("%1,%2,%3")
+                   .arg(cue.triggerTime, 0, 'f', 3)
+                   .arg(cue.pageIndex + 1)
+                   .arg(QString::fromUtf8(cue.name));
+    }
+    adv_.extra.set("tqQtTimelineCues",
+                   JsonValue(lines.join('\n').toUtf8().toStdString()));
+  }
   pages_.clear();
   recordRecentFile(path);
-  showStatus(QStringLiteral("已导入 .pro（%1 页），请核对后清理并分页。")
-                 .arg((int)r.pages.size()));
+  showStatusKey(QStringLiteral("qt.proImported"),
+                {QString::number((int)r.pages.size())});
   return true;
 }
 
@@ -566,7 +1151,7 @@ bool MainWindow::importProThemeFile(const QString& path) {
   auto r = lyriccore::parseProThemeImport(
       std::vector<uint8_t>(bytes.begin(), bytes.end()));
   if (r.styles.empty()) {
-    setError(QStringLiteral("这个主题文件里没有读到文字样式。"));
+    setErrorKey(QStringLiteral("qt.themeFileNoStyle"));
     return false;
   }
   int added = 0;
@@ -587,13 +1172,13 @@ bool MainWindow::importProThemeFile(const QString& path) {
     }
   }
   scheduleAutoSave();
-  showStatus(QStringLiteral("已导入主题样式 %1 个，可在样式页选用。").arg(added));
+  showStatusKey(QStringLiteral("qt.themeImported"), {QString::number(added)});
   return true;
 }
 
 bool MainWindow::exportProBundleTo(const QString& path) {
   if (pages_.empty() && !runPipeline()) return false;
-  lyriccore::ProOptions opt;
+  lyriccore::ProOptions opt; applyLabelOptions(opt);
   opt.setCanvas(canvas_);
   opt.fontName = fontFamily_.toUtf8().toStdString();
   opt.fontFamily = opt.fontName;
@@ -613,38 +1198,85 @@ bool MainWindow::exportProBundleTo(const QString& path) {
   opt.withPinyin = pinyinCheck_->isChecked();
   opt.pinyinWithTone = toneCheck_->isChecked();
   opt.withEnglish = !englishCheck_ || englishCheck_->isChecked();
-  const auto proBytes = lyriccore::exportPro(song_, pages_, opt);
-  if (proBytes.empty()) {
-    setError(QStringLiteral(".pro 生成失败。"));
+  // 批3-A 真后台：.pro 生成→读背景媒体（可达 100MB）→打包→写
+  // .part 三步真实步数；取消不落盘。旧实现零状态全程冻结（L7）。
+  const OpToken token = beginOpProgress(
+      uiTr(QStringLiteral("qt.progressExporting"))
+          .arg(QStringLiteral(".probundle")),
+      0, 3);
+  const auto songCopy = song_;
+  const auto pagesCopy = pages_;
+  const QString mediaPath = previewBgVideoPath_;
+  const std::string bundleTitle =
+      song_.title.empty() ? titleEdit_->text().toUtf8().toStdString()
+                          : song_.title;
+  const QString stage = uiTr(QStringLiteral("qt.progressExporting"))
+                            .arg(QStringLiteral(".probundle"));
+  const QString partPath = mwdetail::exportPartPath(path);
+  struct BundleResult {
+    bool proEmpty = false;
+    bool mediaTooBig = false;
+    int wr = 0;
+  };
+  auto result = std::make_shared<BundleResult>();
+  auto reporter = std::make_shared<OpReporter>();
+  runOpInBackground(
+      [result, reporter, songCopy, pagesCopy, opt, mediaPath, bundleTitle,
+       stage, partPath](const OpToken& tok) {
+        const auto proBytes = lyriccore::exportPro(songCopy, pagesCopy, opt);
+        reporter->report(stage, 1, 3);
+        if (proBytes.empty()) { result->proEmpty = true; return; }
+        if (tok && tok->isCancelled()) return;
+        std::vector<uint8_t> mediaBytes, posterBytes;
+        std::string mediaName, posterName;
+        if (!mediaPath.isEmpty()) {
+          QFile mf(mediaPath);
+          const qint64 size = mf.size();
+          if (size > 0 && size <= 100LL * 1024 * 1024 &&
+              mf.open(QIODevice::ReadOnly)) {
+            const QByteArray b = mf.readAll();
+            mediaBytes.assign(b.begin(), b.end());
+            mediaName =
+                QFileInfo(mediaPath).fileName().toUtf8().toStdString();
+          } else if (size > 100LL * 1024 * 1024) {
+            result->mediaTooBig = true;
+          }
+        }
+        reporter->report(stage, 2, 3);
+        if (tok && tok->isCancelled()) return;
+        const auto bundle = lyriccore::buildProBundle(
+            bundleTitle, proBytes, mediaName, mediaBytes, posterName,
+            posterBytes);
+        result->wr = mwdetail::writeFileBytes(partPath, bundle.data(),
+                                              (qint64)bundle.size());
+        reporter->report(stage, 3, 3);
+      },
+      reporter);
+  if (token->isCancelled()) {
+    QFile::remove(partPath);
+    showStatus(uiTr(QStringLiteral("qt.progressCancelled")));
+    endOpFrame(token, OpOutcome::Cancelled, statusText());
     return false;
   }
-  std::vector<uint8_t> mediaBytes, posterBytes;
-  std::string mediaName, posterName;
-  if (!previewBgVideoPath_.isEmpty()) {
-    QFile mf(previewBgVideoPath_);
-    const qint64 size = mf.size();
-    if (size > 0 && size <= 100LL * 1024 * 1024 &&
-        mf.open(QIODevice::ReadOnly)) {
-      const QByteArray b = mf.readAll();
-      mediaBytes.assign(b.begin(), b.end());
-      mediaName = QFileInfo(previewBgVideoPath_).fileName().toUtf8().toStdString();
-    } else if (size > 100LL * 1024 * 1024) {
-      showStatus(QStringLiteral(
-          "背景视频超过 100MB，未装入 .probundle（.pro 内仍保留引用）。"));
-    }
+  if (result->proEmpty) {
+    setErrorKey(QStringLiteral("qt.proGenFailed2"));
+    endOpFrame(token, OpOutcome::Fail, statusText());
+    return false;
   }
-  const auto bundle = lyriccore::buildProBundle(
-      song_.title.empty() ? titleEdit_->text().toUtf8().toStdString()
-                          : song_.title,
-      proBytes, mediaName, mediaBytes, posterName, posterBytes);
-  const int wr = mwdetail::writeFileBytes(path, bundle.data(),
-                                          (qint64)bundle.size());
+  const int wr = result->wr == 0 ? mwdetail::renameExportPart(path)
+                                 : result->wr;
   if (wr != 0) {
-    setError(QStringLiteral("无法写入：%1").arg(path));
+    QFile::remove(partPath);
+    setErrorKey(QStringLiteral("qt.cannotWritePath"), {path});
+    endOpFrame(token, OpOutcome::Fail, statusText());
     return false;
   }
   recordRecentFile(path);
-  showStatus(QStringLiteral("已导出 .probundle：%1").arg(path));
+  showStatusKey(result->mediaTooBig
+                    ? QStringLiteral("qt.probundleExportedBgBig")
+                    : QStringLiteral("qt.probundleExported"),
+                {path});
+  endOpFrame(token, OpOutcome::Ok, statusText());
   return true;
 }
 
@@ -652,10 +1284,11 @@ bool MainWindow::exportProBundleTo(const QString& path) {
 int MainWindow::runSemanticCheck() {
   semantic_ = lyriccore::semanticSuggestionsText(
       input_->toPlainText().toUtf8().toStdString());
-  showStatus(semantic_.empty()
-      ? QStringLiteral("语义检查完成：没有发现疑似错字。")
-      : QStringLiteral("语义检查发现 %1 处疑似错字，只作建议、不会自动改。")
-            .arg((int)semantic_.size()));
+  if (semantic_.empty())
+    showStatusKey(QStringLiteral("qt.semanticNone"));
+  else
+    showStatusKey(QStringLiteral("qt.semanticFound"),
+                  {QString::number((int)semantic_.size())});
   return (int)semantic_.size();
 }
 bool MainWindow::acceptSemanticSuggestion(int idx) {
@@ -678,7 +1311,7 @@ bool MainWindow::ignoreSemanticSuggestion(int idx) {
 QDialog* MainWindow::createSemanticDialog() {
   auto* dialog = new QDialog(this);
   dialog->setObjectName(QStringLiteral("semanticDialog"));
-  dialog->setWindowTitle(QStringLiteral("疑似错字建议（只建议，不自动改）"));
+  dialog->setWindowTitle(uiTr(QStringLiteral("qt.semanticTitle")));
   dialog->resize(620, 440);
   auto* layout = new QVBoxLayout(dialog);
   auto* list = new QListWidget(dialog);
@@ -686,7 +1319,7 @@ QDialog* MainWindow::createSemanticDialog() {
   auto refill = [this, list] {
     list->clear();
     for (const auto& s : semantic_)
-      list->addItem(QStringLiteral("第%1行：「%2」→「%3」%4")
+      list->addItem(uiTr(QStringLiteral("qt.semanticLine"))
                         .arg(s.line + 1)
                         .arg(QString::fromUtf8(s.orig),
                              QString::fromUtf8(s.suggestion),
@@ -698,13 +1331,28 @@ QDialog* MainWindow::createSemanticDialog() {
   refill();
   layout->addWidget(list, 1);
   auto* row = new QHBoxLayout();
-  auto* accept = new QPushButton(QStringLiteral("接受所选"), dialog);
+  auto* accept = new QPushButton(uiTr(QStringLiteral("qt.acceptSelected")), dialog);
   accept->setObjectName(QStringLiteral("semanticAccept"));
-  auto* ignore = new QPushButton(QStringLiteral("忽略所选"), dialog);
+  auto* ignore = new QPushButton(uiTr(QStringLiteral("qt.ignoreSelected")), dialog);
   ignore->setObjectName(QStringLiteral("semanticIgnore"));
-  auto* acceptAll = new QPushButton(QStringLiteral("全部接受"), dialog);
+  auto* acceptAll = new QPushButton(uiTr(QStringLiteral("qt.acceptAllBtn")), dialog);
   acceptAll->setObjectName(QStringLiteral("semanticAcceptAll"));
   auto* close = new QPushButton(QStringLiteral("关闭"), dialog);
+  close->setObjectName(QStringLiteral("dialogClose"));
+  // 批4-A/E08 空状态 + 未选禁用（此前空白弹窗+四常亮按钮）。
+  auto* emptyLabel = new QLabel(uiTr(QStringLiteral("qt.emptySemantic")), dialog);
+  emptyLabel->setObjectName(QStringLiteral("semanticEmptyLabel"));
+  emptyLabel->setAlignment(Qt::AlignCenter);
+  layout->addWidget(emptyLabel);
+  auto syncSemantic = [list, accept, ignore, acceptAll, emptyLabel] {
+    const bool has = list->count() > 0;
+    emptyLabel->setVisible(!has);
+    accept->setEnabled(has && list->currentRow() >= 0);
+    ignore->setEnabled(has && list->currentRow() >= 0);
+    acceptAll->setEnabled(has);
+  };
+  connect(list, &QListWidget::currentRowChanged, dialog,
+          [syncSemantic](int) { syncSemantic(); });
   row->addWidget(accept); row->addWidget(ignore);
   row->addWidget(acceptAll); row->addStretch(); row->addWidget(close);
   layout->addLayout(row);
@@ -716,10 +1364,22 @@ QDialog* MainWindow::createSemanticDialog() {
           [this, list, refill] {
             if (ignoreSemanticSuggestion(list->currentRow())) refill();
           });
-  connect(acceptAll, &QPushButton::clicked, dialog, [this, refill] {
+  connect(acceptAll, &QPushButton::clicked, dialog,
+          [this, refill, syncSemantic] {
+    if (!semantic_.empty() &&
+        !confirmDestructive(uiTr(QStringLiteral("qt.confirmAcceptAll"))
+                                .arg(static_cast<int>(semantic_.size()))))
+      return;
     while (!semantic_.empty() && acceptSemanticSuggestion(0)) {}
     refill();
+    syncSemantic();
   });
+  // refill 后同步禁用/空状态（accept/ignore 路径经 currentRow 变化亦覆盖）
+  connect(accept, &QPushButton::clicked, dialog,
+          [syncSemantic] { syncSemantic(); });
+  connect(ignore, &QPushButton::clicked, dialog,
+          [syncSemantic] { syncSemantic(); });
+  syncSemantic();
   connect(close, &QPushButton::clicked, dialog, &QDialog::accept);
   return dialog;
 }
@@ -727,36 +1387,34 @@ QDialog* MainWindow::createSemanticDialog() {
 // ---- 设置预设 ----
 bool MainWindow::saveSettingsPreset(const QString& name) {
   if (name.trimmed().isEmpty()) return false;
+  // 批3B 单一来源：存预设前 UI 镜像全字段写回 adv_（此前只同步
+  // 8 项，fontPt/canvasSize/usePinyin 等 16 双轨字段进预设的是
+  // 陈旧默认值，应用后界面无变化——审计 G2/G6）。
+  syncAdvFromUi();
   lyriccore::Settings snap = adv_;
-  snap.maxChars = maxChars_;
-  snap.perSlide = maxLines_;
-  snap.titleSlideOn = titlePage_;
-  snap.textColor = textColorHex_.toUtf8().toStdString();
-  snap.bold = bold_; snap.italic = italic_;
-  snap.lineHeight = lineHeight_;
-  snap.align = align_ == 0 ? "left" : align_ == 1 ? "right" : "center";
   const std::string id = lyriccore::savePresetAs(
       presets_, name.trimmed().toUtf8().toStdString(), snap);
   if (id.empty()) return false;
   scheduleAutoSave();
-  showStatus(QStringLiteral("设置预设已保存：%1").arg(name.trimmed()));
+  showStatusKey(QStringLiteral("qt.presetSaved"), {name.trimmed()});
   return true;
 }
 bool MainWindow::applySettingsPreset(const QString& name) {
   for (const auto& p : presets_) {
     if (p.name != name.trimmed().toUtf8().toStdString()) continue;
-    adv_ = p.typedSettings();
-    maxChars_ = qBound(4, (int)adv_.maxChars, 200);
-    maxLines_ = qBound(1, (int)adv_.perSlide, 8);
-    titlePage_ = adv_.titleSlideOn;
-    textColorHex_ = QString::fromUtf8(adv_.textColor);
-    bold_ = adv_.bold; italic_ = adv_.italic;
-    lineHeight_ = adv_.lineHeight;
-    align_ = adv_.align == "left" ? 0 : adv_.align == "right" ? 1 : 2;
+    // 批3B：部分预设只覆盖存在的字段（core applyPreset 语义，
+    // 此前 typedSettings 整体替换把未写字段全重置为默认值），
+    // 应用后 adv_ 全字段推回 UI 镜像（含 16 双轨字段）。
+    syncAdvFromUi();
+    QStringList present;
+    for (const auto& [k, v] : p.settings.objectValue)
+      if (lyriccore::isSettingsField(k)) present << QString::fromUtf8(k);
+    if (lyriccore::applyPreset(adv_, p) < 0) return false;
+    syncUiFromAdv(present);
     if (!song_.sections.empty()) repaginate();
     refreshPreviewCanvas();
     scheduleAutoSave();
-    showStatus(QStringLiteral("已应用设置预设：%1").arg(name.trimmed()));
+    showStatusKey(QStringLiteral("qt.presetApplied"), {name.trimmed()});
     return true;
   }
   return false;
@@ -787,22 +1445,24 @@ bool MainWindow::setNewSongPreset(const QString& name) {
 QDialog* MainWindow::createPresetsDialog() {
   auto* dialog = new QDialog(this);
   dialog->setObjectName(QStringLiteral("presetsDialog"));
-  dialog->setWindowTitle(QStringLiteral("设置预设"));
+  dialog->setWindowTitle(uiTr(QStringLiteral("qt.presetTitle")));
   dialog->resize(520, 420);
   auto* layout = new QVBoxLayout(dialog);
   auto* list = new QListWidget(dialog);
   list->setObjectName(QStringLiteral("presetList"));
   auto refill = [this, list] {
     list->clear();
+    if (settingsPresetNames().isEmpty())
+      list->addItem(uiTr(QStringLiteral("qt.emptyPresets")));
     for (const QString& n : settingsPresetNames())
       list->addItem(n + (n == newSongPreset_
-                             ? QStringLiteral("（新歌默认）") : QString()));
+                             ? uiTr(QStringLiteral("qt.presetNewSongTag")) : QString()));
   };
   refill();
   layout->addWidget(list, 1);
   auto* nameEdit = new QLineEdit(dialog);
   nameEdit->setObjectName(QStringLiteral("presetNameEdit"));
-  nameEdit->setPlaceholderText(QStringLiteral("预设名"));
+  nameEdit->setPlaceholderText(uiTr(QStringLiteral("qt.presetNamePh")));
   layout->addWidget(nameEdit);
   auto* row = new QHBoxLayout();
   auto mk = [&](const char* obj, const QString& label, auto fn) {
@@ -811,28 +1471,31 @@ QDialog* MainWindow::createPresetsDialog() {
     connect(b, &QPushButton::clicked, dialog, fn);
     row->addWidget(b);
   };
-  mk("presetSave", QStringLiteral("保存当前为预设"), [this, nameEdit, refill] {
+  mk("presetSave", uiTr(QStringLiteral("qt.presetSaveBtn")), [this, nameEdit, refill] {
     if (saveSettingsPreset(nameEdit->text())) refill();
   });
-  mk("presetApply", QStringLiteral("应用所选"), [this, list] {
+  mk("presetApply", uiTr(QStringLiteral("qt.presetApplyBtn")), [this, list] {
     if (auto* it = list->currentItem())
-      applySettingsPreset(it->text().remove(QStringLiteral("（新歌默认）")));
+      applySettingsPreset(it->text().remove(uiTr(QStringLiteral("qt.presetNewSongTag"))));
   });
-  mk("presetDelete", QStringLiteral("删除所选"), [this, list, refill] {
-    if (auto* it = list->currentItem())
-      if (deleteSettingsPreset(
-              it->text().remove(QStringLiteral("（新歌默认）"))))
-        refill();
+  mk("presetDelete", uiTr(QStringLiteral("qt.presetDeleteBtn")), [this, list, refill] {
+    if (auto* it = list->currentItem()) {
+      const QString name =
+          it->text().remove(uiTr(QStringLiteral("qt.presetNewSongTag")));
+      if (!confirmDestructive(
+              uiTr(QStringLiteral("qt.confirmDeletePreset")).arg(name)))
+        return;
+      if (deleteSettingsPreset(name)) refill();
+    }
   });
-  mk("presetNewSong", QStringLiteral("设为新歌默认"), [this, list, refill] {
+  mk("presetNewSong", uiTr(QStringLiteral("qt.presetNewSongBtn")), [this, list, refill] {
     if (auto* it = list->currentItem())
       if (setNewSongPreset(
-              it->text().remove(QStringLiteral("（新歌默认）"))))
+              it->text().remove(uiTr(QStringLiteral("qt.presetNewSongTag")))))
         refill();
   });
   layout->addLayout(row);
-  auto* hint = new QLabel(QStringLiteral(
-      "新歌默认：载入示例/新建时沿用所选预设；未设则用当前设置。"), dialog);
+  auto* hint = new QLabel(uiTr(QStringLiteral("qt.presetNote")), dialog);
   hint->setWordWrap(true);
   layout->addWidget(hint);
   return dialog;
@@ -849,11 +1512,11 @@ bool MainWindow::setPreviewBackgroundVideo(const QString& path) {
   }
   const QString ext = QFileInfo(path).suffix().toLower();
   if (ext != "mp4" && ext != "mov") {
-    setError(QStringLiteral("背景视频只支持 MP4/MOV。"));
+    setErrorKey(QStringLiteral("qt.bgVideoFormat"));
     return false;
   }
   if (!QFile::exists(path)) {
-    setError(QStringLiteral("背景视频文件不存在：%1").arg(path));
+    setErrorKey(QStringLiteral("qt.bgVideoMissing"), {path});
     return false;
   }
   if (!bgPlayer_) {
@@ -876,9 +1539,9 @@ bool MainWindow::setPreviewBackgroundVideo(const QString& path) {
   player->play();
   previewBgVideoPath_ = path;
   scheduleAutoSave();
-  showStatus(QFileInfo(path).size() > 100LL * 1024 * 1024
-      ? QStringLiteral("背景视频已载入预览（超过 100MB，导出 .probundle 时不装入）。")
-      : QStringLiteral("背景视频已载入预览，导出 .pro/.probundle 时随包。"));
+  showStatusKey(QFileInfo(path).size() > 100LL * 1024 * 1024
+                    ? QStringLiteral("qt.bgVideoLoadedBig")
+                    : QStringLiteral("qt.bgVideoLoaded"));
   return true;
 }
 bool MainWindow::backgroundVideoPlaying() const {
@@ -901,7 +1564,7 @@ class PresentWindow : public QWidget {
   PreviewCanvas* canvas = nullptr;
   explicit PresentWindow(QWidget* parent = nullptr) : QWidget(parent) {
     setObjectName(QStringLiteral("presentWindow"));
-    setWindowTitle(QStringLiteral("演示"));
+    setWindowTitle(QStringLiteral("Pro Pages tool"));  // 标题由 owner 在 refreshPresentWindow 按语言设置
     auto* layout = new QVBoxLayout(this);
     layout->setContentsMargins(0, 0, 0, 0);
     canvas = new PreviewCanvas(this);
@@ -956,6 +1619,7 @@ void MainWindow::refreshPresentWindow() {
       presentPage_ >= (int)pages_.size())
     return;
   auto* w = static_cast<PresentWindow*>(presentWindow_);
+  w->setWindowTitle(uiTr(QStringLiteral("qt.presentTitle")));
   PreviewCanvas::Options opt;
   opt.withPinyin = pinyinCheck_ && pinyinCheck_->isChecked();
   opt.pinyinTone = toneCheck_ && toneCheck_->isChecked();
@@ -973,6 +1637,7 @@ void MainWindow::refreshPresentWindow() {
   opt.shapeStrokeW = adv_.shapeStrokeW;
   opt.shapeStrokeColor = QString::fromUtf8(adv_.shapeStrokeColor);
   opt.shapePos = QString::fromUtf8(adv_.shapePos);
+  fillNextLinePreviewOpt(presentPage_, opt);
   if (!previewBgPath_.isEmpty()) w->canvas->setBackgroundImage(previewBgPath_);
   w->canvas->setPage(&pages_[(size_t)presentPage_],
                      resolveTheme(opt.themeId), decoration_, canvas_, opt);
@@ -988,11 +1653,9 @@ void MainWindow::closePresentWindow() {
 QDialog* MainWindow::createPresentDialog() {
   auto* dialog = new QDialog(this);
   dialog->setObjectName(QStringLiteral("presentDialog"));
-  dialog->setWindowTitle(QStringLiteral("演示（输出屏幕）"));
+  dialog->setWindowTitle(uiTr(QStringLiteral("qt.presentScreenTitle")));
   auto* layout = new QVBoxLayout(dialog);
-  auto* label = new QLabel(QStringLiteral(
-      "选择输出屏幕后全屏演示：→/空格/点击下一页，← 上一页，Esc 退出；"
-      "操作端点选页面同步。"), dialog);
+  auto* label = new QLabel(uiTr(QStringLiteral("qt.presentNote")), dialog);
   label->setWordWrap(true);
   layout->addWidget(label);
   auto* screens = new QListWidget(dialog);
@@ -1006,9 +1669,10 @@ QDialog* MainWindow::createPresentDialog() {
   if (!all.isEmpty()) screens->setCurrentRow(all.size() > 1 ? 1 : 0);
   layout->addWidget(screens);
   auto* row = new QHBoxLayout();
-  auto* start = new QPushButton(QStringLiteral("开始演示"), dialog);
+  auto* start = new QPushButton(uiTr(QStringLiteral("qt.presentStart")), dialog);
   start->setObjectName(QStringLiteral("presentStart"));
-  auto* cancel = new QPushButton(QStringLiteral("取消"), dialog);
+  auto* cancel = new QPushButton(uiTr(QStringLiteral("button.cancel")), dialog);
+  cancel->setObjectName(QStringLiteral("presentCancel"));  // ❓残留补测
   row->addStretch(); row->addWidget(cancel); row->addWidget(start);
   layout->addLayout(row);
   connect(cancel, &QPushButton::clicked, dialog, &QDialog::reject);
@@ -1021,14 +1685,47 @@ QDialog* MainWindow::createPresentDialog() {
 
 // ---- 右键菜单 + 无障碍 ----
 void MainWindow::setupContextMenusAndAccessibility() {
-  setAccessibleName(QStringLiteral("Pro Pages tool 主窗口"));
-  if (input_) {
-    input_->setAccessibleName(QStringLiteral("歌词输入框"));
-    input_->setAccessibleDescription(
-        QStringLiteral("粘贴或输入歌词，段落名单独一行"));
+  setAccessibleName(uiTr(QStringLiteral("qt.a11yMainWindow")));
+  // 过期分页防护接线（审计 G36）：输入/歌名/歌手变更置脏；
+  // 管线跑完且输入与 song_ 一致时清脏（repaginate 不一致不清）。
+  if (!property("tqInputDirtyHook040").toBool()) {
+    setProperty("tqInputDirtyHook040", true);
+    auto markDirty = [this] { setProperty(kInputDirtyProp, true); };
+    if (input_)
+      connect(input_, &QPlainTextEdit::textChanged, this, markDirty);
+    if (titleEdit_)
+      connect(titleEdit_, &QLineEdit::textChanged, this, markDirty);
+    if (artistEdit_)
+      connect(artistEdit_, &QLineEdit::textChanged, this, markDirty);
+    connect(this, &MainWindow::pipelineFinished, this, [this](int) {
+      if (property(kInputDirtyProp).toBool() &&
+          inputMatchesSong(input_, titleEdit_, artistEdit_, song_,
+                           cleanOptions()))
+        setProperty(kInputDirtyProp, false);
+      // 批3-D 译文落盘/恢复：有译文即落盘（填入译文走 repaginate
+      // 发本信号）；重跑清理后 song_ 译文被冲掉时按原文行从
+      // sidecar 恢复再重分页。守卫防 repaginate 再发信号递归。
+      if (property("tqTrRestoreGuard040").toBool()) return;
+      // 先补空行（部分译文时不让落盘覆盖掉 sidecar 里的其余行），
+      // 再落盘当前全量；补了行才需要重分页让译文进预览/导出。
+      const int filled = restorePersistedTranslations();
+      persistCurrentTranslations();
+      if (filled > 0) {
+        setProperty("tqTrRestoreGuard040", true);
+        repaginate();
+        setProperty("tqTrRestoreGuard040", false);
+      }
+    });
   }
+  if (input_) {
+    input_->setAccessibleName(uiTr(QStringLiteral("qt.a11yLyricInput")));
+    input_->setAccessibleDescription(
+        uiTr(QStringLiteral("qt.a11yLyricInputDesc")));
+  }
+  // 批4-A/E10 右键菜单：五语文案、当前项勾选、到头禁用、删除/覆盖
+  // 确认；补主题网格/模板/分类树/搜索结果四处（此前只有三处）。
   if (preview_) {
-    preview_->setAccessibleName(QStringLiteral("分页列表"));
+    preview_->setAccessibleName(uiTr(QStringLiteral("qt.a11yPageList")));
     preview_->setContextMenuPolicy(Qt::CustomContextMenu);
     connect(preview_, &QListWidget::customContextMenuRequested, this,
             [this](const QPoint& pos) {
@@ -1037,43 +1734,56 @@ void MainWindow::setupContextMenusAndAccessibility() {
               const int row = preview_->row(item);
               selectPreviewPage(row);
               QMenu menu(this);
-              menu.addAction(QStringLiteral("放大查看"), this, [this, row] {
-                createPreviewZoomDialog(row)->exec();
-              });
-              menu.addAction(QStringLiteral("从此页演示"), this, [this, row] {
-                presentPage_ = row;
-                createPresentDialog()->exec();
-              });
-              auto* themeMenu = menu.addMenu(QStringLiteral("本页主题"));
-              themeMenu->addAction(QStringLiteral("跟随全歌"), this,
-                                   [this, row] { setPageTheme(row, QString()); });
-              for (const auto& t : lyriccore::builtinThemes()) {
-                const QString id = QString::fromUtf8(t.id);
-                themeMenu->addAction(QString::fromUtf8(t.name), this,
-                                     [this, row, id] { setPageTheme(row, id); });
-              }
-              for (const auto& t : importedThemes_) {
-                const QString id = QString::fromUtf8(t.id);
-                themeMenu->addAction(QString::fromUtf8(t.name), this,
-                                     [this, row, id] { setPageTheme(row, id); });
-              }
-              menu.addAction(QStringLiteral("复制分页文本"), this,
+              menu.addAction(uiTr(QStringLiteral("qt.ctxZoom")), this,
+                             [this, row] {
+                               createPreviewZoomDialog(row)->exec();
+                             });
+              menu.addAction(uiTr(QStringLiteral("qt.ctxPresentFrom")), this,
+                             [this, row] {
+                               presentPage_ = row;
+                               createPresentDialog()->exec();
+                             });
+              auto* themeMenu =
+                  menu.addMenu(uiTr(QStringLiteral("qt.ctxPageTheme")));
+              const QString curTheme =
+                  pageThemes_.count(row) ? pageThemes_[row] : QString();
+              auto addTheme = [&](const QString& label, const QString& id) {
+                auto* a = themeMenu->addAction(
+                    label, this, [this, row, id] { setPageTheme(row, id); });
+                a->setCheckable(true);
+                a->setChecked(id == curTheme);
+              };
+              addTheme(uiTr(QStringLiteral("qt.ctxFollowSong")), QString());
+              for (const auto& t : lyriccore::builtinThemes())
+                addTheme(QString::fromUtf8(t.name), QString::fromUtf8(t.id));
+              for (const auto& t : importedThemes_)
+                addTheme(QString::fromUtf8(t.name), QString::fromUtf8(t.id));
+              menu.addAction(uiTr(QStringLiteral("qt.menuCopyPaged")), this,
                              [this] { copyPagedText(); });
               menu.exec(preview_->mapToGlobal(pos));
             });
   }
   if (libraryList_) {
-    libraryList_->setAccessibleName(QStringLiteral("歌库歌曲列表"));
+    libraryList_->setAccessibleName(uiTr(QStringLiteral("qt.a11yLibraryList")));
     libraryList_->setContextMenuPolicy(Qt::CustomContextMenu);
     connect(libraryList_, &QListWidget::customContextMenuRequested, this,
             [this](const QPoint& pos) {
               auto* item = libraryList_->itemAt(pos);
               if (!item) return;
               const int row = libraryList_->row(item);
+              libraryList_->setCurrentRow(row);
               QMenu menu(this);
-              menu.addAction(QStringLiteral("载入所选歌"), this,
-                             [this, row] { loadLibrarySong(row); });
-              auto* catMenu = menu.addMenu(QStringLiteral("归类到"));
+              menu.addAction(uiTr(QStringLiteral("qt.loadSelected")), this,
+                             [this, row] {
+                               if (input_ &&
+                                   !input_->toPlainText().trimmed().isEmpty() &&
+                                   !confirmDestructive(uiTr(QStringLiteral(
+                                       "qt.confirmOverwriteInput"))))
+                                 return;
+                               loadLibrarySong(row);
+                             });
+              auto* catMenu =
+                  menu.addMenu(uiTr(QStringLiteral("qt.ctxCategorizeTo")));
               for (auto& e :
                    lyriccore::flattenCategoryTree(library_.categoryTree)) {
                 const QString id = QString::fromUtf8(e.id);
@@ -1082,10 +1792,19 @@ void MainWindow::setupContextMenusAndAccessibility() {
                                      setSongCategories(row, {id});
                                    });
               }
-              catMenu->addAction(QStringLiteral("取消归类"), this,
-                                 [this, row] { setSongCategories(row, {}); });
-              menu.addAction(QStringLiteral("删除所选歌"), this,
-                             [this, row] { deleteLibrarySong(row); });
+              catMenu->addAction(uiTr(QStringLiteral("qt.ctxUncategorize")),
+                                 this, [this, row] {
+                                   setSongCategories(row, {});
+                                 });
+              menu.addAction(uiTr(QStringLiteral("qt.deleteSelectedSong")),
+                             this, [this, row, item] {
+                               if (!confirmDestructive(
+                                       uiTr(QStringLiteral(
+                                                "qt.confirmDeleteSong"))
+                                           .arg(item->text())))
+                                 return;
+                               deleteLibrarySong(row);
+                             });
               menu.exec(libraryList_->mapToGlobal(pos));
             });
   }
@@ -1097,20 +1816,140 @@ void MainWindow::setupContextMenusAndAccessibility() {
               auto* item = sectionList_->itemAt(pos);
               if (!item) return;
               const int row = sectionList_->row(item);
+              sectionList_->setCurrentRow(row);
               QMenu menu(this);
-              menu.addAction(QStringLiteral("上移"), this,
-                             [this, row] { moveSection(row, -1); });
-              menu.addAction(QStringLiteral("下移"), this,
-                             [this, row] { moveSection(row, 1); });
-              menu.addAction(QStringLiteral("删除段落"), this,
-                             [this, row] { removeSection(row); });
+              auto* up = menu.addAction(
+                  uiTr(QStringLiteral("qt.ctxMoveUp")), this,
+                  [this, row] { moveSection(row, -1); });
+              up->setEnabled(row > 0);
+              auto* down = menu.addAction(
+                  uiTr(QStringLiteral("qt.ctxMoveDown")), this,
+                  [this, row] { moveSection(row, 1); });
+              down->setEnabled(row + 1 < sectionList_->count());
+              menu.addAction(uiTr(QStringLiteral("qt.removeSection")), this,
+                             [this, row, item] {
+                               if (!confirmDestructive(
+                                       uiTr(QStringLiteral(
+                                                "qt.confirmRemoveSection"))
+                                           .arg(item->text())))
+                                 return;
+                               removeSection(row);
+                             });
               menu.exec(sectionList_->mapToGlobal(pos));
             });
   }
-  if (themeList_) themeList_->setAccessibleName(QStringLiteral("主题列表"));
-  if (categoryTree_) categoryTree_->setAccessibleName(QStringLiteral("分类树"));
+  if (themeList_) {
+    themeList_->setContextMenuPolicy(Qt::CustomContextMenu);
+    connect(themeList_, &QListWidget::customContextMenuRequested, this,
+            [this](const QPoint& pos) {
+              auto* item = themeList_->itemAt(pos);
+              if (!item) return;
+              themeList_->setCurrentItem(item);
+              const QString id = item->data(Qt::UserRole).toString();
+              QMenu menu(this);
+              auto* apply = menu.addAction(
+                  uiTr(QStringLiteral("qt.applyThemeBtn")), this,
+                  [this, id] { setThemeId(id); });
+              apply->setCheckable(true);
+              apply->setChecked(id == themeId_);
+              menu.addAction(uiTr(QStringLiteral("qt.exportProThemeEach")),
+                             this, [this] {
+                               if (auto* b = findChild<QPushButton*>(
+                                       QStringLiteral("exportProTheme")))
+                                 b->click();
+                             });
+              menu.exec(themeList_->mapToGlobal(pos));
+            });
+  }
+  if (templateList_) {
+    templateList_->setContextMenuPolicy(Qt::CustomContextMenu);
+    connect(templateList_, &QListWidget::customContextMenuRequested, this,
+            [this](const QPoint& pos) {
+              auto* item = templateList_->itemAt(pos);
+              if (!item) return;
+              templateList_->setCurrentItem(item);
+              QMenu menu(this);
+              menu.addAction(uiTr(QStringLiteral("qt.ctxApplyTemplate")), this,
+                             [this, item] {
+                               applyStyleTemplateByName(item->text());
+                             });
+              menu.addAction(uiTr(QStringLiteral("qt.ctxDeleteTemplate")),
+                             this, [this, item] {
+                               if (!confirmDestructive(
+                                       uiTr(QStringLiteral(
+                                                "qt.confirmDeleteTemplate"))
+                                           .arg(item->text())))
+                                 return;
+                               deleteStyleTemplate(item->text());
+                             });
+              menu.exec(templateList_->mapToGlobal(pos));
+            });
+  }
+  if (categoryTree_) {
+    categoryTree_->setContextMenuPolicy(Qt::CustomContextMenu);
+    connect(categoryTree_, &QTreeWidget::customContextMenuRequested, this,
+            [this](const QPoint& pos) {
+              auto* item = categoryTree_->itemAt(pos);
+              if (!item) return;
+              categoryTree_->setCurrentItem(item);
+              const QString id = item->data(0, Qt::UserRole).toString();
+              auto* nameEdit = findChild<QLineEdit*>(
+                  QStringLiteral("categoryNameEdit"));
+              QMenu menu(this);
+              menu.addAction(
+                  uiTr(QStringLiteral("qt.ctxAddSubCategory")), this,
+                  [this, id, nameEdit] {
+                    if (nameEdit) addCategory(nameEdit->text(), id);
+                  });
+              menu.addAction(
+                  uiTr(QStringLiteral("qt.ctxRenameCategory")), this,
+                  [this, id, nameEdit] {
+                    if (nameEdit) renameCategory(id, nameEdit->text());
+                  });
+              menu.addAction(
+                  uiTr(QStringLiteral("qt.ctxDeleteCategory")), this,
+                  [this, id, item] {
+                    if (!confirmDestructive(
+                            uiTr(QStringLiteral("qt.confirmDeleteCategory"))
+                                .arg(item->text(0))))
+                      return;
+                    deleteCategory(id);
+                  });
+              menu.exec(categoryTree_->mapToGlobal(pos));
+            });
+  }
+  if (searchResults_) {
+    searchResults_->setContextMenuPolicy(Qt::CustomContextMenu);
+    connect(searchResults_, &QListWidget::customContextMenuRequested, this,
+            [this](const QPoint& pos) {
+              auto* item = searchResults_->itemAt(pos);
+              if (!item) return;
+              const int row = searchResults_->row(item);
+              searchResults_->setCurrentRow(row);
+              QMenu menu(this);
+              menu.addAction(
+                  uiTr(QStringLiteral("qt.searchApplyCandidate")), this,
+                  [this, row] {
+                    if (input_ &&
+                        !input_->toPlainText().trimmed().isEmpty() &&
+                        !confirmDestructive(uiTr(
+                            QStringLiteral("qt.confirmOverwriteInput"))))
+                      return;
+                    applySearchCandidate(row);
+                  });
+              menu.addAction(uiTr(QStringLiteral("qt.viewSource")), this,
+                             [this] {
+                               if (auto* b = findChild<QPushButton*>(
+                                       QStringLiteral("searchViewSource")))
+                                 b->click();
+                             });
+              menu.exec(searchResults_->mapToGlobal(pos));
+            });
+  }
+  if (themeList_) themeList_->setAccessibleName(uiTr(QStringLiteral("qt.a11yThemeList")));
+  if (categoryTree_) categoryTree_->setAccessibleName(uiTr(QStringLiteral("qt.a11yCategoryTree")));
   if (previewCanvas_)
-    previewCanvas_->setAccessibleName(QStringLiteral("分页预览画布"));
+    previewCanvas_->setAccessibleName(uiTr(QStringLiteral("qt.a11yPreviewCanvas")));
   // 键盘流程：主要按钮可聚焦（默认 Tab 顺序即控件创建顺序）
   for (auto* b : findChildren<QPushButton*>())
     if (b->accessibleName().isEmpty()) b->setAccessibleName(b->text());

@@ -155,6 +155,10 @@ class TranslateClient : public QObject {
  signals:
   void finished(bool ok, const QString& translated,
                 const QString& errorMessage);
+  // 批3-A 实时阶段：每腿开始发线路代码（ai-direct/ai-backup/
+  // machine-direct/machine-backup），界面据此更新阶段文案，
+  // 直连换备用不再无声（审计 L5）。
+  void legChanged(const QString& legCode);
 
  private:
   struct Job;  // 一次 translate() 的状态（.cpp 内定义）
