@@ -1020,7 +1020,14 @@ bool MainWindow::restoreDraft() {
                             : QStringLiteral("，请检查歌词后重新分页")));
   return true;
 }
-void MainWindow::clearDraft() { QFile::remove(draftFilePath()); }
+void MainWindow::clearDraft() {
+  // 清草稿必须连带停掉防抖定时器：否则已排队的 800ms 保存会在清除
+  // 后把草稿写回（正常关窗/恢复选「否」后 resurrect，Win CI 实证
+  // services030 FAIL hasDraft）。关窗路径 saveSettingsNow 若再触发
+  // 输入变更重排定时器，也由此一并停掉。
+  if (draftTimer_) draftTimer_->stop();
+  QFile::remove(draftFilePath());
+}
 
 bool MainWindow::openCommandLineFile(const QString& path) {
   if (path.trimmed().isEmpty() || !QFileInfo::exists(path)) return false;

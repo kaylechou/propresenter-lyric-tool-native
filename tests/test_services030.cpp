@@ -767,6 +767,11 @@ int main(int argc, char** argv) {
       dw2.setProperty("tqShellOpRunning", false);
       CHECK(dw2.close());
       CHECK(!dw2.hasDraft());  // 正常关窗再次清草稿
+      // 回归（Win CI）：清草稿须停防抖定时器，排队保存不得写回
+      dw2.setInputText(QString::fromUtf8(kLyrics));
+      dw2.clearDraft();
+      QTest::qWait(900);
+      CHECK(!dw2.hasDraft());
     }
     CHECK(win.runPipeline());
     const QString pdf = tmp.path() + QStringLiteral("/print.pdf");
