@@ -33,7 +33,7 @@
 #include <memory>
 
 #ifndef LYRICTOOL_VERSION
-#define LYRICTOOL_VERSION "1.2.0-beta.2"  // 无 CMake 注入时的 fallback
+#define LYRICTOOL_VERSION "1.2.0-beta.3"  // 无 CMake 注入时的 fallback
 #endif
 
 namespace {
@@ -86,7 +86,11 @@ void MainWindow::checkForUpdates() {
 
 void MainWindow::startUpdateLeg(const lyriccore::UpdateConfig& cfg,
                                 bool useBackup) {
-  if (!updateNam_) updateNam_ = new QNetworkAccessManager(this);
+  if (!updateNam_) {
+    updateNam_ = new QNetworkAccessManager(this);
+    NetworkWatch::instance().registerManager(updateNam_);
+  }
+  NetworkWatch::instance().checkBeforeRequest();
   QString base = QString::fromUtf8(
       useBackup ? cfg.backupApiBase : cfg.directApiBase);
   while (base.endsWith(QLatin1Char('/'))) base.chop(1);

@@ -103,6 +103,7 @@ class PreviewCanvas : public QWidget {
   lyriccore::CanvasSize canvas_{};
   Options opt_;
   QPixmap bg_;
+  quint64 bgVersion_ = 0;  // 同路径背景图内容变更也失效缓存
   QPixmap bgFrame_;
   QString bgPath_;
   std::vector<Hit> hits_;

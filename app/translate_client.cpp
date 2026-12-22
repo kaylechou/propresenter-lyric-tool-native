@@ -2,6 +2,7 @@
 // 日志纪律：只记线路（直连/备用线路）、主机名、状态码、耗时、文本长度、
 // 目标语言；不记歌词/译文正文，不记密钥，不记完整 URL（可能带查询参数）。
 #include "translate_client.hpp"
+#include "network_watch.hpp"
 
 #include <QElapsedTimer>
 #include <QJsonArray>
@@ -29,13 +30,17 @@ struct TranslateClient::Job {
   QElapsedTimer timer;
   QNetworkReply* reply = nullptr;  // 当前腿的回复（取消用）
   bool cancelled = false;
+  quint64 netGeneration = 0;       // 本腿开始时的网络代号
+  bool retriedAfterNetChange = false;
 };
 
 TranslateClient::TranslateClient(QObject* parent)
     : QObject(parent),
       nam_(new QNetworkAccessManager(this)),
       builder_(&TranslateClient::defaultBuildRequest),
-      parser_(&TranslateClient::defaultParseResponse) {}
+      parser_(&TranslateClient::defaultParseResponse) {
+  NetworkWatch::instance().registerManager(nam_);
+}
 
 TranslateClient::~TranslateClient() = default;
 
@@ -127,6 +132,8 @@ void TranslateClient::translate(const QString& text,
 }
 
 void TranslateClient::startLeg(const std::shared_ptr<Job>& job, Leg leg) {
+  NetworkWatch::instance().checkBeforeRequest();
+  job->netGeneration = NetworkWatch::instance().generation();
   QUrl base;
   QString legLabel;
   switch (leg) {
@@ -236,6 +243,15 @@ void TranslateClient::onReplyFinished(const std::shared_ptr<Job>& job,
   const bool retryable =
       timedOut || status >= 500 ||
       (netError != QNetworkReply::NoError && status < 400);
+  // 在途时网络已切换（开/关 VPN）：旧线路失败不算数，先在新
+  // 环境同腿重试一次，再谈备用线路/失败结论。
+  if (retryable && status < 500 && !job->retriedAfterNetChange &&
+      NetworkWatch::instance().generation() != job->netGeneration) {
+    job->retriedAfterNetChange = true;
+    qCInfo(lcTranslate) << "network changed mid-translate, retrying leg";
+    startLeg(job, leg);
+    return;
+  }
   if (retryable) {
     if (hasFallback) {
       qCInfo(lcTranslate) << "translate direct failed, switching to fallback";

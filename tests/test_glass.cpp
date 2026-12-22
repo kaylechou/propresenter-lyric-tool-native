@@ -79,7 +79,7 @@ int main(int argc, char** argv) {
   CHECK(central->blurRadius() == 24);
   win.setUiThemeId(QStringLiteral("warm-paper"));
   CHECK(central->blurRadius() == 16);
-  CHECK(win.appVersion() == QStringLiteral("1.2.0-beta.2"));
+  CHECK(win.appVersion() == QStringLiteral("1.2.0-beta.3"));
 
   std::printf(failures ? "test_glass FAIL %d\n" : "test_glass OK\n", failures);
   return failures ? 1 : 0;

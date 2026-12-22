@@ -53,6 +53,11 @@ add_test(NAME style_tests COMMAND style_tests ${CMAKE_CURRENT_BINARY_DIR}/sample
 if(TARGET mainwindow)
   find_package(Qt6 COMPONENTS Test QUIET)
   if(Qt6Test_FOUND)
+    add_executable(network_watch_tests test_network_watch.cpp)
+    target_link_libraries(network_watch_tests PRIVATE mainwindow Qt6::Test)
+    add_test(NAME network_watch_tests COMMAND network_watch_tests)
+    set_tests_properties(network_watch_tests PROPERTIES
+      ENVIRONMENT "QT_QPA_PLATFORM=offscreen" LABELS "network;app")
     add_executable(search_net_tests test_search_net.cpp)
     target_link_libraries(search_net_tests PRIVATE mainwindow Qt6::Test)
     add_test(NAME search_net_tests

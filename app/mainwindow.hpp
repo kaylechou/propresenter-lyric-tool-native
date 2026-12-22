@@ -289,6 +289,7 @@ class MainWindow : public QMainWindow {
   // 搜索正文抓取/多来源（LRCLIB/Musixmatch/中央库入共识）
   void setExtraSourcesEnabled(bool on) { extraSourcesEnabled_ = on; }
   bool extraSourcesEnabled() const { return extraSourcesEnabled_; }
+  void refreshSearchNetConfigFromSettings();
   void setSearchNetConfig(const QString& fallbackBase,
                           const QString& lrclibBase,
                           const QString& centralBase,

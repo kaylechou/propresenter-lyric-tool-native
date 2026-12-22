@@ -230,7 +230,12 @@ class SearchNetClient : public QObject {
   RawResponse performGet(
       const QUrl& url, bool browserHeaders,
       const std::map<QString, QString>& extraHeaders = {});
+  RawResponse performGetOnce(
+      const QUrl& url, bool browserHeaders,
+      const std::map<QString, QString>& extraHeaders);
   lyriccore::SearchTransportResponse perform(
+      const lyriccore::SearchTransportRequest& request);
+  lyriccore::SearchTransportResponse performOnce(
       const lyriccore::SearchTransportRequest& request);
   Config config_;
   std::atomic<bool> cancelRequested_{false};

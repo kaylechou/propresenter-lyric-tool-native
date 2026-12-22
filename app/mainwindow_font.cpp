@@ -6,6 +6,7 @@
 #include "mainwindow_internal.hpp"
 #include "lyriccore/font_names.hpp"
 #include <QCheckBox>
+#include <QDateTime>
 #include <QComboBox>
 #include <QDoubleSpinBox>
 #include <QFontDatabase>
@@ -393,8 +394,13 @@ void MainWindow::refreshFontPreview() {
 QStringList MainWindow::systemFontFamilies() const {
 // 批4集成性能：字体族枚举+排序结果进程内缓存（本机 1521 族实测
 // ~190ms/次，构造/字体过滤/主题字体可用性反复调）。运行中新装
-// 字体需重启才出现（与多数桌面工具同口径）；空库回退清单同样缓存。
-static const QStringList kCached = [] {
+// 字体 60 秒后重枚举出现，不用重启；空库回退清单同样缓存。
+static QStringList kCached;
+static qint64 kCachedAtMs = -1;
+const qint64 nowMs = QDateTime::currentMSecsSinceEpoch();
+if (kCachedAtMs >= 0 && nowMs - kCachedAtMs < 60000) return kCached;
+kCachedAtMs = nowMs;
+kCached = [] {
 QStringList fams = QFontDatabase::families();
 if (fams.isEmpty())  // offscreen/无字体库环境：退回 Windows/WPS 自带清单，不给空下拉
   fams = {"Microsoft YaHei", "Microsoft YaHei UI", "SimHei", "SimSun",

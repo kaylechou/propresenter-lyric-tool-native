@@ -21,6 +21,7 @@
 // 例外是既有跨页读开关（pinyinCheck_/englishCheck_ 等），拆分前即如此，
 // 本次不改口径，后续拆页面类时再收。
 #include "mainwindow.hpp"
+#include "network_watch.hpp"
 #include <QFile>
 #include <QString>
 #include <vector>

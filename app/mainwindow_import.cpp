@@ -1431,9 +1431,11 @@ void MainWindow::setTitleFollowsSongRule(bool on) {
 }
 
 void MainWindow::setSearchConfig(lyriccore::SearchClient::Config cfg) {
+  setProperty("tqSearchNetInjected", true);  // 注入配置不被磁盘刷新覆盖
   searchClient_.setConfig(std::move(cfg));
 }
 void MainWindow::setSearchTransport(lyriccore::SearchTransport transport) {
+  setProperty("tqSearchNetInjected", true);
   searchClient_.setTransport(std::move(transport));
 }
 QString MainWindow::bodyFetchStatusLine(const QString& source,
@@ -1477,6 +1479,7 @@ QString MainWindow::bodyFetchStatusLine(const QString& source,
 }
 bool MainWindow::runSearch(const QString& title, const QString& artist) {
   if (searchRunning_) return false;  // 嵌套事件循环防重入
+  refreshSearchNetConfigFromSettings();
   ShellOpGuard opGuard(this);
   if (opGuard.blocked) {
     showStatus(QStringLiteral("已有操作正在进行，请等它完成后再试。"));
@@ -1574,6 +1577,7 @@ bool MainWindow::requestSearchStop() {
 }
 bool MainWindow::resumeSearch() {
   if (searchRunning_) return false;
+  refreshSearchNetConfigFromSettings();
   ShellOpGuard opGuard(this);
   if (opGuard.blocked) {
     showStatus(QStringLiteral("已有操作正在进行，请等它完成后再试。"));
@@ -1645,6 +1649,23 @@ QString MainWindow::searchRecommendText() const {
     return QString::fromUtf8(lastSearchOutcome_.comparison->recommendedText);
   return QString();
 }
+void MainWindow::refreshSearchNetConfigFromSettings() {
+  // 设置以当前为准：备用/中央基址与 Musixmatch 密钥每次搜索前
+  // 重读 env/settings.ini，改完设置不用重启。测试注入的配置
+  // （setSearchNetConfig）优先，不被磁盘值覆盖。
+  if (!searchNet_ || property("tqSearchNetInjected").toBool()) return;
+  auto cfg = searchNet_->config();
+  cfg.fallbackBaseUrl =
+      SearchNetClient::fallbackBaseFromEnvOrSettings(settingsDir_);
+  cfg.centralBaseUrl =
+      SearchNetClient::centralBaseFromEnvOrSettings(settingsDir_);
+  cfg.musixmatchKey =
+      SearchNetClient::musixmatchKeyFromEnvOrSettings(settingsDir_);
+  searchNet_->setConfig(cfg);
+  searchClient_.setConfig(
+      SearchNetClient::defaultSearchConfig(cfg.fallbackBaseUrl));
+  searchClient_.setTransport(searchNet_->transport());
+}
 void MainWindow::setSearchNetConfig(const QString& fallbackBase,
                                     const QString& lrclibBase,
                                     const QString& centralBase,
@@ -1658,6 +1679,7 @@ void MainWindow::setSearchNetConfig(const QString& fallbackBase,
   cfg.musixmatchKey = musixmatchKey;
   if (!musixmatchBase.isEmpty()) cfg.musixmatchBaseUrl = musixmatchBase;
   searchNet_->setConfig(cfg);
+  setProperty("tqSearchNetInjected", true);
   searchClient_.setConfig(
       SearchNetClient::defaultSearchConfig(fallbackBase));
   searchClient_.setTransport(searchNet_->transport());

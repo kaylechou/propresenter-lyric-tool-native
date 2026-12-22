@@ -371,7 +371,17 @@ tqMark("top-menus");
   connect(this, &MainWindow::pipelineFinished, this,
           [refreshExportStatus](int) { refreshExportStatus(); });
   connect(stack, &QStackedWidget::currentChanged, this,
-          [refreshExportStatus](int) { refreshExportStatus(); });
+          [this, refreshExportStatus](int idx) {
+            refreshExportStatus();
+            // 歌词改动实时生效：切到拆页/字体/段落/样式/翻译/
+            // 预览/歌库前，脏输入先保鲜重跑，不看旧分页。
+            if (idx > 0 && property("tqInputDirty040").toBool() &&
+                !searchRunning_ &&
+                !property("tqShellOpRunning").toBool())
+              QTimer::singleShot(0, this, [this] {
+                if (property("tqInputDirty040").toBool()) runPipeline();
+              });
+          });
 }
 tqMark("timer");
 status_ = new QLabel(this);
@@ -396,6 +406,12 @@ opCancelBtn_->setObjectName(QStringLiteral("opCancelBtn"));
 opCancelBtn_->setText(QStringLiteral("取消"));
 opCancelBtn_->setVisible(false);
 statusBar()->addPermanentWidget(opCancelBtn_);
+// 网络切换实时适应：开/关网络工具后状态栏明示已刷新选线。
+connect(&NetworkWatch::instance(), &NetworkWatch::networkChanged, this,
+        [this](quint64) {
+          if (!searchRunning_ && !property("tqShellOpRunning").toBool())
+            showStatusKey(QStringLiteral("qt.netChanged"));
+        });
 connect(opCancelBtn_, &QPushButton::clicked, this,
         [this] { requestOpCancel(); });
 opTimer_ = new QTimer(this);

@@ -2,7 +2,7 @@ cmake_minimum_required(VERSION 3.21)
 project(ProPagesTool VERSION 1.2.0 LANGUAGES CXX)
 # 验收版显示版本（pre-release）：project VERSION 须为纯数字供 Mac bundle/
 # 资源版本用；产物名/CPack/界面显示/更新检查用带 -beta 后缀的显示版本。
-set(LYRICTOOL_DISPLAY_VERSION "1.2.0-beta.2")
+set(LYRICTOOL_DISPLAY_VERSION "1.2.0-beta.3")
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_AUTOMOC ON)
@@ -69,9 +69,17 @@ if(TARGET ProPagesTool)
   set(CPACK_NSIS_MODIFY_PATH OFF)
   # 桌面 + 开始菜单快捷方式（只改快捷方式，不动 exe 名/productName，
   # 避免重蹈 Electron 改名丢 userData 的坑；卸载时同步删）
+  # beta.2 真机：安装包/exe 图标已是方案 B，桌面快捷方式仍旧图——
+  # CreateShortCut 不给图标参数时 .lnk 图标位置为空，Shell 按目标 exe
+  # 路径查图标缓存，覆盖安装同路径直接命中旧缓存。故 beta.3 起：
+  # ① 先 Delete 旧 .lnk 再重建；② 显式指向随包安装的独立图标文件
+  # $INSTDIR\ProPagesTool.ico（新文件名从未被缓存，绕开旧缓存）；
+  # ③ EXTRA_INSTALL 末尾 SHChangeNotify 广播图标关联变更刷新 Shell。
   set(CPACK_NSIS_CREATE_ICONS_EXTRA
-    "CreateShortCut \\\"$DESKTOP\\\\Pro Pages tool.lnk\\\" \\\"$INSTDIR\\\\Pro Pages tool.exe\\\""
-    "CreateShortCut \\\"$SMPROGRAMS\\\\Pro Pages tool.lnk\\\" \\\"$INSTDIR\\\\Pro Pages tool.exe\\\"")
+    "Delete \\\"$DESKTOP\\\\Pro Pages tool.lnk\\\""
+    "Delete \\\"$SMPROGRAMS\\\\Pro Pages tool.lnk\\\""
+    "CreateShortCut \\\"$DESKTOP\\\\Pro Pages tool.lnk\\\" \\\"$INSTDIR\\\\Pro Pages tool.exe\\\" \\\"\\\" \\\"$INSTDIR\\\\ProPagesTool.ico\\\" 0"
+    "CreateShortCut \\\"$SMPROGRAMS\\\\Pro Pages tool.lnk\\\" \\\"$INSTDIR\\\\Pro Pages tool.exe\\\" \\\"\\\" \\\"$INSTDIR\\\\ProPagesTool.ico\\\" 0")
   set(CPACK_NSIS_DELETE_ICONS_EXTRA
     "Delete \\\"$DESKTOP\\\\Pro Pages tool.lnk\\\""
     "Delete \\\"$SMPROGRAMS\\\\Pro Pages tool.lnk\\\""
@@ -83,7 +91,7 @@ if(TARGET ProPagesTool)
   # 用户右键「打开方式」可选；卸载时删 ProgId）。
   set(CPACK_NSIS_EXTRA_INSTALL_COMMANDS
     "WriteRegStr HKCU \\\"Software\\\\Classes\\\\ProPagesTool.LyricFile\\\" \\\"\\\" \\\"Pro Pages tool 歌词文件\\\""
-    "WriteRegStr HKCU \\\"Software\\\\Classes\\\\ProPagesTool.LyricFile\\\\DefaultIcon\\\" \\\"\\\" \\\"$INSTDIR\\\\Pro Pages tool.exe,0\\\""
+    "WriteRegStr HKCU \\\"Software\\\\Classes\\\\ProPagesTool.LyricFile\\\\DefaultIcon\\\" \\\"\\\" \\\"$INSTDIR\\\\ProPagesTool.ico,0\\\""
     "WriteRegStr HKCU \\\"Software\\\\Classes\\\\ProPagesTool.LyricFile\\\\shell\\\\open\\\\command\\\" \\\"\\\" \\\"\\\\\\\"$INSTDIR\\\\Pro Pages tool.exe\\\\\\\" \\\\\\\"%1\\\\\\\"\\\""
     "WriteRegStr HKCU \\\"Software\\\\Classes\\\\.txt\\\\OpenWithProgids\\\" \\\"ProPagesTool.LyricFile\\\" \\\"\\\""
     "WriteRegStr HKCU \\\"Software\\\\Classes\\\\.md\\\\OpenWithProgids\\\" \\\"ProPagesTool.LyricFile\\\" \\\"\\\""
@@ -92,6 +100,9 @@ if(TARGET ProPagesTool)
     "WriteRegStr HKCU \\\"Software\\\\Classes\\\\.vtt\\\\OpenWithProgids\\\" \\\"ProPagesTool.LyricFile\\\" \\\"\\\""
     "WriteRegStr HKCU \\\"Software\\\\Classes\\\\.ass\\\\OpenWithProgids\\\" \\\"ProPagesTool.LyricFile\\\" \\\"\\\""
     "WriteRegStr HKCU \\\"Software\\\\Classes\\\\.pdf\\\\OpenWithProgids\\\" \\\"ProPagesTool.LyricFile\\\" \\\"\\\"")
+  # 图标缓存刷新：广播 SHCNE_ASSOCCHANGED，Shell 重读快捷方式/关联图标
+  list(APPEND CPACK_NSIS_EXTRA_INSTALL_COMMANDS
+    "System::Call 'shell32::SHChangeNotify(i 0x8000000, i 0, i 0, i 0)'")
   set(CPACK_NSIS_EXTRA_UNINSTALL_COMMANDS
     "DeleteRegKey HKCU \\\"Software\\\\Classes\\\\ProPagesTool.LyricFile\\\"")
   # 未签名：NSIS 安装包与 exe 均无代码签名，SmartScreen 首次拦截属预期，

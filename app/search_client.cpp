@@ -1,6 +1,7 @@
 // 全网搜索真实 transport 实现。URL/浏览器头/备用形状来源见 .hpp 文件头。
 #include "search_client.hpp"
 
+#include "network_watch.hpp"
 #include "secret_store.hpp"
 
 #include <QElapsedTimer>
@@ -104,7 +105,40 @@ QStringList nonEmptyLines(const QString& text) {
 }  // namespace
 
 SearchNetClient::SearchNetClient(QObject* parent)
-    : QObject(parent), nam_(new QNetworkAccessManager(this)) {}
+    : QObject(parent), nam_(new QNetworkAccessManager(this)) {
+  NetworkWatch::instance().registerManager(nam_);
+}
+
+// 网络切换重试：请求在途时开/关 VPN，旧线路失败不算数——
+// 代号已变且本腿网络错误/超时（非取消、非明确拒绝）时，
+// 在新环境同腿重试一次，搜索不沿用旧失败。
+SearchTransportResponse SearchNetClient::perform(
+    const lyriccore::SearchTransportRequest& request) {
+  NetworkWatch& watch = NetworkWatch::instance();
+  watch.checkBeforeRequest();
+  const quint64 gen = watch.generation();
+  SearchTransportResponse resp = performOnce(request);
+  if ((resp.networkError || resp.timeout) && !cancelRequested() &&
+      watch.generation() != gen) {
+    qCInfo(lcSearch) << "network changed mid-search, retrying leg";
+    resp = performOnce(request);
+  }
+  return resp;
+}
+SearchNetClient::RawResponse SearchNetClient::performGet(
+    const QUrl& url, bool browserHeaders,
+    const std::map<QString, QString>& extraHeaders) {
+  NetworkWatch& watch = NetworkWatch::instance();
+  watch.checkBeforeRequest();
+  const quint64 gen = watch.generation();
+  RawResponse resp = performGetOnce(url, browserHeaders, extraHeaders);
+  if ((resp.networkError || resp.timeout) && !resp.cancelled &&
+      !cancelRequested() && watch.generation() != gen) {
+    qCInfo(lcSearch) << "network changed mid-fetch, retrying";
+    resp = performGetOnce(url, browserHeaders, extraHeaders);
+  }
+  return resp;
+}
 
 lyriccore::SearchTransport SearchNetClient::transport() {
   return [this](const lyriccore::SearchTransportRequest& request) {
@@ -433,7 +467,7 @@ SearchTransportResponse SearchNetClient::mapResponse(
   return resp;
 }
 
-SearchTransportResponse SearchNetClient::perform(
+SearchTransportResponse SearchNetClient::performOnce(
     const lyriccore::SearchTransportRequest& request) {
   const auto kind = kindFromName(QString::fromUtf8(request.engine));
   SearchTransportResponse resp;
@@ -992,7 +1026,7 @@ QString SearchNetClient::musixmatchKeyFromEnvOrSettings(
       .trimmed();
 }
 
-SearchNetClient::RawResponse SearchNetClient::performGet(
+SearchNetClient::RawResponse SearchNetClient::performGetOnce(
     const QUrl& url, bool browserHeaders,
     const std::map<QString, QString>& extraHeaders) {
   RawResponse out;

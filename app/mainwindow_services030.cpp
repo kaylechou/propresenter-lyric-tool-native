@@ -71,11 +71,16 @@ MainWindow::SyncHttpResult MainWindow::syncHttp(
   QNetworkAccessManager localNam;
   QNetworkAccessManager* nam = nullptr;
   if (onUiThread) {
-    if (!updateNam_) updateNam_ = new QNetworkAccessManager(this);
+    if (!updateNam_) {
+      updateNam_ = new QNetworkAccessManager(this);
+      NetworkWatch::instance().registerManager(updateNam_);
+    }
     nam = updateNam_;
   } else {
     nam = &localNam;
+    NetworkWatch::instance().registerManager(nam);
   }
+  NetworkWatch::instance().checkBeforeRequest();
   const OpToken token = currentOpToken();
   if (token && token->isCancelled()) {
     out.cancelled = true;
@@ -999,7 +1004,11 @@ bool MainWindow::downloadUpdateFile(const QString& url,
       out.networkError = true;
       return out;
     }
-    if (!updateNam_) updateNam_ = new QNetworkAccessManager(this);
+    if (!updateNam_) {
+      updateNam_ = new QNetworkAccessManager(this);
+      NetworkWatch::instance().registerManager(updateNam_);
+    }
+    NetworkWatch::instance().checkBeforeRequest();
     QNetworkRequest request{QUrl(u)};
     request.setHeader(QNetworkRequest::UserAgentHeader,
                       QStringLiteral("ProPagesTool/") + appVersion());

@@ -1,7 +1,14 @@
 # CHANGELOG
 
-## 未发布（文档整理）
+## 1.2.0-beta.3（2026-12-22，验收版 pre-release；beta.2 真机反馈修复）
+- [app/网络切换] beta.2 真机：软件打开时开/关 VPN 不能实时适应。根源：各 QNetworkAccessManager 长驻连接池复用旧线路 keep-alive、从未启用系统代理配置（系统代理型 VPN 对工具不可见）、无网络变化监听。修：新增 NetworkWatch——启动启用系统代理跟随、接口地址+系统代理结果+QNetworkInformation 指纹 1.5s 轮询（防抖 700ms）、每次发请求前同步核对指纹即时刷新、变化时全部已注册 NAM（搜索/翻译/更新/同步/网络测试）clearConnectionCache/clearAccessCache 并递增网络代号、状态栏明示已切换选线；在途搜索/抓正文/翻译失败且代号已变时同腿重试一次，不沿用旧网络失败。新增 network_watch_tests（假服务端在途断连+模拟切换重试成功）。Win 真机开/关 VPN 待 beta.3 复验。
+- [app/缓存失效] 歌词/设置任何变动以当前设置为准：预览渲染缓存 key 补全主题全字段（描边/阴影/渐变/行距等）、阴影角度/半径/不透明度、段落格式、逐字阴影/渐变角/行距、背景图版本、DPR，此前改这些设置可能贴旧图；搜索每次开搜/继续前重读备用/中央基址与 Musixmatch 密钥（改设置不用重启，测试注入优先）；切到拆页/预览等模块前脏输入先保鲜重跑管线，不看旧分页；字体列表缓存 60 秒过期重枚举（新装字体不用重启）。导出保鲜（改词未重跑先重跑、失败不写旧分页）与翻译配置每次现读经核无旧缓存。
+- [app/快捷方式图标] beta.2 真机：安装包图标已是方案 B、安装后桌面快捷方式仍旧图。实证 beta.2 便携包 exe 内嵌图标 16–256 全尺寸均为方案 B（app.rc→app.ico 无误）；根源 NSIS CreateShortCut 未给图标参数，.lnk 图标位置为空，Shell 按目标 exe 路径查图标缓存，覆盖安装同路径命中旧缓存。修：随包安装独立图标文件 ProPagesTool.ico（新文件名未被缓存），桌面/开始菜单快捷方式先删旧 .lnk 再重建并显式指向该 ico，文件关联 DefaultIcon 同步改指 ico，安装末尾 SHChangeNotify 广播刷新 Shell 图标缓存。Win 真机待 beta.3 复验；已装 beta.2 的机器可删桌面快捷方式后从安装目录 exe 右键重建，或清图标缓存（ie4uinit.exe -show）/重启资源管理器。
+- [app/下拉] beta.2 真机：装饰下拉弹出项全是「...」、字体下拉滚动条太细拖不动。根源弹出层跟随被布局挤窄的 combo 本体宽、项文本被省略（文本/五语翻译本身正常）。修：全局所有下拉按最长项文本给弹出视图设最小宽（180–520，语言切换重算），弹出层可宽于本体；全局下拉滚动条 14→20px、滑块最小高 44px。回归 connection_tests 实测本体压 90px 打开装饰下拉，弹出宽与项矩形均容纳最长项。Win 真机待 beta.3 复验。
 - [docs] 仓库根目录 MD 整理：根目录只留 README/CHANGELOG/USER_GUIDE 五语；RELEASE_NOTES_* 移入 docs/release-notes/，其余文档（ARCHITECTURE/COMPARISON/DECISIONS/REBUILD_PLAN/SEARCH_ALIGN/UI_ALIGN/PACKAGING/PLUWEN_UPLOAD_* 等）移入 docs/；README 与相关链接同步更新。
+- [版本] LYRICTOOL_DISPLAY_VERSION 1.2.0-beta.3（fallback 与测试断言同步），产物名 ProPagesTool-1.2.0-beta.3-*；pre-release，1.1.0 正式版用户不提示升级验收版。
+- [docs] README/RELEASE_NOTES_1.2.0-beta.3.md（验收清单+未签名打开方式+未验项）/PLUWEN_UPLOAD_1.2.0-beta.3.md（pluwen 待用户手动）/五语 USER_GUIDE 状态行同步 beta.3。
+- [未验] Win 真机：覆盖安装后桌面/开始菜单快捷方式图标、装饰下拉弹出宽度、全局滚动条拖动、开/关 VPN（网络工具）实时切换选线、改歌词/设置实时生效；Mac 真机、ProPresenter 21.4.2/PowerPoint 渲染、真实网络/中央库/翻译与云端 OCR、真实歌谱 OCR、ja/ko 母语校对均未验，待真机验收清单逐项确认。
 
 ## 1.2.0-beta.2（2026-12-21，验收版 pre-release；真机反馈修复）
 - [export-pro/label对齐样件] 用户定对齐真实样件：slide action label 只在同 cue 有媒体时出现（歌名媒体优先、每页背景媒体其次，文本=媒体名、无颜色字段），歌词页不带段落名 label；段落分组由 Cue 名+CueGroup 名/色/快捷键承载，逐段色只进 CueGroup。样件实测 6 份：5 首仅歌名 cue 有媒体有 label，《读经》4 cue 全有媒体全有 label。

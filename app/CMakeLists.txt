@@ -9,7 +9,7 @@ qt_add_library(mainwindow STATIC
   mainwindow_i18n.cpp mainwindow_settings.cpp mainwindow_services.cpp
   mainwindow_shell.cpp mainwindow_services030.cpp mainwindow_040.cpp preview_canvas.cpp preview_canvas.hpp
   i18n_bind.cpp i18n_bind.hpp translate_client.cpp translate_client.hpp
-  search_client.cpp search_client.hpp
+  search_client.cpp search_client.hpp network_watch.cpp network_watch.hpp
   help_tip.cpp help_tip.hpp secret_store.cpp secret_store.hpp
   ui_style.cpp ui_style.hpp)
 # 勾选对勾/单选圆点图（QSS indicator image，:/ui/...）
@@ -77,6 +77,12 @@ install(TARGETS ProPagesTool
   BUNDLE DESTINATION .
   RUNTIME DESTINATION .
   LIBRARY DESTINATION .)
+# Win 快捷方式/文件关联显式图标文件（beta.3）：独立文件名 ProPagesTool.ico
+# 从未被 Shell 缓存，NSIS CreateShortCut 显式指向它，绕开覆盖安装时
+# 按 exe 路径命中旧图标缓存（beta.2 真机桌面仍旧图，exe 内嵌实为新图）。
+if(WIN32)
+  install(FILES icons/app.ico DESTINATION . RENAME ProPagesTool.ico)
+endif()
 
 # ocr/ 随包：CI 在 configure 之前生成工程根 ocr/（Win 官方安装包解压
 # exe+DLL、Mac 源码静态构建 universal，见 tools/ci/ 与 OCR_PACKAGING.md；

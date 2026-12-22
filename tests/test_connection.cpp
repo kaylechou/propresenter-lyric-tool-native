@@ -679,7 +679,7 @@ CHECK(win.findChild<QListWidget*>("themeList") != nullptr);
 {
   // [services] 帮助菜单接线：版本单一来源、动作 objectName、反馈对话框
   // 只构造不断言打开浏览器（离线，不真提交）。
-  CHECK(win.appVersion() == QStringLiteral("1.2.0-beta.2"));
+  CHECK(win.appVersion() == QStringLiteral("1.2.0-beta.3"));
   CHECK(!win.updateCheckInFlight());
   const QList<QAction*> top = win.menuBar()->actions();
   CHECK(top.size() > 5 && top[5]->menu() != nullptr);
@@ -721,6 +721,31 @@ CHECK(win.findChild<QListWidget*>("themeList") != nullptr);
       CHECK(fontCombo->view()->horizontalScrollBarPolicy() ==
             Qt::ScrollBarAlwaysOff);
       CHECK(fontCombo->maxVisibleItems() == 18);
+    }
+    // 真机 2026-12-21 beta.2：装饰下拉弹出项全是「...」——弹出层
+    // 跟随被挤窄的本体宽省略文本。实测弹出：本体压到 90px 后打开，
+    // 弹出视图须宽于最长项文本，项矩形不得窄于文本。
+    {
+      auto* deco2 = win.findChild<QComboBox*>("decorationCombo");
+      CHECK(deco2 != nullptr && deco2->view() != nullptr);
+      if (deco2 && deco2->view()) {
+        const QFontMetrics fm(deco2->font());
+        int longest = 0;
+        for (int i = 0; i < deco2->count(); ++i)
+          longest = qMax(longest, fm.horizontalAdvance(deco2->itemText(i)));
+        CHECK(deco2->view()->minimumWidth() >= longest + 40);
+        auto* navStyle = win.findChild<QPushButton*>("nav5");
+        if (navStyle) navStyle->click();
+        QTest::qWait(30);
+        deco2->resize(90, deco2->height());
+        deco2->showPopup();
+        QTest::qWait(30);
+        CHECK(deco2->view()->width() >= longest + 40);
+        const QModelIndex idx = deco2->model()->index(1, 0);
+        CHECK(deco2->view()->visualRect(idx).width() >=
+              fm.horizontalAdvance(deco2->itemText(1)));
+        deco2->hidePopup();
+      }
     }
     CHECK(win.findChild<QWidget*>("fontSearch") != nullptr);
     CHECK(win.findChild<QWidget*>("labelLangCombo") != nullptr);

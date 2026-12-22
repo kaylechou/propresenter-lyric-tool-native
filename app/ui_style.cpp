@@ -435,11 +435,11 @@ QString styleSheetForTheme(const lyriccore::UiTheme& t) {
       "selection-color:@onAccent@}"
       // 下拉弹出层滚动条（真机 2026-12-21：字体下拉无可见拖拉条）：
       // 比全局细滚动条更宽、轨道有底、滑块用强调色不透明，
-      // 长列表（字体数百项）一眼可见可拖。
+      // 长列表（字体数百项）一眼可见可拖；beta.3 真机反馈太细拖不动，14→20px 全局下拉生效。
       "QComboBox QAbstractItemView QScrollBar:vertical{"
-      "background:@hoverBg@;width:14px;margin:2px;border-radius:7px}"
+      "background:@hoverBg@;width:20px;margin:2px;border-radius:10px}"
       "QComboBox QAbstractItemView QScrollBar::handle:vertical{"
-      "background:@accentStrong@;border-radius:6px;min-height:36px}"
+      "background:@accentStrong@;border-radius:8px;min-height:44px}"
       "QComboBox QAbstractItemView QScrollBar::handle:vertical:hover{"
       "background:@scrollHandleHover@}"
       "QComboBox QAbstractItemView QScrollBar::add-line:vertical,"
@@ -729,7 +729,9 @@ void GlassBackdrop::resizeEvent(QResizeEvent* event) {
 // 口径见 ui_style.hpp repairControlSizing 注释。只收紧/恢复，不放宽：
 // 对未被打磨过的对话框子树调用同样安全（设计上限本就更小者不变，
 // 未设上限的 spin/combo 收紧到通用上限，与整窗打磨意图一致）。
+#include <QAbstractItemView>
 #include <QComboBox>
+#include <QFontMetrics>
 #include <QDoubleSpinBox>
 #include <QLayout>
 #include <QMargins>
@@ -804,6 +806,22 @@ void repairControlSizing(QWidget* root) {
     tightenMaxWidth(sp, kDoubleSpinMaxWidth);
   for (auto* cb : root->findChildren<QComboBox*>())
     tightenMaxWidth(cb, kComboMaxWidth);
+  // 下拉弹出层宽度（真机 2026-12-21 beta.2：装饰下拉弹出项全是
+  // 「...」）：弹出层默认跟随被布局挤窄的 combo 本体宽，项文本被
+  // 省略。按最长项文本给弹出视图设最小宽（+内边距/滚动条余量），
+  // 弹出层可宽于本体；语言切换后 retranslateUi 再调本函数重算。
+  {
+    QList<QComboBox*> combos = root->findChildren<QComboBox*>();
+    if (auto* self = qobject_cast<QComboBox*>(root)) combos.prepend(self);
+    for (auto* cb : combos) {
+      if (!cb->view() || cb->count() == 0) continue;
+      const QFontMetrics fm(cb->font());
+      int longest = 0;
+      for (int i = 0; i < cb->count(); ++i)
+        longest = qMax(longest, fm.horizontalAdvance(cb->itemText(i)));
+      cb->view()->setMinimumWidth(qBound(180, longest + 64, 520));
+    }
+  }
   for (const auto& [name, cap] : kDesignedMaxWidths) {
     if (root->objectName() == QLatin1String(name))
       tightenMaxWidth(root, cap);

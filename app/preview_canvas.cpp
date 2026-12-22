@@ -68,6 +68,7 @@ bool PreviewCanvas::setBackgroundImage(const QString& path) {
   if (path.isEmpty()) {
     bg_ = QPixmap();
     bgPath_.clear();
+    ++bgVersion_;
     update();
     return true;
   }
@@ -75,6 +76,7 @@ bool PreviewCanvas::setBackgroundImage(const QString& path) {
   if (pm.isNull()) return false;
   bg_ = pm;
   bgPath_ = path;
+  ++bgVersion_;
   update();
   return true;
 }
@@ -87,15 +89,37 @@ void PreviewCanvas::paintEvent(QPaintEvent*) {
   // 渲染缓存：key 覆盖尺寸/页内容/主题/装饰/画布/全部 Options/
   // 背景图路径；背景视频帧（bgFrame_ 非空）逐帧变，不走缓存。
   if (bgFrame_.isNull() && width() > 0 && height() > 0) {
-    QString key = QString::number(width()) + QLatin1Char('x') +
+    QString key = QString::number(devicePixelRatioF(), 'f', 3) +
+                  QLatin1Char('|') + QString::number(width()) + QLatin1Char('x') +
                   QString::number(height()) + QLatin1Char('|') +
                   QString::number(static_cast<int>(decoration_)) +
                   QLatin1Char('|') + QString::number(canvas_.width) +
                   QLatin1Char('x') + QString::number(canvas_.height) +
-                  QLatin1Char('|') + bgPath_ + QLatin1Char('|') +
+                  QLatin1Char('|') + bgPath_ + QString::number(bgVersion_) + QLatin1Char('|') +
                   (theme_ ? QString::fromUtf8(theme_->id) +
                                 QString::fromUtf8(theme_->colorHex) +
-                                QString::fromUtf8(theme_->fontFamily)
+                                QString::fromUtf8(theme_->fontFamily) +
+                                QString::number(theme_->size, 'f', 3) +
+                                QString::number(theme_->bold) +
+                                QString::number(theme_->italic) +
+                                QString::number(int(theme_->align)) +
+                                QString::number(theme_->lineHeight, 'f', 3) +
+                                QString::number(theme_->strokeWidth, 'f', 3) +
+                                QString::fromUtf8(theme_->strokeColorHex) +
+                                QString::number(theme_->hasShadow) +
+                                QString::fromUtf8(theme_->shadow.colorHex) +
+                                QString::number(theme_->shadow.angle, 'f', 2) +
+                                QString::number(theme_->shadow.offset, 'f', 2) +
+                                QString::number(theme_->shadow.radius, 'f', 2) +
+                                QString::number(theme_->shadow.opacity, 'f', 3) +
+                                (theme_->gradient
+                                     ? QString::fromUtf8(lyriccore::rgbToHex(
+                                           theme_->gradient->start)) +
+                                           QString::fromUtf8(lyriccore::rgbToHex(
+                                               theme_->gradient->end)) +
+                                           QString::number(
+                                               theme_->gradient->angle, 'f', 2)
+                                     : QString())
                           : QString()) +
                   QLatin1Char('|') + opt_.fontFamily + opt_.textColorHex +
                   opt_.themeId + opt_.shapeKind + opt_.shapeFill +
@@ -135,6 +159,13 @@ void PreviewCanvas::paintEvent(QPaintEvent*) {
                   opt_.strokeColor + QString::number(opt_.shadowOn) +
                   opt_.shadowColor +
                   QString::number(opt_.shadowOffset, 'f', 2) +
+                  QString::number(opt_.shadowAngle, 'f', 2) +
+                  QString::number(opt_.shadowRadius, 'f', 2) +
+                  QString::number(opt_.shadowOpacity, 'f', 3) +
+                  QString::number(page_.format.alignment) +
+                  QString::number(page_.format.lineHeightMultiple, 'f', 3) +
+                  QString::number(page_.format.zhSizeScale, 'f', 3) +
+                  QString::number(page_.format.customized) +
                   QString::number(opt_.selectedLine) +
                   QString::number(opt_.selectedChar) +
                   QString::number(opt_.selectedWholeLine) +
@@ -152,7 +183,13 @@ void PreviewCanvas::paintEvent(QPaintEvent*) {
                  QString::number(f->offsetY.value_or(0), 'f', 2) +
                  QString::number(f->strokeWidth.value_or(0), 'f', 2) +
                  QString::number(f->textTransform.value_or(0)) +
-                 QString::number(f->charSpacing.value_or(0), 'f', 2);
+                 QString::number(f->charSpacing.value_or(0), 'f', 2) +
+                 QString::number(f->shadowAngle.value_or(0), 'f', 2) +
+                 QString::number(f->shadowOffset.value_or(0), 'f', 2) +
+                 QString::number(f->shadowRadius.value_or(0), 'f', 2) +
+                 QString::number(f->shadowOpacity.value_or(0), 'f', 3) +
+                 QString::number(f->gradientAngle.value_or(0), 'f', 2) +
+                 QString::number(f->lineHeight.value_or(0), 'f', 3);
           for (const auto* v : {&f->colorHex, &f->fontFamily,
                                 &f->strokeColorHex, &f->shadowColorHex,
                                 &f->gradientFromHex, &f->gradientToHex})

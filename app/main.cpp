@@ -4,6 +4,7 @@
 #include <QGuiApplication>
 #include <QIcon>
 #include "mainwindow.hpp"
+#include "network_watch.hpp"
 
 // macOS 双击文件打开走 QFileOpenEvent（文件关联见 Info.plist）。
 class LyricApplication : public QApplication {
@@ -34,6 +35,7 @@ int main(int argc, char** argv) {
   for (int size : {16, 32, 48, 64, 128, 256, 512})
     appIcon.addFile(QStringLiteral(":/icons/app-%1.png").arg(size));
   QApplication::setWindowIcon(appIcon);
+  NetworkWatch::instance().start();  // 系统代理跟随+网络切换监听
   MainWindow win;
   app.window = &win;
   win.loadSettingsNow();  // 含画布记录：有记录不弹向导

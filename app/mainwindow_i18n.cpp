@@ -517,6 +517,8 @@ void MainWindow::retranslateUi() {
   refreshFontPreview();   // fontPreviewCaption
   refreshThemePreview();  // themeStateLabel
   fitNavText();
+  // 下拉项文本随语言变长短：重算弹出层最小宽（防英文长项被省略）
+  uistyle::repairControlSizing(this);
 }
 
 

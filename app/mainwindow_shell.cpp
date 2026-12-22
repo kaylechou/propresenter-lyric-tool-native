@@ -509,6 +509,7 @@ QDialog* MainWindow::createNetworkTestDialog() {
   layout->addLayout(row);
 
   auto* nam = new QNetworkAccessManager(dialog);
+  NetworkWatch::instance().registerManager(nam);
   auto* watchdog = new QTimer(dialog);
   watchdog->setSingleShot(true);
   auto* tick = new QTimer(dialog);
@@ -704,6 +705,7 @@ QDialog* MainWindow::createNetworkTestDialog() {
           [this, state, stagePtr, resultsPtr, startPtr, cancelPtr, closePtr,
            tick, runNext] {
             if (state->running) return;
+            NetworkWatch::instance().checkBeforeRequest();
             if (property("tqShellOpRunning").toBool() || searchRunning_) {
               if (stagePtr)
                 stagePtr->setText(uiTr(QStringLiteral("qt.netTestBusy")));
