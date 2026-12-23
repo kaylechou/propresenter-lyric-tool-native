@@ -62,7 +62,14 @@ std::wstring widePath(const std::string& utf8) {
   return w;
 }
 #endif
-bool readFileBytes(const std::string& path, std::vector<uint8_t>* out) {
+// 批A 读取上限：文本 32MB / 包（PDF、docx）128MB。签名为内部函数，
+// 公开入口（importTextFile/importPdfFile/importFile）签名不变，
+// 各调用方按类型传上限；超限在 resize 前拒绝，不先分配再报错。
+constexpr size_t kMaxTextFileBytes = 32u * 1024 * 1024;
+constexpr size_t kMaxPackageFileBytes = 128u * 1024 * 1024;
+bool readFileBytes(const std::string& path, std::vector<uint8_t>* out,
+                   size_t maxBytes, std::string* error = nullptr) {
+  out->clear();
 #if defined(_WIN32)
   std::ifstream in(widePath(path), std::ios::binary);
 #else
@@ -72,10 +79,20 @@ bool readFileBytes(const std::string& path, std::vector<uint8_t>* out) {
   in.seekg(0, std::ios::end);
   std::streamoff size = in.tellg();
   if (size < 0) return false;
+  if (static_cast<uint64_t>(size) > maxBytes) {
+    if (error)
+      *error = "文件过大（超过 " +
+               std::to_string(maxBytes / (1024 * 1024)) +
+               "MB 上限），请确认选对了文件：" + path;
+    return false;
+  }
   in.seekg(0, std::ios::beg);
   out->resize(static_cast<size_t>(size));
-  if (size > 0) in.read(reinterpret_cast<char*>(out->data()), size);
-  return static_cast<bool>(in) || size == 0;
+  if (size > 0) {
+    in.read(reinterpret_cast<char*>(out->data()), size);
+    if (in.gcount() != size) { out->clear(); return false; }
+  }
+  return true;
 }
 std::vector<std::string> splitLines(const std::string& text) {
   std::vector<std::string> lines;
@@ -443,9 +460,10 @@ FileImportResult importTextBytes(const std::vector<uint8_t>& bytes,
 
 FileImportResult importTextFile(const std::string& path, const ImportOptions& opt) {
   std::vector<uint8_t> bytes;
-  if (!readFileBytes(path, &bytes)) {
+  std::string readError;
+  if (!readFileBytes(path, &bytes, kMaxTextFileBytes, &readError)) {
     FileImportResult r;
-    r.error = "无法读取文件：" + path;
+    r.error = readError.empty() ? "无法读取文件：" + path : readError;
     return r;
   }
   return importTextBytes(bytes, path, opt);
@@ -1456,6 +1474,56 @@ std::string endpointOf(const CloudOcrConfig& c) {
   const CloudOcrProviderInfo* info = cloudOcrProviderInfo(providerId(c));
   return info ? info->defaultEndpoint : "";
 }
+// 端点 URL 拆解（批A：https 强制 + 腾讯 host 动态解析共用）。
+// scheme/host 大小写不敏感；authority 去 userinfo（http://localhost@evil
+// 的真实 host 是 evil，不能被 localhost 字样骗过），保留端口。
+struct EndpointParts {
+  std::string scheme;     // 小写
+  std::string authority;  // 小写 host[:port]（IPv6 带 []）
+  std::string host;       // 小写 host（IPv6 去 []）
+  std::string path = "/"; // 规范 URI 路径（腾讯签名用）
+  std::string query;      // 查询串（不含 ?）
+};
+bool parseEndpoint(const std::string& ep, EndpointParts* out) {
+  size_t sep = ep.find("://");
+  if (sep == std::string::npos || sep == 0) return false;
+  out->scheme = toLower(ep.substr(0, sep));
+  std::string rest = ep.substr(sep + 3);
+  size_t end = rest.find_first_of("/?#");
+  std::string authority = rest.substr(0, end);
+  if (end != std::string::npos && rest[end] == '/') {
+    size_t q = rest.find_first_of("?#", end);
+    out->path = rest.substr(end, q == std::string::npos
+                                      ? std::string::npos : q - end);
+    if (out->path.empty()) out->path = "/";
+    if (q != std::string::npos && rest[q] == '?') {
+      size_t frag = rest.find('#', q);
+      out->query = rest.substr(q + 1, frag == std::string::npos
+                                          ? std::string::npos
+                                          : frag - q - 1);
+    }
+  } else if (end != std::string::npos && rest[end] == '?') {
+    size_t frag = rest.find('#', end);
+    out->query = rest.substr(end + 1, frag == std::string::npos
+                                          ? std::string::npos
+                                          : frag - end - 1);
+  }
+  size_t at = authority.rfind('@');
+  if (at != std::string::npos) authority = authority.substr(at + 1);
+  if (authority.empty()) return false;
+  out->authority = toLower(authority);
+  if (!out->authority.empty() && out->authority[0] == '[') {
+    size_t close = out->authority.find(']');
+    if (close == std::string::npos) return false;
+    out->host = out->authority.substr(1, close - 1);
+  } else {
+    out->host = out->authority.substr(0, out->authority.find(':'));
+  }
+  return !out->host.empty();
+}
+bool isLoopbackHost(const std::string& host) {
+  return host == "localhost" || host == "127.0.0.1" || host == "::1";
+}
 // UTC 日期 YYYY-MM-DD（腾讯签名 credential scope 用），纯算术不依赖时区库。
 std::string utcDateOf(long long epochSec) {
   long long days = epochSec / 86400;
@@ -1567,8 +1635,13 @@ std::string cloudOcrConfigError(const CloudOcrConfig& config) {
   const std::string ep = endpointOf(config);
   if (ep.empty())
     return "云端识别未配置端点（帮助→OCR 引擎设置填写后可用）。";
-  if (ep.rfind("https://", 0) != 0 && ep.rfind("http://", 0) != 0)
-    return "云端识别端点不合法（须以 https:// 开头）。";
+  // 强制 https（密钥/图片不走明文）；本机调试 http://localhost 放行。
+  EndpointParts parts;
+  if (!parseEndpoint(ep, &parts) ||
+      (parts.scheme != "https" &&
+       !(parts.scheme == "http" && isLoopbackHost(parts.host))))
+    return "云端识别端点不合法（须以 https:// 开头，本机调试可用 "
+           "http://localhost）。";
   if (trim(config.apiKey).empty())
     return "云端识别未填写密钥（" + info->keyHintZh + "）。";
   if (info->needsSecretKey && trim(config.secretKey).empty())
@@ -1596,10 +1669,12 @@ const char* cloudOcrStateName(CloudOcrState s) {
 CloudHttpRequest buildBaiduTokenRequest(const CloudOcrConfig& config) {
   CloudHttpRequest r;
   r.method = "POST";
-  r.url = "https://aip.baidubce.com/oauth/2.0/token"
-          "?grant_type=client_credentials&client_id=" +
-          urlEncode(trim(config.apiKey)) +
-          "&client_secret=" + urlEncode(trim(config.secretKey));
+  // 凭证放 POST body，不进 URL（URL 会进代理/服务端日志与历史记录）。
+  // 调用方 transport 按 CloudHttpRequest.body 发送，无需适配。
+  r.url = "https://aip.baidubce.com/oauth/2.0/token";
+  r.body = "grant_type=client_credentials&client_id=" +
+           urlEncode(trim(config.apiKey)) +
+           "&client_secret=" + urlEncode(trim(config.secretKey));
   r.headers = {{"Content-Type", "application/x-www-form-urlencoded"},
                {"Accept", "application/json"}};
   return r;
@@ -1657,7 +1732,12 @@ CloudHttpRequest buildCloudOcrRequest(const CloudOcrConfig& config,
         {{"ImageBase64", JsonValue(imageBase64)}});
     r.body = stringifyJson(body, -1);
     r.url = ep;
-    const std::string host = "ocr.tencentcloudapi.com";
+    // host 从端点动态解析（区域端点/自建代理端点签名才对得上）；
+    // 解析不出才回落官方默认 host。canonical 与 Host 头同用此值。
+    EndpointParts parts;
+    const std::string host = parseEndpoint(ep, &parts)
+                                 ? parts.authority
+                                 : "ocr.tencentcloudapi.com";
     const std::string service = "ocr";
     const std::string date = utcDateOf(nowEpochSec);
     const std::string timestamp = std::to_string(nowEpochSec);
@@ -1666,7 +1746,8 @@ CloudHttpRequest buildCloudOcrRequest(const CloudOcrConfig& config,
         "\nx-tc-action:generalbasicocr\n";
     const std::string signedHeaders = "content-type;host;x-tc-action";
     const std::string canonicalRequest =
-        "POST\n/\n\n" + canonicalHeaders + "\n" + signedHeaders + "\n" +
+        "POST\n" + parts.path + "\n" + parts.query + "\n" +
+        canonicalHeaders + "\n" + signedHeaders + "\n" +
         sha256Hex(r.body);
     const std::string scope = date + "/" + service + "/tc3_request";
     const std::string stringToSign = "TC3-HMAC-SHA256\n" + timestamp + "\n" +
@@ -2280,7 +2361,12 @@ bool inflateData(const uint8_t* data, size_t size, std::string* out) {
       if (start + 4 > size) return false;
       uint32_t len = data[start] | (data[start + 1] << 8);
       uint32_t nlen = data[start + 2] | (data[start + 3] << 8);
-      if (len != (nlen ^ 0xFFFF) || start + 4 + len > size) return false;
+      if (len != (nlen ^ 0xFFFF) || len > size - start - 4) return false;
+      // 无压缩块同样受 64MB 总上限（旧实现此处不查，stored 串可无限膨胀）。
+      if (out->size() > kMaxOut || len > kMaxOut - out->size()) {
+        out->clear();
+        return false;
+      }
       out->append(reinterpret_cast<const char*>(data + start + 4), len);
       br.pos = start + 4 + len;
       br.bitBuf = 0;
@@ -2371,7 +2457,7 @@ bool inflateData(const uint8_t* data, size_t size, std::string* out) {
           size_t from = out->size() - dist;
           for (uint32_t i = 0; i < len; ++i) out->push_back((*out)[from + i]);
         }
-        if (out->size() > kMaxOut) return false;
+        if (out->size() > kMaxOut) { out->clear(); return false; }
       }
     } else {
       return false;
@@ -3299,10 +3385,11 @@ FileImportResult importPdfBytes(const std::vector<uint8_t>& bytes,
 
 FileImportResult importPdfFile(const std::string& path, const ImportOptions& opt) {
   std::vector<uint8_t> bytes;
-  if (!readFileBytes(path, &bytes)) {
+  std::string readError;
+  if (!readFileBytes(path, &bytes, kMaxPackageFileBytes, &readError)) {
     FileImportResult r;
     r.source = ImportSource::Pdf;
-    r.error = "无法读取文件：" + path;
+    r.error = readError.empty() ? "无法读取文件：" + path : readError;
     return r;
   }
   return importPdfBytes(bytes, opt);
@@ -3433,13 +3520,19 @@ FileImportResult importFile(const std::string& path, const ImportOptions& opt,
     for (const char* e : kImg)
       if (ext0 == e) return importImageFile(path, ocrEngine, opt);
   }
+  std::string ext = extensionOf(path);
+  // 包类（docx/pdf）128MB、其余按文本 32MB；改名 PDF 落在文本档时
+  // 超 32MB 会被拒并明说上限（正常歌谱远小于此）。
+  const size_t maxBytes = (ext == "docx" || ext == "pdf")
+                              ? kMaxPackageFileBytes
+                              : kMaxTextFileBytes;
   std::vector<uint8_t> bytes;
-  if (!readFileBytes(path, &bytes)) {
+  std::string readError;
+  if (!readFileBytes(path, &bytes, maxBytes, &readError)) {
     FileImportResult r;
-    r.error = "无法读取文件：" + path;
+    r.error = readError.empty() ? "无法读取文件：" + path : readError;
     return r;
   }
-  std::string ext = extensionOf(path);
   if (ext == "docx") return importDocxBytes(bytes, opt);
   if (ext == "pdf" || startsWithBytes(bytes, "%PDF-"))
     return importPdfBytes(bytes, opt);

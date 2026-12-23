@@ -140,11 +140,22 @@ def main():
     write_checked(pkg, download(url), ORT_SHA256[args.platform],
                   1_000_000, asset)
     if asset.endswith(".zip"):
+        # zipfile 无 filter 参数：逐成员校验目标路径不逃逸 work 再解压
+        # （防 ../ 与绝对路径成员；包本身已 sha256 钉版，此为纵深防御）。
+        work_resolved = work.resolve()
         with zipfile.ZipFile(pkg) as zf:
+            for member in zf.infolist():
+                target = (work_resolved / member.filename).resolve()
+                if target != work_resolved and \
+                        work_resolved not in target.parents:
+                    raise RuntimeError(
+                        f"zip member escapes dest: {member.filename!r}")
             zf.extractall(work)
     else:
+        # filter="data"：拒绝绝对路径/.. 逃逸/指向 dest 外的链接与
+        # 设备文件等危险成员（PEP 706，Python 3.12+ / 安全回移植版）。
         with tarfile.open(pkg) as tf:
-            tf.extractall(work)
+            tf.extractall(work, filter="data")
     roots = [p for p in work.iterdir()
              if p.is_dir() and p.name.startswith("onnxruntime-")]
     if len(roots) != 1:

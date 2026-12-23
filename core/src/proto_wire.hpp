@@ -32,7 +32,8 @@ inline Bytes boundsMsg(double x, double y, double w, double h) {
   return bounds;
 }
 inline std::string genUuid() {
-  static std::mt19937_64 rng{std::random_device{}()};
+  // thread_local：mt19937_64 非线程安全，共享静态实例并发调用是数据竞争。
+  thread_local std::mt19937_64 rng{std::random_device{}()};
   char buf[40];
   uint64_t a = rng(), b = rng();
   std::snprintf(buf, sizeof(buf), "%08x-%04x-4%03x-%04x-%012llx",

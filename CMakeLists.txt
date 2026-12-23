@@ -2,7 +2,7 @@ cmake_minimum_required(VERSION 3.21)
 project(ProPagesTool VERSION 1.2.0 LANGUAGES CXX)
 # 验收版显示版本（pre-release）：project VERSION 须为纯数字供 Mac bundle/
 # 资源版本用；产物名/CPack/界面显示/更新检查用带 -beta 后缀的显示版本。
-set(LYRICTOOL_DISPLAY_VERSION "1.2.0-beta.3")
+set(LYRICTOOL_DISPLAY_VERSION "1.2.0-beta.4")
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_AUTOMOC ON)
@@ -75,14 +75,38 @@ if(TARGET ProPagesTool)
   # ① 先 Delete 旧 .lnk 再重建；② 显式指向随包安装的独立图标文件
   # $INSTDIR\ProPagesTool.ico（新文件名从未被缓存，绕开旧缓存）；
   # ③ EXTRA_INSTALL 末尾 SHChangeNotify 广播图标关联变更刷新 Shell。
+  # beta.3 真机桌面仍旧 LOGO 图（淡粉发白）：随包 ProPagesTool.ico 与 exe
+  # 内嵌图实测均为方案 B（ico 与仓库 app.ico 逐字节一致、256 PNG 条目在
+  # exe 内），抠图未伤主体（源图不透明均色 RGB 111,205,213）。根源是
+  # 管理员安装时 SetShellVarContext all 使 $DESKTOP/$SMPROGRAMS 指向
+  # 公共桌面/开始菜单，用户桌面上旧快捷方式（此前手动发送到桌面那枚，
+  # 图标位置指向 exe、命中旧缓存）未被删，同名遮蔽公共桌面新快捷方式。
+  # beta.4：公共与当前用户两处（User Shell Folders，含 OneDrive 重定向
+  # 桌面）都先删旧 .lnk 再显式图标重建，卸载同样两处删。
   set(CPACK_NSIS_CREATE_ICONS_EXTRA
     "Delete \\\"$DESKTOP\\\\Pro Pages tool.lnk\\\""
     "Delete \\\"$SMPROGRAMS\\\\Pro Pages tool.lnk\\\""
+    "Delete \\\"$%PUBLIC%\\\\Desktop\\\\Pro Pages tool.lnk\\\""
+    "ReadRegStr $R0 HKCU \\\"Software\\\\Microsoft\\\\Windows\\\\CurrentVersion\\\\Explorer\\\\User Shell Folders\\\" \\\"Desktop\\\""
+    "ExpandEnvStrings $R0 $R0"
+    "Delete \\\"$R0\\\\Pro Pages tool.lnk\\\""
+    "CreateShortCut \\\"$R0\\\\Pro Pages tool.lnk\\\" \\\"$INSTDIR\\\\Pro Pages tool.exe\\\" \\\"\\\" \\\"$INSTDIR\\\\ProPagesTool.ico\\\" 0"
+    "ReadRegStr $R1 HKCU \\\"Software\\\\Microsoft\\\\Windows\\\\CurrentVersion\\\\Explorer\\\\User Shell Folders\\\" \\\"Programs\\\""
+    "ExpandEnvStrings $R1 $R1"
+    "Delete \\\"$R1\\\\Pro Pages tool.lnk\\\""
+    "CreateShortCut \\\"$R1\\\\Pro Pages tool.lnk\\\" \\\"$INSTDIR\\\\Pro Pages tool.exe\\\" \\\"\\\" \\\"$INSTDIR\\\\ProPagesTool.ico\\\" 0"
     "CreateShortCut \\\"$DESKTOP\\\\Pro Pages tool.lnk\\\" \\\"$INSTDIR\\\\Pro Pages tool.exe\\\" \\\"\\\" \\\"$INSTDIR\\\\ProPagesTool.ico\\\" 0"
     "CreateShortCut \\\"$SMPROGRAMS\\\\Pro Pages tool.lnk\\\" \\\"$INSTDIR\\\\Pro Pages tool.exe\\\" \\\"\\\" \\\"$INSTDIR\\\\ProPagesTool.ico\\\" 0")
   set(CPACK_NSIS_DELETE_ICONS_EXTRA
     "Delete \\\"$DESKTOP\\\\Pro Pages tool.lnk\\\""
     "Delete \\\"$SMPROGRAMS\\\\Pro Pages tool.lnk\\\""
+    "Delete \\\"$%PUBLIC%\\\\Desktop\\\\Pro Pages tool.lnk\\\""
+    "ReadRegStr $R0 HKCU \\\"Software\\\\Microsoft\\\\Windows\\\\CurrentVersion\\\\Explorer\\\\User Shell Folders\\\" \\\"Desktop\\\""
+    "ExpandEnvStrings $R0 $R0"
+    "Delete \\\"$R0\\\\Pro Pages tool.lnk\\\""
+    "ReadRegStr $R1 HKCU \\\"Software\\\\Microsoft\\\\Windows\\\\CurrentVersion\\\\Explorer\\\\User Shell Folders\\\" \\\"Programs\\\""
+    "ExpandEnvStrings $R1 $R1"
+    "Delete \\\"$R1\\\\Pro Pages tool.lnk\\\""
     "Delete \\\"$DESKTOP\\\\ProPagesToolNative.lnk\\\""
     "Delete \\\"$SMPROGRAMS\\\\ProPagesToolNative.lnk\\\"")
 

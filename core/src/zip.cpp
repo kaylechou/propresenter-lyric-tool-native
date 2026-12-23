@@ -1,20 +1,22 @@
 #include "lyriccore/zip.hpp"
+#include <array>
 #include <ctime>
 namespace lyriccore {
 namespace {
-uint32_t crc32(const std::vector<uint8_t>& data) {
-  static uint32_t table[256];
-  static bool init = false;
-  if (!init) {
-    for (uint32_t i = 0; i < 256; ++i) {
-      uint32_t c = i;
-      for (int k = 0; k < 8; ++k) c = (c & 1) ? (0xEDB88320u ^ (c >> 1)) : (c >> 1);
-      table[i] = c;
-    }
-    init = true;
+// 编译期生成 CRC 表：无懒初始化、无静态可变状态，多线程并发调用安全。
+constexpr std::array<uint32_t, 256> makeCrc32Table() {
+  std::array<uint32_t, 256> table{};
+  for (uint32_t i = 0; i < 256; ++i) {
+    uint32_t c = i;
+    for (int k = 0; k < 8; ++k) c = (c & 1) ? (0xEDB88320u ^ (c >> 1)) : (c >> 1);
+    table[i] = c;
   }
+  return table;
+}
+constexpr std::array<uint32_t, 256> kCrc32Table = makeCrc32Table();
+uint32_t crc32(const std::vector<uint8_t>& data) {
   uint32_t crc = 0xFFFFFFFFu;
-  for (uint8_t b : data) crc = table[(crc ^ b) & 0xFF] ^ (crc >> 8);
+  for (uint8_t b : data) crc = kCrc32Table[(crc ^ b) & 0xFF] ^ (crc >> 8);
   return crc ^ 0xFFFFFFFFu;
 }
 void put16(std::vector<uint8_t>& o, uint32_t v) {

@@ -77,8 +77,10 @@ int main() {
     CloudOcrConfig c;
     c.provider = "baidu"; c.apiKey = "AK 1"; c.secretKey = "SK/2";
     auto tokReq = buildBaiduTokenRequest(c);
-    CHECK_CONTAINS(tokReq.url, "client_id=AK%201");
-    CHECK_CONTAINS(tokReq.url, "client_secret=SK%2F2");
+    // 批A：凭证进 POST body，不进 URL
+    CHECK(tokReq.url.find("client_id") == std::string::npos);
+    CHECK_CONTAINS(tokReq.body, "client_id=AK%201");
+    CHECK_CONTAINS(tokReq.body, "client_secret=SK%2F2");
     CloudOcrStatus st;
     std::string token = parseBaiduTokenResponse(
         resp(200, R"({"access_token":"tok123","expires_in":2592000})"), &st);

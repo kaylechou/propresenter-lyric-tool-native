@@ -15,6 +15,7 @@
 #include "mainwindow_internal.hpp"
 #include <QComboBox>
 #include <QDesktopServices>
+#include <QHostAddress>
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QDir>
@@ -33,7 +34,7 @@
 #include <memory>
 
 #ifndef LYRICTOOL_VERSION
-#define LYRICTOOL_VERSION "1.2.0-beta.3"  // 无 CMake 注入时的 fallback
+#define LYRICTOOL_VERSION "1.2.0-beta.4"  // 无 CMake 注入时的 fallback
 #endif
 
 namespace {
@@ -47,6 +48,32 @@ QString platformCode() {
 #endif
 }
 constexpr int kUpdateTimeoutMs = 15000;  // 同 translate_client 机翻口径
+
+// 批B：备用更新 API / 反馈 Worker 基址强制 https（反馈含联系方式、
+// 更新响应决定下载地址，明文 http 可被中间人篡改/窃听）；仅
+// localhost/回环放行 http（本机测试假服务端）。带 userinfo/query/
+// fragment 的基址一律拒绝（拼接路径会变形、userinfo 易藏凭据）。
+bool isLocalHostName(const QString& host) {
+  const QString h = host.trimmed().toLower();
+  if (h == QStringLiteral("localhost") ||
+      h.endsWith(QStringLiteral(".localhost")))
+    return true;
+  const QHostAddress addr(h);
+  return !addr.isNull() && addr.isLoopback();
+}
+bool isSecureOrLocalBase(const QString& base) {
+  const QUrl url(base.trimmed());
+  if (!url.isValid() || url.host().isEmpty() ||
+      !url.userName().isEmpty() || !url.password().isEmpty() ||
+      url.hasQuery() || url.hasFragment())
+    return false;
+  if (url.scheme() == QStringLiteral("https")) return true;
+  return url.scheme() == QStringLiteral("http") &&
+         isLocalHostName(url.host());
+}
+// 备用基址被拒的提示须活到检查结算（状态栏会被进度帧覆盖）：
+// 单次检查在途（updateInFlight_ 防重入）、UI 线程，文件级暂存安全。
+QString g_updateBackupRejectedNote;
 }  // namespace
 
 QString MainWindow::appVersion() const {
@@ -73,6 +100,17 @@ void MainWindow::checkForUpdates() {
           : updateBackupBase_.trimmed().toStdString());
   if (!updateDirectBase_.trimmed().isEmpty())
     cfg.directApiBase = updateDirectBase_.trimmed().toStdString();
+  // 备用更新 API 强制 https（localhost 放行）：不合规的备用基址
+  // 直接弃用该腿（绝不发 http 请求），直连照常；提示附在结算
+  // 状态里，不静默吞掉用户配置。
+  g_updateBackupRejectedNote.clear();
+  if (!cfg.backupApiBase.empty() &&
+      !isSecureOrLocalBase(QString::fromUtf8(cfg.backupApiBase))) {
+    cfg.backupApiBase.clear();
+    g_updateBackupRejectedNote = QStringLiteral(
+        "（备用更新地址不是 https，已弃用备用线路；请改成 https。）");
+    qWarning("update: backup API base rejected (https required)");
+  }
   updateInFlight_ = true;
   updateCheckCancelled_ = false;
   updateOpToken_ = beginOpProgress(uiTr(QStringLiteral("qt.updateChecking")));
@@ -140,6 +178,9 @@ void MainWindow::startUpdateLeg(const lyriccore::UpdateConfig& cfg,
             auto fail = [this](const QString& detail) {
               updateInFlight_ = false;
               showStatusKey(QStringLiteral("qt.updateFailed"), {detail});
+              if (!g_updateBackupRejectedNote.isEmpty())
+                showStatus(statusText() + g_updateBackupRejectedNote);
+              g_updateBackupRejectedNote.clear();
               endOpFrame(updateOpToken_, OpOutcome::Fail, statusText());
               updateOpToken_.reset();
             };
@@ -187,6 +228,9 @@ void MainWindow::startUpdateLeg(const lyriccore::UpdateConfig& cfg,
               showStatusKey(QStringLiteral("qt.updateLatestVersion"),
                             {QString::fromUtf8(r.latestVersion)});
             }
+            if (!g_updateBackupRejectedNote.isEmpty())
+              showStatus(statusText() + g_updateBackupRejectedNote);
+            g_updateBackupRejectedNote.clear();
             if (r.ok) {
               endOpFrame(updateOpToken_, OpOutcome::Ok, statusText());
               updateOpToken_.reset();
@@ -299,6 +343,21 @@ QDialog* MainWindow::createFeedbackDialog() {
                 workerBase = QString::fromUtf8(
                     lyriccore::defaultFeedbackRoutes().workerBase);
             }
+            bool workerRejectedInsecure = false;
+            // 反馈 Worker 强制 https（localhost 放行）：含联系方式的
+            // 内容绝不明文 http 发出；不合规基址不 POST，提示后
+            // 回退 Issues 预填（已填内容不丢，联系方式不进 Issue）。
+            if (workerBase.compare(QStringLiteral("off"),
+                                   Qt::CaseInsensitive) != 0 &&
+                !isSecureOrLocalBase(workerBase)) {
+              error->setText(QStringLiteral(
+                  "反馈服务地址不是 https，已改走 GitHub Issues 预填"
+                  "（联系方式不会带入）。请把反馈地址改成 https。"));
+              qWarning(
+                  "feedback: worker base rejected (https required)");
+              workerBase = QStringLiteral("off");
+              workerRejectedInsecure = true;
+            }
             if (workerBase.compare(QStringLiteral("off"),
                                    Qt::CaseInsensitive) != 0) {
               // 长操作状态：阶段/用时（状态栏）+ 对话框内阶段行与
@@ -363,6 +422,9 @@ QDialog* MainWindow::createFeedbackDialog() {
             }
             recordFeedbackReceipt(QString::fromUtf8(form.title));
             showStatusKey(QStringLiteral("qt.feedbackOpened"));
+            if (workerRejectedInsecure)
+              showStatus(statusText() + QStringLiteral(
+                  "（反馈服务地址不是 https，未向其发送；请改成 https。）"));
             dialog->accept();
           });
   dialog->resize(520, 420);

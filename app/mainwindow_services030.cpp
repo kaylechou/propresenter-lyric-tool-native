@@ -22,6 +22,7 @@
 #include <QFileInfo>
 #include <QFormLayout>
 #include <QHBoxLayout>
+#include <QHostAddress>
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
@@ -53,6 +54,32 @@ QString settingsDirOf(const QString& dir) {
              ? QStandardPaths::writableLocation(
                    QStandardPaths::AppDataLocation)
              : dir;
+}
+// 批B：备用更新 API / OCR 语言包基址强制 https（localhost/回环
+// 放行，本机测试假服务端）；带 userinfo/query/fragment 的基址
+// 一律拒绝。与 mainwindow_services.cpp 同口径（两文件各自持有，
+// 不新增头文件）。
+bool isLocalHostName(const QString& host) {
+  const QString h = host.trimmed().toLower();
+  if (h == QStringLiteral("localhost") ||
+      h.endsWith(QStringLiteral(".localhost")))
+    return true;
+  const QHostAddress addr(h);
+  return !addr.isNull() && addr.isLoopback();
+}
+bool isSecureOrLocalBase(const QString& base) {
+  const QUrl url(base.trimmed());
+  if (!url.isValid() || url.host().isEmpty() ||
+      !url.userName().isEmpty() || !url.password().isEmpty() ||
+      url.hasQuery() || url.hasFragment())
+    return false;
+  if (url.scheme() == QStringLiteral("https")) return true;
+  return url.scheme() == QStringLiteral("http") &&
+         isLocalHostName(url.host());
+}
+bool isLocalBase(const QString& base) {
+  const QUrl url(base.trimmed());
+  return url.isValid() && isLocalHostName(url.host());
 }
 }  // namespace
 
@@ -1093,6 +1120,165 @@ bool MainWindow::downloadUpdateFile(const QString& url,
     return out;
   };
 
+
+  // 批B：更新包流式落盘 + 增量 SHA256。旧实现整包进内存
+  // QByteArray（66-92MB 包 + stash 副本，低内存机易爆）；现
+  // readyRead 分块写 .part 并同步喂哈希，内存恒定一块。校验
+  // 文件等小请求仍走上面的 downloadLeg。
+  struct PkgDownload {
+    SyncHttpResult result;  // body 恒空（包在文件里）
+    QString path;           // 成功时为落盘的 .part 路径
+    QString sha256;         // 增量计算的整包哈希（小写 hex）
+    qint64 bytes = 0;
+  };
+  auto downloadLegToFile =
+      [this, state, inactivityMs, token](
+          const QString& u,
+          const std::map<QString, QString>& headers,
+          const QString& partPath) -> PkgDownload {
+    PkgDownload out;
+    if (state->cancelled) return out;
+    if (u.trimmed().isEmpty()) {
+      out.result.networkError = true;
+      return out;
+    }
+    QFile file(partPath);
+    if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+      out.result.networkError = true;  // 写不进盘：换腿也无用但如实失败
+      return out;
+    }
+    if (!updateNam_) {
+      updateNam_ = new QNetworkAccessManager(this);
+      NetworkWatch::instance().registerManager(updateNam_);
+    }
+    NetworkWatch::instance().checkBeforeRequest();
+    QNetworkRequest request{QUrl(u)};
+    request.setHeader(QNetworkRequest::UserAgentHeader,
+                      QStringLiteral("ProPagesTool/") + appVersion());
+    for (const auto& [k, v] : headers)
+      request.setRawHeader(k.toUtf8(), v.toUtf8());
+    request.setTransferTimeout(inactivityMs);
+    request.setAttribute(QNetworkRequest::RedirectPolicyAttribute,
+                         QNetworkRequest::NoLessSafeRedirectPolicy);
+    QNetworkReply* reply = updateNam_->get(request);
+    state->current = reply;
+    token->setAbort([state] {
+      state->cancelled = true;
+      if (state->current) {
+        QNetworkReply* r = state->current;
+        QMetaObject::invokeMethod(r, [r] { r->abort(); },
+                                  Qt::QueuedConnection);
+      }
+    });
+    bool timedOut = false;
+    bool writeFailed = false;
+    QCryptographicHash hash(QCryptographicHash::Sha256);
+    qint64 written = 0;
+    auto drain = [&] {
+      while (!writeFailed && reply->bytesAvailable() > 0) {
+        const QByteArray chunk = reply->read(256 * 1024);
+        if (chunk.isEmpty()) break;
+        hash.addData(chunk);
+        if (file.write(chunk) != chunk.size()) {
+          writeFailed = true;
+          reply->abort();
+          break;
+        }
+        written += chunk.size();
+      }
+    };
+    QElapsedTimer dlTimer;
+    dlTimer.start();
+    QTimer watchdog;
+    watchdog.setSingleShot(true);
+    connect(&watchdog, &QTimer::timeout, reply, [&] {
+      timedOut = true;
+      reply->abort();
+    });
+    connect(reply, &QNetworkReply::readyRead, &watchdog, [&] {
+      watchdog.start(inactivityMs);  // 有新字节续期，同 downloadLeg
+      drain();
+    });
+    qint64 lastReceived = -1;
+    connect(reply, &QNetworkReply::downloadProgress, this,
+            [&](qint64 received, qint64 total) {
+              if (received != lastReceived) {
+                lastReceived = received;
+                watchdog.start(inactivityMs);
+              }
+              if (received <= 0) return;
+              const double secs = qMax(0.001, dlTimer.elapsed() / 1000.0);
+              const double mbps = received / secs / 1e6;
+              for (auto& f : opStack_) {
+                if (f.token != token) continue;
+                f.speed = uiTr(QStringLiteral("qt.progressSpeed"))
+                              .arg(QString::number(received / 1e6, 'f', 1),
+                                   total > 0
+                                       ? QString::number(total / 1e6, 'f', 1)
+                                       : QStringLiteral("?"),
+                                   QString::number(mbps, 'f', 2));
+                if (total > 0) {
+                  f.done = (int)qMin<qint64>(100, received * 100 / total);
+                  f.total = 100;
+                }
+                if (&f == &opStack_.back()) {
+                  syncOpMirror();
+                  applyOpFrameToUi();
+                }
+                break;
+              }
+            });
+    watchdog.start(inactivityMs);
+    QEventLoop loop;
+    connect(reply, &QNetworkReply::finished, &loop, &QEventLoop::quit);
+    loop.exec();
+    watchdog.stop();
+    state->current = nullptr;
+    if (!timedOut && !state->cancelled && !writeFailed) drain();
+    const bool flushed = file.flush();
+    file.close();
+    out.result.status =
+        reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+    out.result.timeout = timedOut;
+    out.result.networkError =
+        writeFailed || !flushed ||
+        (!timedOut && !state->cancelled &&
+         reply->error() != QNetworkReply::NoError &&
+         out.result.status < 400);
+    for (const auto& pair : reply->rawHeaderPairs())
+      out.result.headers.insert(QString::fromLatin1(pair.first).toLower(),
+                                QString::fromLatin1(pair.second));
+    reply->disconnect();
+    reply->deleteLater();
+    // Content-Length 对账：声明长度与落盘字节不符 = 截断包，丢弃。
+    bool lengthOk = true;
+    const QString encoding =
+        out.result.headers.value(QStringLiteral("content-encoding"))
+            .trimmed()
+            .toLower();
+    const QString declared =
+        (encoding.isEmpty() || encoding == QStringLiteral("identity"))
+            ? out.result.headers.value(QStringLiteral("content-length"))
+            : QString();  // 压缩传输时声明长度与解压后字节不可比
+    if (!declared.isEmpty()) {
+      bool parsed = false;
+      const qint64 expected = declared.toLongLong(&parsed);
+      if (parsed && expected >= 0 && expected != written) lengthOk = false;
+    }
+    if (timedOut || state->cancelled || writeFailed || !flushed ||
+        !lengthOk || out.result.status < 200 ||
+        out.result.status >= 300 || written == 0) {
+      QFile::remove(partPath);  // 半截/错误包不留 .part 冒充
+      if (!lengthOk && !timedOut && !state->cancelled)
+        out.result.networkError = true;
+      return out;
+    }
+    out.path = partPath;
+    out.sha256 = QString::fromLatin1(hash.result().toHex());
+    out.bytes = written;
+    return out;
+  };
+
   const bool shaExpected = !sha256Url.trimmed().isEmpty();
   QString expectedSha;
   bool shaMismatchSeen = false;
@@ -1110,11 +1296,10 @@ bool MainWindow::downloadUpdateFile(const QString& url,
       if (!parsed.isEmpty()) expectedSha = parsed;
     }
   };
-  auto bodyVerified = [&](const QByteArray& body) {
-    if (expectedSha.isEmpty()) return false;
-    const QString actual = QString::fromLatin1(
-        QCryptographicHash::hash(body, QCryptographicHash::Sha256).toHex());
-    return actual.compare(expectedSha, Qt::CaseInsensitive) == 0;
+  // 流式增量哈希与期望值比对（不再整包进内存算哈希）。
+  auto shaMatches = [&](const QString& actualHex) {
+    return !expectedSha.isEmpty() && !actualHex.isEmpty() &&
+           actualHex.compare(expectedSha, Qt::CaseInsensitive) == 0;
   };
   // 镜像/备用地址先算好（只算不请求；镜像腿仍受用量检查把关）。
   const QString mirrorUrl = QString::fromUtf8(lyriccore::enzonicMirrorUrl(
@@ -1146,10 +1331,23 @@ bool MainWindow::downloadUpdateFile(const QString& url,
                      QUrl::toPercentEncoding(orig)));
   };
 
-  SyncHttpResult r;  // 成功包或最后一腿失败
+  SyncHttpResult r;  // 成功包或最后一腿失败（body 恒空，包在文件里）
   QString usageNote;
-  QByteArray stashBody;  // 包已下到但当时无校验值可核，先留着
-  QString stashRoute;
+  // 流式落盘的临时文件：本腿 .part；包已下到但当时无校验值可核
+  // 时改名 .stash.part 留着（只留路径+增量哈希，不留内存副本）。
+  const QString partPath = destPath + QStringLiteral(".part");
+  const QString stashPath = destPath + QStringLiteral(".stash.part");
+  QDir().mkpath(QFileInfo(destPath).absolutePath());
+  QFile::remove(partPath);   // 清上次崩溃/取消残留
+  QFile::remove(stashPath);
+  struct StashedPkg {
+    QString path;
+    QString sha256;
+    QString route;
+    qint64 bytes = 0;
+  };
+  StashedPkg stash;
+  QString successPath;  // 已校验（或无校验要求）包的临时路径
   qint64 lastAttemptBytes = 0;
   auto attemptLeg = [&](const QString& route, const QString& routeLabel,
                         const QString& pkgUrl, const QString& shaUrl,
@@ -1166,23 +1364,25 @@ bool MainWindow::downloadUpdateFile(const QString& url,
                          .arg(routeLabel));
     tryFetchSha(shaUrl, headers);
     if (state->cancelled) return false;
-    if (!stashBody.isEmpty() && shaExpected && !expectedSha.isEmpty()) {
-      if (bodyVerified(stashBody)) {
-        r = SyncHttpResult{200, stashBody, false, false};
-        lastDownloadRoute_ = stashRoute;
+    if (!stash.path.isEmpty() && shaExpected && !expectedSha.isEmpty()) {
+      if (shaMatches(stash.sha256)) {
+        r = SyncHttpResult{200, QByteArray(), false, false};
+        successPath = stash.path;
+        lastDownloadRoute_ = stash.route;
+        stash = StashedPkg{};
         return true;  // 先前腿的包已核过，不重下
       }
       shaMismatchSeen = true;  // 已证伪，丢弃后下本腿的包
-      stashBody.clear();
-      stashRoute.clear();
+      QFile::remove(stash.path);
+      stash = StashedPkg{};
     }
-    const SyncHttpResult leg = downloadLeg(pkgUrl, headers, true);
+    const PkgDownload leg = downloadLegToFile(pkgUrl, headers, partPath);
     if (state->cancelled) return false;
-    if (leg.status < 200 || leg.status >= 300 || leg.body.isEmpty()) {
-      r = leg;  // 404/403 限流/5xx/网络/超时一律换下一腿
+    if (leg.path.isEmpty()) {
+      r = leg.result;  // 404/403 限流/5xx/网络/超时一律换下一腿
       return false;
     }
-    lastAttemptBytes = leg.body.size();
+    lastAttemptBytes = leg.bytes;
     if (shaExpected && expectedSha.isEmpty()) {
       // 本腿校验没取到，再试 GitHub 原校验地址（瞬时失败可恢复）；
       // 镜像/备用校验随各自腿取，不绕过用量/配置把关。
@@ -1190,20 +1390,23 @@ bool MainWindow::downloadUpdateFile(const QString& url,
       if (state->cancelled) return false;
     }
     if (shaExpected && expectedSha.isEmpty()) {
-      if (stashBody.isEmpty()) {
-        stashBody = leg.body;
-        stashRoute = route;
+      if (stash.path.isEmpty() && QFile::rename(partPath, stashPath)) {
+        stash = StashedPkg{stashPath, leg.sha256, route, leg.bytes};
+      } else {
+        QFile::remove(partPath);  // 已有 stash（或改名失败）丢本腿副本
       }
-      r = leg;
+      r = leg.result;
       return false;  // 继续下一腿找校验来源（或下到可核的包）
     }
-    if (shaExpected && !bodyVerified(leg.body)) {
+    if (shaExpected && !shaMatches(leg.sha256)) {
       shaMismatchSeen = true;
+      QFile::remove(partPath);
       r = SyncHttpResult{502, QByteArray(), false, false};
       lastDownloadRoute_.clear();
       return false;
     }
-    r = leg;
+    r = leg.result;
+    successPath = partPath;
     lastDownloadRoute_ = route;
     return true;
   };
@@ -1300,18 +1503,22 @@ bool MainWindow::downloadUpdateFile(const QString& url,
     ok = attemptLeg(QStringLiteral("backup"),
                     uiTr(QStringLiteral("qt.routeBackup")),
                     backupUrlFor(url), backupUrlFor(sha256Url));
-  if (!ok && !state->cancelled && !stashBody.isEmpty()) {
+  if (!ok && !state->cancelled && !stash.path.isEmpty()) {
     // 收尾再试一次原校验地址（瞬时失败），取到即可核已下到的包。
     tryFetchSha(sha256Url);
-    if (!expectedSha.isEmpty() && bodyVerified(stashBody)) {
-      r = SyncHttpResult{200, stashBody, false, false};
-      lastDownloadRoute_ = stashRoute;
+    if (!expectedSha.isEmpty() && shaMatches(stash.sha256)) {
+      r = SyncHttpResult{200, QByteArray(), false, false};
+      successPath = stash.path;
+      lastDownloadRoute_ = stash.route;
+      stash = StashedPkg{};
       ok = true;
     } else if (!expectedSha.isEmpty()) {
       shaMismatchSeen = true;
     }
   }
   if (state->cancelled || token->isCancelled()) {
+    QFile::remove(partPath);
+    QFile::remove(stashPath);
     showStatus(QStringLiteral("更新下载已取消，未保存更新包。"));
     guard.cancelled = true;
     return false;
@@ -1319,7 +1526,11 @@ bool MainWindow::downloadUpdateFile(const QString& url,
   // 校验阶段无真实分母：忙碌动画，不报假 95%（审计 L1）。
   updateOpProgress(uiTr(QStringLiteral("qt.progressVerifying")));
   if (!ok) {
-    if (!stashBody.isEmpty() && shaExpected && expectedSha.isEmpty())
+    const bool stashUnverified =
+        !stash.path.isEmpty() && shaExpected && expectedSha.isEmpty();
+    QFile::remove(partPath);
+    QFile::remove(stashPath);
+    if (stashUnverified)
       showStatus(QStringLiteral(
           "更新包已下载，但各线路校验文件（sha256）均取不到，"
           "未保存未校验的更新包。"));
@@ -1331,25 +1542,23 @@ bool MainWindow::downloadUpdateFile(const QString& url,
           QStringLiteral("更新下载失败（HTTP %1）。").arg(r.status));
     return false;
   }
-  // 先写 .part 再改名：写失败不留半截包冒充完整安装包。
-  QDir().mkpath(QFileInfo(destPath).absolutePath());
-  const QString partPath = destPath + QStringLiteral(".part");
-  {
-    QFile f(partPath);
-    if (!f.open(QIODevice::WriteOnly) || f.write(r.body) != r.body.size()) {
-      f.close();
-      QFile::remove(partPath);
-      showStatus(QStringLiteral("更新包无法写入：%1").arg(destPath));
-      return false;
-    }
-    f.close();
-  }
-  if (QFile::exists(destPath)) QFile::remove(destPath);
-  if (!QFile::rename(partPath, destPath)) {
+  // 包已流式落盘在 .part/.stash.part 并增量算过哈希：改名即
+  // 交付，不再整包进内存重写一遍。另一临时文件一并清掉。
+  if (successPath.isEmpty() || !QFile::exists(successPath)) {
     QFile::remove(partPath);
+    QFile::remove(stashPath);
     showStatus(QStringLiteral("更新包无法写入：%1").arg(destPath));
     return false;
   }
+  if (QFile::exists(destPath)) QFile::remove(destPath);
+  if (!QFile::rename(successPath, destPath)) {
+    QFile::remove(partPath);
+    QFile::remove(stashPath);
+    showStatus(QStringLiteral("更新包无法写入：%1").arg(destPath));
+    return false;
+  }
+  QFile::remove(partPath);
+  QFile::remove(stashPath);
   lastDownloadedUpdate_ = destPath;
   showStatus(
       (shaExpected
@@ -1426,7 +1635,14 @@ bool MainWindow::refreshFeedbackIssues() {
   const QString backup = stripSlash(updateBackupBase_.trimmed().isEmpty()
                                         ? updateBackupApiBase()
                                         : updateBackupBase_.trimmed());
-  if (retryable && !backup.isEmpty() && r.status != 401 && r.status != 403)
+  // 备用更新 API 强制 https（localhost 放行）：不合规不发请求，
+  // 失败状态里明说，不静默当作无备用。
+  const bool backupRejected =
+      retryable && !backup.isEmpty() && !isSecureOrLocalBase(backup);
+  if (backupRejected)
+    qWarning("feedback list: backup API base rejected (https required)");
+  if (retryable && !backup.isEmpty() && !backupRejected &&
+      r.status != 401 && r.status != 403)
     r = syncHttp(QStringLiteral("GET"), backup + path, QByteArray());
   if (r.cancelled || guard.token->isCancelled()) {
     showStatus(uiTr(QStringLiteral("qt.progressCancelled")));
@@ -1434,7 +1650,13 @@ bool MainWindow::refreshFeedbackIssues() {
     return false;
   }
   if (r.status < 200 || r.status >= 300) {
-    showStatus(QStringLiteral("反馈列表读取失败（HTTP %1）。").arg(r.status));
+    showStatus(QStringLiteral("反馈列表读取失败（HTTP %1）。%2")
+                   .arg(r.status)
+                   .arg(backupRejected
+                            ? QStringLiteral(
+                                  "备用更新地址不是 https，已弃用；"
+                                  "请改成 https。")
+                            : QString()));
     return false;
   }
   guard.ok = true;
@@ -1750,6 +1972,25 @@ bool MainWindow::saveOcrEngineSettings(const QString& kind,
                             .id);
   const QString dir = settingsDirOf(settingsDir_);
   QDir().mkpath(dir);
+  // 批B：先 protect 再写任何设置。钥匙串（DPAPI/Keychain）失败时
+  // protect 返回空——旧代码照写空值并报「已保存」，密钥静默丢失/
+  // 降级。现明确失败：不写空值、不覆盖旧值、不报已保存。
+  const QString keyToStore =
+      !cloudApiKey.trimmed().isEmpty()
+          ? cloudApiKey.trimmed()
+          : readCloudKey(settingsDir_, provider);  // 旧明文借此迁移
+  QString protectedKey;
+  if (!keyToStore.isEmpty()) {
+    protectedKey =
+        secretstore::protect(keyToStore, cloudKeyAccount(provider));
+    if (protectedKey.isEmpty() ||
+        !secretstore::isProtected(protectedKey)) {
+      showStatus(QStringLiteral(
+          "云端 OCR 密钥未能存入系统钥匙串，未保存（未写明文，"
+          "旧设置未改动）。请检查系统钥匙串后重试。"));
+      return false;
+    }
+  }
   QSettings st(ocrSettingsFile(settingsDir_), QSettings::IniFormat);
   st.setValue(QStringLiteral("tqQtOcrEngine"),
               QString::fromUtf8(lyriccore::ocrEngineKindName(
@@ -1770,13 +2011,7 @@ bool MainWindow::saveOcrEngineSettings(const QString& kind,
   st.setValue(QStringLiteral("tqQtCloudOcrEndpoint"),
               cloudEndpoint.trimmed());
   st.setValue(QStringLiteral("tqQtCloudOcrModel"), cloudModel.trimmed());
-  const QString keyToStore =
-      !cloudApiKey.trimmed().isEmpty()
-          ? cloudApiKey.trimmed()
-          : readCloudKey(settingsDir_, provider);  // 旧明文借此迁移
   if (!keyToStore.isEmpty()) {
-    const QString protectedKey =
-        secretstore::protect(keyToStore, cloudKeyAccount(provider));
     st.setValue(QStringLiteral("tqQtCloudOcrApiKey.") + provider,
                 protectedKey);
     st.setValue(QStringLiteral("tqQtCloudOcrApiKey"), protectedKey);
@@ -2274,6 +2509,58 @@ bool MainWindow::ocrPackInstalled(const QString& code) const {
       return true;
   return false;
 }
+namespace {
+// 批B：OCR 语言包钉版 SHA256 强校验。来源：tesseract-ocr/
+// tessdata_fast 钉版 commit 87416418657359cb625c412a48b6e1d6d41c29bd
+//（与 core ocrPackDownloadUrl / CI fetch_ocr_data.py 同一 commit），
+// 2026-12-23 逐包从 raw.githubusercontent.com 该 commit 下载后
+// 本地 sha256sum 计算；抽查 chi_tra/vie/eng 的 GitHub API blob
+// sha 与本地 git blob sha1 一致，证明下载内容即钉版树内容。
+// 升级钉版 commit 时必须同步重算全表，否则下载会被强校验拒绝
+// （这是有意的 fail-closed）。
+struct OcrPackPin {
+  const char* code;
+  const char* sha256;
+  qint64 bytes;
+};
+const OcrPackPin kOcrPackPins[] = {
+      {"chi_sim", "a5fcb6f0db1e1d6d8522f39db4e848f05984669172e584e8d76b6b3141e1f730", 2469156},
+      {"eng", "7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2", 4113088},
+      {"chi_tra", "529c5b5797d64b126065cd55f2bb4c7fd7b15790798091b1ff259941a829330b", 2366642},
+      {"jpn", "1f5de9236d2e85f5fdf4b3c500f2d4926f8d9449f28f5394472d9e8d83b91b4d", 2471260},
+      {"kor", "6b85e11d9bbf07863b97b3523b1b112844c43e713df8b66418a081fd1060b3b2", 1677415},
+      {"ara", "e3206d3dc87fd50c24a0fb9f01838615911d25168f4e64415244b67d2bb3e729", 1432056},
+      {"ces", "934bcaf97ef3348413263331131c9fa7f55f30db333c711929c124fb635f7e1b", 3795684},
+      {"dan", "acb1fd074487a31d1294fcdfd7d7c673467ffd8aeacb2ccd61ebcbf04eb4e2fa", 2580059},
+      {"deu", "19d219bbb6672c869d20a9636c6816a81eb9a71796cb93ebe0cb1530e2cdb22d", 1525436},
+      {"ell", "4fba8a0b461038d51f1c20d043d4f2ac38c4e778f1b90830847f7bd8fa3ba726", 1419514},
+      {"fin", "61a04cd62b507c3d9ae0e1cda399e6715ebf49dea9df47897c8acdcd3bd3e13c", 7865732},
+      {"fra", "ced037562e8c80c13122dece28dd477d399af80911a28791a66a63ac1e3445ca", 1130365},
+      {"heb", "11f9e43ab227f786352a50f75c94c2e9906f1baba86d93276da19da7ce0904db", 961404},
+      {"hin", "4c73ffc59d497c186b19d1e90f5d721d678ea6b2e277b719bee4e2af12271825", 1122751},
+      {"hun", "35067e7cfe102dcdc953f9a758fdfaa6296b17a1ee6d874ee780fa306430b9fb", 5296273},
+      {"ind", "69786901da87ab8766c1ea7fbb10b28f2110c14da3f6c8f2735df131fba95d88", 1122661},
+      {"ita", "b8f89e1e785118dac4d51ae042c029a64edb5c3ee42ef73027a6d412748d8827", 2701314},
+      {"msa", "e41a3e5febfec50c90371eb1cbb17a48b10cad387900e3420b1f134c1b766cba", 1747801},
+      {"nld", "ced0e5e046a84c908a6aa7accbef9a232c4a5d9a8276691b81c6ee64d02963f6", 6050296},
+      {"nor", "0451eb4f8049ae78196806bf878a389a2f40f1386fe038568cf4441226ba6ef2", 3610079},
+      {"pol", "c4476cdbc0e33d898d32345122b7be1cbf85ace15f920f06c7714756e1ef79b2", 4765518},
+      {"por", "c4932b937207a9514b7514d518b931a99938c02a28a5a5a553f8599ed58b7deb", 1982756},
+      {"rus", "e16e5e036cce1d9ec2b00063cf8b54472625b9e14d893a169e2b0dedeb4df225", 3861738},
+      {"spa", "6f2e04d02774a18f01bed44b1111f2cd7f3ba7ac9dc4373cd3f898a40ea6b464", 2294433},
+      {"swe", "f7304988d41f833efebcc2d529df54b1903ecebbc3da1faabd19a0fddd4fe586", 4167034},
+      {"tha", "294227cc2d1292b0acb28d61d4115c88252b96d466ca90b417cf4cf0c67bf07c", 1072600},
+      {"tur", "7393381111e1152420fc4092cb44eef4237580d21b92bf30d7d221aad192c6b7", 4550554},
+      {"ukr", "d59e53e2bded32f4445f124b4b00240fcac7e8044c003ab822ccb94f0b3db59b", 3825102},
+      {"vie", "79df64caf7bcfb2a27df5042ecb6121e196eada34da774956995747636d5bfa1", 531275},
+};
+const OcrPackPin* ocrPackPin(const QString& code) {
+  for (const auto& pin : kOcrPackPins)
+    if (code == QLatin1String(pin.code)) return &pin;
+  return nullptr;
+}
+}  // namespace
+
 bool MainWindow::downloadOcrPack(const QString& code) {
   // 包名白名单（29 包清单）：防 code 含路径分隔符写出下载目录。
   bool known = false;
@@ -2284,12 +2571,23 @@ bool MainWindow::downloadOcrPack(const QString& code) {
     return false;
   }
   QString url;
-  if (!ocrPackBaseUrl_.trimmed().isEmpty())
+  bool localhostCustomBase = false;
+  if (!ocrPackBaseUrl_.trimmed().isEmpty()) {
+    // ocrPackBaseUrl 强制 https（localhost 放行）：语言包会被
+    // tesseract 解析，明文 http 可被中间人换包。
+    if (!isSecureOrLocalBase(ocrPackBaseUrl_.trimmed())) {
+      showStatus(QStringLiteral(
+          "OCR 语言包地址不是 https，已拒绝下载；请改成 https。"));
+      qWarning("ocr pack: base URL rejected (https required)");
+      return false;
+    }
+    localhostCustomBase = isLocalBase(ocrPackBaseUrl_.trimmed());
     url = stripSlash(ocrPackBaseUrl_.trimmed()) + QLatin1Char('/') + code +
           QStringLiteral(".traineddata");
-  else
+  } else {
     url = QString::fromUtf8(lyriccore::ocrPackDownloadUrl(
         code.toStdString()));
+  }
   if (url.isEmpty()) {
     showStatus(QStringLiteral("未知 OCR 语言包：%1").arg(code));
     return false;
@@ -2313,6 +2611,45 @@ bool MainWindow::downloadOcrPack(const QString& code) {
                    .arg(r.status)
                    .arg(r.body.size()));
     return false;
+  }
+  // Content-Length 对账（截断/多余字节都拒）。
+  {
+    const QString encoding =
+        r.headers.value(QStringLiteral("content-encoding"))
+            .trimmed()
+            .toLower();
+    const QString declared =
+        (encoding.isEmpty() || encoding == QStringLiteral("identity"))
+            ? r.headers.value(QStringLiteral("content-length"))
+            : QString();
+    bool parsed = false;
+    const qint64 expected = declared.toLongLong(&parsed);
+    if (!declared.isEmpty() && parsed && expected != r.body.size()) {
+      showStatus(QStringLiteral(
+          "OCR 语言包下载不完整（声明 %1 字节，实收 %2 字节），已丢弃。")
+                     .arg(expected)
+                     .arg(r.body.size()));
+      return false;
+    }
+  }
+  // 钉版 SHA256 强校验：默认钉版地址与 https 自定义镜像都必须
+  // 与钉版表逐字节一致才落盘。唯一例外是 localhost 自定义基址
+  // （本机测试假服务端注入，与 https 的 localhost 放行同口径）；
+  // 生产路径无此注入点（setter 仅测试用）。
+  if (!localhostCustomBase) {
+    const OcrPackPin* pin = ocrPackPin(code);
+    const QString actual = QString::fromLatin1(
+        QCryptographicHash::hash(r.body, QCryptographicHash::Sha256)
+            .toHex());
+    if (!pin || r.body.size() != pin->bytes ||
+        actual.compare(QLatin1String(pin->sha256),
+                       Qt::CaseInsensitive) != 0) {
+      showStatus(QStringLiteral(
+          "OCR 语言包校验不通过（与钉版 SHA256 不一致），已丢弃：%1")
+                     .arg(code));
+      qWarning("ocr pack: pinned sha256 mismatch, discarded");
+      return false;
+    }
   }
   const QString dir = ocrTessdataDir();  // 恒可写目录
   if (!QDir().mkpath(dir)) {

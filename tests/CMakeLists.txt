@@ -354,3 +354,10 @@ if(TARGET mainwindow)
       LABELS "connection;app;import;ocr;export-pro;export-pptx;export-txt")
   endif()
 endif()
+
+# 批A 硬化负向/边界（pb/zip/RTF/读取上限/inflate/bundle/云端凭证与 https）
+add_executable(batch_a_hardening_tests test_batch_a_hardening.cpp)
+target_link_libraries(batch_a_hardening_tests PRIVATE lyriccore)
+add_test(NAME batch_a_hardening_tests COMMAND batch_a_hardening_tests)
+set_tests_properties(batch_a_hardening_tests PROPERTIES
+  LABELS "core;import;ocr;export-pro;zip")

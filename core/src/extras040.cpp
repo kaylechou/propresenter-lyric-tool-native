@@ -2,6 +2,7 @@
 #include "lyriccore/import.hpp"  // inflateRaw
 #include "lyriccore/utf8.hpp"
 #include <algorithm>
+#include <charconv>
 #include <cmath>
 #include <cstring>
 #include <set>
@@ -37,14 +38,15 @@ bool pbDecode(const uint8_t* d, size_t n, std::vector<PbField>* out) {
       if (!rdVarint(&f.varint)) return false;
       f.num = (double)f.varint;
     } else if (f.wire == 1) {
-      if (pos + 8 > n) return false;
+      if (n - pos < 8) return false;
       double v; std::memcpy(&v, d + pos, 8); pos += 8; f.num = v;
     } else if (f.wire == 5) {
-      if (pos + 4 > n) return false;
+      if (n - pos < 4) return false;
       float v; std::memcpy(&v, d + pos, 4); pos += 4; f.num = v;
     } else if (f.wire == 2) {
       uint64_t ln;
-      if (!rdVarint(&ln) || pos + ln > n) return false;
+      // 不做 pos+ln：ln 可为接近 2^64 的恶意 varint，相加会回绕绕过检查。
+      if (!rdVarint(&ln) || ln > n - pos) return false;
       f.bytes.assign(d + pos, d + pos + (size_t)ln);
       pos += (size_t)ln;
     } else return false;
@@ -107,8 +109,12 @@ std::vector<std::pair<std::string, double>> rtfParas(const std::string& rtf) {
       size_t j = i + 1;
       if (j < n && rtf[j] == '\'') {
         if (j + 2 < n) {
-          int v = std::stoi(rtf.substr(j + 1, 2), nullptr, 16);
-          cur += (char)v;
+          // from_chars 无异常：\'zz 等坏十六进制直接跳过，不抛 stoi 异常。
+          int v = 0;
+          const char* first = rtf.data() + j + 1;
+          auto res = std::from_chars(first, first + 2, v, 16);
+          if (res.ec == std::errc() && res.ptr == first + 2)
+            cur += (char)v;
         }
         i = j + 3; continue;
       }
@@ -116,9 +122,20 @@ std::vector<std::pair<std::string, double>> rtfParas(const std::string& rtf) {
       while (j < n && std::isalpha((unsigned char)rtf[j])) word += rtf[j++];
       bool neg = false;
       if (j < n && rtf[j] == '-') { neg = true; ++j; }
-      std::string numStr;
-      while (j < n && std::isdigit((unsigned char)rtf[j])) numStr += rtf[j++];
-      long num = numStr.empty() ? 0 : std::stol(numStr);
+      size_t numBegin = j;
+      while (j < n && std::isdigit((unsigned char)rtf[j])) ++j;
+      long num = 0;
+      if (j > numBegin) {
+        // from_chars 无异常 + 钳制：超长数字串（如 \fs999...9）溢出时
+        // 钳到上限而非 stol 抛 out_of_range；RTF 参数远小于此上限。
+        constexpr long kMaxRtfParam = 1000000;
+        long parsed = 0;
+        auto res = std::from_chars(rtf.data() + numBegin, rtf.data() + j,
+                                   parsed);
+        num = res.ec == std::errc::result_out_of_range
+                  ? kMaxRtfParam
+                  : std::min(parsed, kMaxRtfParam);
+      }
       if (neg) num = -num;
       if (j < n && rtf[j] == ' ') ++j;
       if (word == "par" || word == "line") flush();
@@ -353,39 +370,76 @@ ProImportResult parseProImport(const std::vector<uint8_t>& bytes) {
 // ---------- zip 读取 ----------
 bool zipRead(const std::vector<uint8_t>& b, std::vector<ZipReadEntry>* out,
              std::string* error) {
+  // 批A 上限：条目数与总解压量封顶，防 zip 炸弹（条目数/总量任一超限整包拒）。
+  constexpr size_t kMaxEntries = 1024;
+  constexpr uint64_t kMaxTotalRaw = 128ull * 1024 * 1024;
   auto rd16 = [&](size_t p) { return (uint32_t)b[p] | ((uint32_t)b[p + 1] << 8); };
   auto rd32 = [&](size_t p) {
     return (uint32_t)b[p] | ((uint32_t)b[p + 1] << 8) |
            ((uint32_t)b[p + 2] << 16) | ((uint32_t)b[p + 3] << 24);
   };
+  out->clear();
+  uint64_t totalRaw = 0;
   size_t pos = 0;
   while (pos + 30 <= b.size()) {
     if (rd32(pos) != 0x04034b50) break;  // 本地文件头结束（中央目录起）
+    if (out->size() >= kMaxEntries) {
+      if (error) *error = "zip 条目过多（超过 1024 个）";
+      out->clear();
+      return false;
+    }
     uint32_t method = rd16(pos + 8);
     uint64_t compSize = rd32(pos + 18), rawSize = rd32(pos + 22);
     uint32_t nameLen = rd16(pos + 26), extraLen = rd16(pos + 28);
-    if (pos + 30 + nameLen + extraLen > b.size()) break;
+    // 全程减法判界，不做 pos+30+nameLen+extraLen 一类可回绕的加法。
+    if (nameLen > b.size() - pos - 30 ||
+        extraLen > b.size() - pos - 30 - nameLen)
+      break;
     std::string name(b.begin() + pos + 30, b.begin() + pos + 30 + nameLen);
     size_t extra = pos + 30 + nameLen;
-    // zip64 附加字段（0x0001）：raw/comp 依次为 8 字节（仅对应字段为 FFFFFFFF 时）
+    size_t extraEnd = extra + extraLen;
+    // zip64 附加字段（0x0001）：raw/comp 依次为 8 字节（仅对应字段为
+    // FFFFFFFF 时）。字段长度必须落在 extra 区内且足够容纳要读的 8 字节，
+    // 否则整包拒（旧实现 rd64 只看 b.size()，可越过 extra 读进数据区，
+    // 且 ep+=4+len 可越界/回绕）。
     size_t ep = extra;
-    while (ep + 4 <= extra + extraLen) {
+    bool badExtra = false;
+    while (ep + 4 <= extraEnd) {
       uint32_t tag = rd16(ep), len = rd16(ep + 2);
+      if (len > extraEnd - ep - 4) { badExtra = true; break; }
       if (tag == 0x0001) {
         size_t q = ep + 4;
-        auto rd64 = [&] {
-          uint64_t v = 0;
-          for (int i = 0; i < 8 && q < b.size(); ++i) v |= (uint64_t)b[q++] << (8 * i);
-          return v;
+        size_t fieldEnd = q + len;
+        auto rd64 = [&](uint64_t* v) {
+          if (fieldEnd - q < 8) return false;
+          uint64_t x = 0;
+          for (int i = 0; i < 8; ++i) x |= (uint64_t)b[q++] << (8 * i);
+          *v = x;
+          return true;
         };
-        if (rawSize == 0xFFFFFFFF) rawSize = rd64();
-        if (compSize == 0xFFFFFFFF) compSize = rd64();
+        if (rawSize == 0xFFFFFFFF && !rd64(&rawSize)) badExtra = true;
+        if (!badExtra && compSize == 0xFFFFFFFF && !rd64(&compSize))
+          badExtra = true;
+        if (badExtra) break;
       }
       ep += 4 + len;
     }
-    size_t dataPos = extra + extraLen;
-    if (dataPos + compSize > b.size()) {
+    if (badExtra) {
+      if (error) *error = "zip 附加字段损坏";
+      out->clear();
+      return false;
+    }
+    size_t dataPos = extraEnd;
+    // compSize 可为接近 2^64 的 zip64 值：减法判界防 dataPos+compSize 回绕。
+    if (compSize > b.size() - dataPos) {
       if (error) *error = "zip 条目越界";
+      out->clear();
+      return false;
+    }
+    // 声明解压量先行封顶（stored 时 raw==comp，以实际为准在下面复核）。
+    if (rawSize != 0xFFFFFFFF && rawSize > kMaxTotalRaw - totalRaw) {
+      if (error) *error = "zip 解压总量过大（超过 128MB）";
+      out->clear();
       return false;
     }
     ZipReadEntry e;
@@ -396,14 +450,22 @@ bool zipRead(const std::vector<uint8_t>& b, std::vector<ZipReadEntry>* out,
       std::string raw;
       if (!inflateRaw(b.data() + dataPos, (size_t)compSize, &raw)) {
         if (error) *error = "zip deflate 解压失败";
+        out->clear();
         return false;
       }
       e.data.assign(raw.begin(), raw.end());
     } else {
       if (error) *error = "zip 压缩方法不支持";
+      out->clear();
       return false;
     }
-    (void)rawSize;
+    // 实际解压量复核（声明值可撒谎，如 rawSize 写小、deflate 实际膨胀）。
+    if (e.data.size() > kMaxTotalRaw - totalRaw) {
+      if (error) *error = "zip 解压总量过大（超过 128MB）";
+      out->clear();
+      return false;
+    }
+    totalRaw += e.data.size();
     out->push_back(std::move(e));
     pos = dataPos + (size_t)compSize;
   }
@@ -614,12 +676,28 @@ std::vector<uint8_t> buildProBundle(
   if (proBytes.empty()) return {};
   std::string safe = title.empty() ? "Untitled" : title;
   for (auto& c : safe) if (c == '/' || c == '\\') c = '_';
+  // media/poster 名净化：只取 basename（去 ../、绝对路径与子目录），
+  // 防 zip 条目穿越到 Media/ 之外；净化后为空/./.. 则不打包该件。
+  auto safeLeaf = [](const std::string& name) {
+    size_t slash = name.find_last_of("/\\");
+    std::string leaf =
+        slash == std::string::npos ? name : name.substr(slash + 1);
+    for (auto& c : leaf)
+      if ((unsigned char)c < 0x20 || c == 0x7F) c = '_';
+    if (leaf == "." || leaf == "..") return std::string();
+    return leaf;
+  };
   std::vector<ZipEntry> entries;
   entries.push_back({"Media/", {}, true});
-  if (!mediaName.empty() && !mediaBytes.empty())
-    entries.push_back({"Media/" + mediaName, mediaBytes, false});
-  if (!posterName.empty() && !posterBytes.empty())
-    entries.push_back({"Media/" + posterName, posterBytes, false});
+  if (!mediaBytes.empty()) {
+    std::string leaf = safeLeaf(mediaName);
+    if (!leaf.empty()) entries.push_back({"Media/" + leaf, mediaBytes, false});
+  }
+  if (!posterBytes.empty()) {
+    std::string leaf = safeLeaf(posterName);
+    if (!leaf.empty())
+      entries.push_back({"Media/" + leaf, posterBytes, false});
+  }
   entries.push_back({"PDF/", {}, true});
   entries.push_back({safe + ".pro", proBytes, false});
   return zipStored(entries, true);

@@ -45,8 +45,11 @@ async function usageSummary(res) {
   }
 }
 function serveFile(req, res, name) {
-  const base = path.basename(decodeURIComponent(name || ''));
-  if (!base || base !== decodeURIComponent(name || '') ||
+  let decoded;
+  try { decoded = decodeURIComponent(name || ''); }
+  catch (e) { return json(res, 400, { ok: false, error: 'bad encoding' }); }
+  const base = path.basename(decoded);
+  if (!base || base !== decoded ||
       !/^[A-Za-z0-9._-]+$/.test(base)) return json(res, 400, { ok: false, error: 'bad name' });
   const f = path.join(filesDir, base);
   let st;

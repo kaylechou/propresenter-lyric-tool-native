@@ -9,9 +9,18 @@ std::string esc(const std::string& text) {
   for (char32_t cp : decodeUtf8(text)) {
     if (cp < 128 && cp != '\\' && cp != '{' && cp != '}') o += static_cast<char>(cp);
     else if (cp < 128) { o += '\\'; o += static_cast<char>(cp); }
-    else {
+    else if (cp < 0x10000) {
+      // RTF \uN 是 16 位有符号数：>=32768 写负数形式。
       long v = cp < 32768 ? (long)cp : (long)cp - 65536;
       o += "\\u" + std::to_string(v) + " ?";
+    } else {
+      // 星平面字符（emoji/扩展汉字等）：拆 UTF-16 代理对，逐个 \uN?；
+      // 直接写码点会超 16 位范围，ProPresenter 解析为乱码/丢字。
+      char32_t v = cp - 0x10000;
+      long hi = 0xD800 + (long)(v >> 10);
+      long lo = 0xDC00 + (long)(v & 0x3FF);
+      o += "\\u" + std::to_string(hi - 65536) + " ?";
+      o += "\\u" + std::to_string(lo - 65536) + " ?";
     }
   }
   return o;

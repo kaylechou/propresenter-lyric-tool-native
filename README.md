@@ -5,17 +5,17 @@ Qt 6 / C++17 原生桌面版，Windows + macOS，与 Electron 版功能对齐（
 
 > 主线说明：Qt 版为主要版本；此前 Electron/网页嵌入版仅作为功能补缺的对照参考仓库。软件显示名统一 Pro Pages tool，GitHub 仓库名 propresenter-lyric-tool-native 暂保留；待 Qt 版确定可用后仓库去掉 native、网页版仓库加「网页嵌入版」标识（改名时同步更新检查/反馈/Release 链接并核旧链接重定向，见 docs/DECISIONS.md A14）。
 
-**当前版本：1.2.0-beta.3（Qt 原生版验收版，pre-release，真机验收后定正式版）**
+**当前版本：1.2.0-beta.4（Qt 原生版验收版，pre-release，真机验收后定正式版）**
 
 ## 下载
 
-在 [Releases](../../releases) 下载 1.2.0-beta.3 产物（每个产物附同名 `.sha256` 校验文件；file.pluwen.com 第 9 分享为镜像，由用户手动上传，清单见 [docs/PLUWEN_UPLOAD_1.2.0-beta.3.md](docs/PLUWEN_UPLOAD_1.2.0-beta.3.md)，本版发布时 pluwen 尚未同步）：
+在 [Releases](../../releases) 下载 1.2.0-beta.4 产物（每个产物附同名 `.sha256` 校验文件；file.pluwen.com 第 9 分享为镜像，由用户手动上传，清单见 [docs/PLUWEN_UPLOAD_1.2.0-beta.4.md](docs/PLUWEN_UPLOAD_1.2.0-beta.4.md)，本版发布时 pluwen 尚未同步）：
 
-- Windows 安装版：`ProPagesTool-1.2.0-beta.3-windows-x64.exe`（NSIS，未签名，SmartScreen 点「更多信息」→「仍要运行」）
-- Windows 便携版：`ProPagesTool-1.2.0-beta.3-windows-x64.zip`（解压即用，exe 与同目录文件不要拆开；首次运行同样 SmartScreen 放行一次）
-- macOS：`ProPagesTool-1.2.0-beta.3-macos-universal.zip`（Intel / Apple Silicon 通用；未签名，拖到「应用程序」后右键打开，提示已损坏在终端执行 `xattr -cr "/Applications/Pro Pages tool.app"` 后再右键打开）
+- Windows 安装版：`ProPagesTool-1.2.0-beta.4-windows-x64.exe`（NSIS，未签名，SmartScreen 点「更多信息」→「仍要运行」）
+- Windows 便携版：`ProPagesTool-1.2.0-beta.4-windows-x64.zip`（解压即用，exe 与同目录文件不要拆开；首次运行同样 SmartScreen 放行一次）
+- macOS：`ProPagesTool-1.2.0-beta.4-macos-universal.zip`（Intel / Apple Silicon 通用；未签名，拖到「应用程序」后右键打开，提示已损坏在终端执行 `xattr -cr "/Applications/Pro Pages tool.app"` 后再右键打开）
 
-发版说明见 [docs/release-notes/RELEASE_NOTES_1.2.0-beta.3.md](docs/release-notes/RELEASE_NOTES_1.2.0-beta.3.md)（含未签名打开方式、已知未验证项与真机验收清单）。
+发版说明见 [docs/release-notes/RELEASE_NOTES_1.2.0-beta.4.md](docs/release-notes/RELEASE_NOTES_1.2.0-beta.4.md)（含未签名打开方式、已知未验证项与真机验收清单）。
 
 开发构建在 [Actions](../../actions) 的每次运行产物（artifact）里，保留 14 天。
 
@@ -42,7 +42,7 @@ Qt 6 / C++17 原生桌面版，Windows + macOS，与 Electron 版功能对齐（
 - **1.1.0**：五语回退链复刻 Electron（请求语→en→zh-CN→key）；液态玻璃真模糊（中央区底 QGraphicsBlurEffect 模糊+saturate，chrome 半透明层透出）；.pro 编排（Master/多编排+selected）与时间线（duration/触发点/loop/timecode）写出与导入。
 - **1.1.0**：PaddleOCR 模型随包离线识别（PP-OCRv4 ONNX 版）；云端 OCR 多家自设 API（教程提示/连接测试/真实状态与额度反馈，密钥受保护存储）；全工具 ❓ 悬浮教程提示（139 处，五语）；段落识别三层统一+繁体全表+Rap 多语言+后副歌/前缀修饰/x2；.proTheme 15 页详细示例；pdftoppm 随包、PDF 多栏/表格/旋转还原。
 - **1.1.1**：搜索相关性过滤（丢搜索引擎首页/词典/百科垃圾）+查询变体重试（你↔祢、简繁、引号精确）+相关候选自动抓正文入共识，每来源失败原因（域名/HTTP/超时/验证码/解析不出）界面与日志一致并给下一步；全长操作实时状态（阶段/进度/用时/速度/成功失败变色，OCR 后台线程）；菜单分组子菜单五语；中央共享歌库上传当前歌+同步状态（已同步/待上传/冲突，接口不支持原地更新/删除/版本如实标注）；字体页标签+色块+实时预览、样式主题卡片缩略图+选中预览、拆页分组+实时分页预览+字号单一来源。
-- **1.2.0-beta.3（验收版）**：beta.2 真机反馈修复（快捷方式图标独立 ProPagesTool.ico+删旧重建+广播刷新、装饰下拉弹出加宽、全局滚动条 20px、网络切换实时适应、歌词/设置缓存失效以当前为准）。Win/Mac/ProPresenter 真机待复验。
+- **1.2.0-beta.4（验收版）**：beta.2 真机反馈修复（快捷方式图标独立 ProPagesTool.ico+删旧重建+广播刷新、装饰下拉弹出加宽、全局滚动条 20px、网络切换实时适应、歌词/设置缓存失效以当前为准）。Win/Mac/ProPresenter 真机待复验。
 - **1.2.0-beta.2（验收版）**：真机反馈修复（图标 B、字体下拉滚动条、勾选框、手选颜色优先主题、下一句六位置、预览逐字逐句+描边阴影等字体项、备用线路超时/百度验证码、真机操作审计 23 类、.pro label 对齐样件）+P1 两项（空歌词导出拦截、OCR 子进程超时/取消）。Win/Mac/ProPresenter 真机待复验。
 - **1.2.0-beta.1（验收版）**：含未发布的 1.1.1 全部改动+app 层重构批1–4（P0 止血/界面结构对齐网页版 9 模块/贯通与真实状态/细节全覆盖）+拼音成组联动（逐字锚点、字号间隙等比、展开以适应文本、整块入画布）+❓ 覆盖补测（注册 292、314 控件 301 装 13 豁免）。对照表 122 项：完整 56、部分 9、缺失 1（.pro6 砍掉）、已写未真机验 56；Win/Mac/ProPresenter/PowerPoint 真机待验收。
 - **导出**：`.txt`（段落名行）、`.pro`（ProPresenter 21.4.2 口径，含编排/时间线）、`.pptx`（真实 OOXML）、`.proTheme`（各页分别文件）。
@@ -50,7 +50,7 @@ Qt 6 / C++17 原生桌面版，Windows + macOS，与 Electron 版功能对齐（
 
 使用说明五语：[简体中文](USER_GUIDE.md) · [繁體中文](USER_GUIDE.zh-TW.md) · [English](USER_GUIDE.en.md) · [日本語](USER_GUIDE.ja.md) · [한국어](USER_GUIDE.ko.md)。
 版本历史见 [CHANGELOG.md](CHANGELOG.md)；用户决策清单见 [docs/DECISIONS.md](docs/DECISIONS.md)；
-真机验证包见 [docs/VERIFY_PACKAGE.md](docs/VERIFY_PACKAGE.md)；发版说明见 [docs/release-notes/RELEASE_NOTES_1.2.0-beta.3.md](docs/release-notes/RELEASE_NOTES_1.2.0-beta.3.md)。
+真机验证包见 [docs/VERIFY_PACKAGE.md](docs/VERIFY_PACKAGE.md)；发版说明见 [docs/release-notes/RELEASE_NOTES_1.2.0-beta.4.md](docs/release-notes/RELEASE_NOTES_1.2.0-beta.4.md)。
 
 ## 构建
 
@@ -68,7 +68,7 @@ ctest --test-dir build --output-on-failure
 
 - `core/` 纯 C++17 业务库（零 Qt 依赖，可独立单测，为将来 Flutter FFI 共用）
 - `app/` Qt6 Widgets 界面（9 模块）
-- `tests/` 模块测试套件（`tests/CMakeLists.txt` 注册 21 个 `add_test`；发版前全量 ctest 21/21（2026-12-16 本机实跑）；ctest 标签按模块，补丁只跑相关套件）
+- `tests/` 模块测试套件（`tests/CMakeLists.txt` 注册 41 个 `add_test`；发版前全量 ctest 41/41（1.2.0-beta.4 本机实跑）；ctest 标签按模块，补丁只跑相关套件）
 - `tools/` 导出回验与数据生成脚本
 - `samples/` 真机验证样件与清单
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) 模块架构/补丁机制；[docs/RELEASE_CHECKLIST.md](docs/RELEASE_CHECKLIST.md) 发版清单

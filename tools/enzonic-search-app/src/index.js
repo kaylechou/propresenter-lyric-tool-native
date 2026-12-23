@@ -67,7 +67,14 @@ async function checkEngine(name,url){
 }
 app.get('/',c=>c.json({ok:true}));
 app.get('/health',c=>c.json({ok:true}));
-app.get('/egress',async c=>{const r=await fetch('https://api.ipify.org?format=json');return c.json(await r.json());});
+app.get('/egress',async c=>{
+  try{
+    const r=await fetch('https://api.ipify.org?format=json',
+      {signal:AbortSignal.timeout(10000)});
+    if(!r.ok)throw new Error('egress http '+r.status);
+    return c.json(await r.json());
+  }catch(e){return c.json({ok:false,error:String(e)},502);}
+});
 app.get('/search-check',async c=>{
   const q=encodeURIComponent(c.req.query('q')||'如鹿切慕溪水 歌词');
   const engines=[['bing',`https://www.bing.com/search?q=${q}&count=10`],['google',`https://www.google.com/search?q=${q}&num=10&hl=zh-CN`],['ddg',`https://html.duckduckgo.com/html/?q=${q}`],['baidu',`https://www.baidu.com/s?wd=${q}`]];

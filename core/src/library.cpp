@@ -1,6 +1,7 @@
 #include "lyriccore/library.hpp"
 #include "lyriccore/utf8.hpp"
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -115,15 +116,19 @@ std::string base36(unsigned long long n) {
 }
 // Electron 形态 id："cat"/"song" + Date.now().toString(36) + 随机 6 位 36 进制。
 std::string defaultId(const std::string& prefix) {
-  static std::mt19937_64 rng(
+  // thread_local rng：mt19937_64 非线程安全，共享静态实例并发调用是
+  // 数据竞争；每线程独立播种。counter 用 atomic 保跨线程唯一性增量。
+  thread_local std::mt19937_64 rng(
       std::random_device{}() ^
       static_cast<unsigned long long>(
           std::chrono::steady_clock::now().time_since_epoch().count()));
-  static unsigned long long counter = 0;
+  static std::atomic<unsigned long long> counter{0};
   auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(
                 std::chrono::system_clock::now().time_since_epoch())
                 .count();
-  unsigned long long r = rng() + (++counter) * 2654435761ull;
+  unsigned long long r =
+      rng() + counter.fetch_add(1, std::memory_order_relaxed) *
+                  2654435761ull;
   std::string rand6 = base36(r % 2176782336ull);  // 36^6
   if (rand6.size() < 6) rand6 = std::string(6 - rand6.size(), '0') + rand6;
   return prefix + base36(static_cast<unsigned long long>(ms)) + rand6;

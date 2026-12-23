@@ -1,21 +1,43 @@
 #include "lyriccore/utf8.hpp"
 namespace lyriccore {
+// 严格 UTF-8 校验（RFC 3629）：续字节须为 0x80..0xBF；拒绝过长编码
+// （C0/C1、E0 后 <A0、F0 后 <90）、UTF-16 代理区（ED 后 >9F）、
+// 超 U+10FFFF（F4 后 >8F、F5..FF）与截断序列。非法处逐字节输出
+// U+FFFD 并前进 1 字节（后续合法字节仍可恢复解析），永不崩溃。
+// 合法输入与旧版逐码点一致。
 std::vector<char32_t> decodeUtf8(const std::string& s) {
   std::vector<char32_t> out;
+  auto byteAt = [&](size_t i) {
+    return static_cast<unsigned char>(s[i]);
+  };
+  auto isCont = [&](size_t i) {
+    return i < s.size() && (byteAt(i) & 0xC0) == 0x80;
+  };
   for (size_t i = 0; i < s.size();) {
-    unsigned char c = static_cast<unsigned char>(s[i]);
+    unsigned char c = byteAt(i);
     if (c < 0x80) { out.push_back(c); i += 1; }
-    else if ((c & 0xE0) == 0xC0 && i + 1 < s.size()) {
-      out.push_back(((c & 0x1F) << 6) | (s[i+1] & 0x3F)); i += 2;
-    } else if ((c & 0xF0) == 0xE0 && i + 2 < s.size()) {
-      out.push_back(((c & 0x0F) << 12) | ((s[i+1] & 0x3F) << 6) | (s[i+2] & 0x3F)); i += 3;
-    } else if ((c & 0xF8) == 0xF0 && i + 3 < s.size()) {
-      out.push_back(((c & 0x07) << 18) | ((s[i+1] & 0x3F) << 12) | ((s[i+2] & 0x3F) << 6) | (s[i+3] & 0x3F)); i += 4;
-    } else { out.push_back(0xFFFD); i += 1; }  // invalid byte -> replacement, never crash
+    else if (c >= 0xC2 && c <= 0xDF && isCont(i + 1)) {
+      out.push_back(((c & 0x1F) << 6) | (byteAt(i + 1) & 0x3F)); i += 2;
+    } else if (c >= 0xE0 && c <= 0xEF && isCont(i + 1) && isCont(i + 2) &&
+               !(c == 0xE0 && byteAt(i + 1) < 0xA0) &&   // 过长
+               !(c == 0xED && byteAt(i + 1) > 0x9F)) {   // 代理区
+      out.push_back(((c & 0x0F) << 12) | ((byteAt(i + 1) & 0x3F) << 6) |
+                    (byteAt(i + 2) & 0x3F));
+      i += 3;
+    } else if (c >= 0xF0 && c <= 0xF4 && isCont(i + 1) && isCont(i + 2) &&
+               isCont(i + 3) &&
+               !(c == 0xF0 && byteAt(i + 1) < 0x90) &&   // 过长
+               !(c == 0xF4 && byteAt(i + 1) > 0x8F)) {   // > U+10FFFF
+      out.push_back(((c & 0x07) << 18) | ((byteAt(i + 1) & 0x3F) << 12) |
+                    ((byteAt(i + 2) & 0x3F) << 6) | (byteAt(i + 3) & 0x3F));
+      i += 4;
+    } else { out.push_back(0xFFFD); i += 1; }
   }
   return out;
 }
 std::string encodeUtf8(char32_t cp) {
+  // 代理区/超界码点不是合法 Unicode 标量：写 U+FFFD，不产出非法 UTF-8。
+  if ((cp >= 0xD800 && cp <= 0xDFFF) || cp > 0x10FFFF) cp = 0xFFFD;
   std::string o;
   if (cp < 0x80) o += static_cast<char>(cp);
   else if (cp < 0x800) { o += char(0xC0 | (cp >> 6)); o += char(0x80 | (cp & 0x3F)); }

@@ -1,5 +1,13 @@
 # CHANGELOG
 
+## 1.2.0-beta.4（2026-12-23，验收版 pre-release；图标修复+深度审计20项）
+- [审计/批A高4] pbDecode/zipRead减法判界防溢出、zip条目≤1024总解压≤128MB、rtfParas from_chars无异常、readFileBytes上限文本32/包128MB、inflate stored块64MB上限、probundle媒体名净化、百度凭证POST body、云OCR强制https(localhost放行)、腾讯host动态解析；新增batch_a_hardening_tests负向边界（41套）。
+- [审计/批B中8] secret_store DPAPI entropy(dpapi2,旧dpapi1/obf1可读)/Keychain accessible+CF判空/失败不静默降级；备用更新/反馈/ocrPackBaseUrl强制https；OCR 29包钉版SHA-256强校验（tessdata_fast commit 8741641逐包实算）；更新包流式落盘增量SHA-256。
+- [审计/批C低8+许可] crc32 constexpr、thread_local rng/atomic counter、RTF代理对、严格UTF-8、Actions钉SHA、package-lock+egress超时、extractall filter/eval vm沙箱、mirror坏编码400、README 41套；新增专有LICENSE+THIRD_PARTY_NOTICES.md。5项架构优化排beta.5。
+- [版本] LYRICTOOL_DISPLAY_VERSION 1.2.0-beta.4，产物ProPagesTool-1.2.0-beta.4-*，pre-release。
+- [未验] Win图标/DPAPI、Mac Keychain/真机、ProPresenter/PowerPoint、真实网络/云OCR、ja/ko母语。
+- [app/快捷方式图标] beta.3 真机桌面仍淡粉发白旧 LOGO 图。实证随包 ProPagesTool.ico 与仓库 app/icons/app.ico 逐字节一致（sha256 74f74a63…，16/32/48/64/128 DIB+256 PNG 六条目），beta.3 便携包 exe 内含 256 PNG 条目，源图方案 B 不透明均色 RGB 111,205,213、48px 均色 113,206,214，透明抠图未伤主体；旧 LOGO 图均色 208,211,236 与真机淡粉一致，即桌面仍是旧快捷方式而非方案 B 发白。根源：管理员安装 SetShellVarContext all 时 $DESKTOP/$SMPROGRAMS 指向公共桌面/开始菜单，用户桌面旧 .lnk（图标指向 exe、命中旧缓存）未被 beta.3 删除，同名遮蔽新快捷方式。修：公共桌面（$%PUBLIC%\Desktop）与当前用户桌面/开始菜单（User Shell Folders 注册表，含 OneDrive 重定向）两处都先删旧 .lnk 再以显式 ProPagesTool.ico 重建，卸载同步两处删；CMake 转义经 cmake -P 解析核对与 beta.3 同口径。Win 真机待 beta.4 复验；当前机器可先删桌面旧快捷方式，公共桌面新图标即显现。
+
 ## 1.2.0-beta.3（2026-12-22，验收版 pre-release；beta.2 真机反馈修复）
 - [app/网络切换] beta.2 真机：软件打开时开/关 VPN 不能实时适应。根源：各 QNetworkAccessManager 长驻连接池复用旧线路 keep-alive、从未启用系统代理配置（系统代理型 VPN 对工具不可见）、无网络变化监听。修：新增 NetworkWatch——启动启用系统代理跟随、接口地址+系统代理结果+QNetworkInformation 指纹 1.5s 轮询（防抖 700ms）、每次发请求前同步核对指纹即时刷新、变化时全部已注册 NAM（搜索/翻译/更新/同步/网络测试）clearConnectionCache/clearAccessCache 并递增网络代号、状态栏明示已切换选线；在途搜索/抓正文/翻译失败且代号已变时同腿重试一次，不沿用旧网络失败。新增 network_watch_tests（假服务端在途断连+模拟切换重试成功）。Win 真机开/关 VPN 待 beta.3 复验。
 - [app/缓存失效] 歌词/设置任何变动以当前设置为准：预览渲染缓存 key 补全主题全字段（描边/阴影/渐变/行距等）、阴影角度/半径/不透明度、段落格式、逐字阴影/渐变角/行距、背景图版本、DPR，此前改这些设置可能贴旧图；搜索每次开搜/继续前重读备用/中央基址与 Musixmatch 密钥（改设置不用重启，测试注入优先）；切到拆页/预览等模块前脏输入先保鲜重跑管线，不看旧分页；字体列表缓存 60 秒过期重枚举（新装字体不用重启）。导出保鲜（改词未重跑先重跑、失败不写旧分页）与翻译配置每次现读经核无旧缓存。

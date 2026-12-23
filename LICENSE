@@ -1,0 +1,61 @@
+Pro Pages tool（转歌词工具）专有软件许可
+
+Copyright (c) 2026 J·Kayle Chou. All rights reserved.
+版权所有 (c) 2026 J·Kayle Chou。保留所有权利。
+
+本许可适用于 Pro Pages tool 软件本身，包括本仓库中的源代码、官方发布的
+二进制安装包/压缩包、随包文档与界面资源（下称「本软件」）。本软件中包含
+的第三方组件（见 THIRD_PARTY_NOTICES.md）仍受其各自许可证约束，本许可
+不限制、不替代你依那些许可证享有的权利。
+
+一、免费使用与原样分发
+
+1. 你可以免费下载、安装和使用本软件（个人、教会及团体敬拜等用途均可），
+   无需付费、无需注册。
+2. 你可以免费复制和再分发官方发布的原样软件包，前提是：软件包完整未改
+   动（包括本 LICENSE 与 THIRD_PARTY_NOTICES.md 及随包第三方许可证文件），
+   且不以出售本软件或收取许可费的方式分发。
+
+二、保留的权利（未经作者书面许可，不得从事下列行为）
+
+1. 修改本软件源代码后分发修改版，或分发基于本软件源代码的衍生作品
+   （为自己使用而作的本地修改不受此限，但修改版不得对外分发）。
+2. 删除、遮盖或更改本软件中的版权声明、许可证文件与第三方声明。
+3. 以本软件或其修改版冒充官方发布，或使用作者名称、Pro Pages tool 名称
+   与标识为修改版背书。本许可不授予任何商标权。
+4. 对官方二进制包进行反编译、逆向工程以制作替代或衍生产品；法律明文
+   允许的互操作性等情形除外。
+
+三、用户内容
+
+你使用本软件处理的歌词、图片等内容的权利归其原权利人所有；本许可不
+授予任何第三方作品（包括诗歌歌词）的权利，使用者应自行确认其使用已
+获授权。
+
+四、无担保
+
+本软件按「现状」提供，不附带任何明示或默示担保，包括适销性、特定用
+途适用性与不侵权的担保。在法律允许的最大范围内，作者不对使用或无法
+使用本软件造成的任何直接或间接损失负责。重要文件请自行备份。
+
+五、终止
+
+违反本许可任一条款时，你依本许可获得的权利自动终止；终止后应停止分
+发并删除所持有的违规副本。第三方组件依其各自许可证享有的权利不受本
+条影响。
+
+---
+
+English summary (the Chinese text above prevails in case of conflict):
+
+Pro Pages tool is proprietary software. Copyright (c) 2026 J·Kayle Chou.
+All rights reserved. You may use the software free of charge and
+redistribute the official, unmodified packages free of charge, provided
+this LICENSE, THIRD_PARTY_NOTICES.md and the bundled third-party license
+files are kept intact. Without the author's written permission you may
+not distribute modified versions or derivative works based on the source
+code, remove copyright or license notices, pass off modified builds as
+official releases, or use the author's name or the Pro Pages tool name
+and marks to endorse derivatives. Third-party components remain under
+their own licenses (see THIRD_PARTY_NOTICES.md). The software is
+provided "as is", without warranty of any kind.

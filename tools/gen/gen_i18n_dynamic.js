@@ -10,6 +10,32 @@
 'use strict';
 const fs = require('fs');
 const path = require('path');
+const vm = require('vm');
+// 基线片段（数据表字面量/原函数）一律在 vm 沙箱里跑，不用 eval/new Function：
+// 沙箱无 require/process/module 等宿主对象，codeGeneration 禁止片段内再
+// eval/Function；进出沙箱的只有 JSON 字符串（原始类型，无宿主对象引用，
+// 堵 constructor 逃逸），且带超时。片段仍是本仓库基线代码，此为纵深防御。
+function runSandboxed(code, vars) {
+  const ctx = vm.createContext(Object.create(null),
+    { codeGeneration: { strings: false, wasm: false } });
+  for (const [k, v] of Object.entries(vars || {})) {
+    if (typeof v !== 'string') throw new Error('sandbox var must be string: ' + k);
+    ctx[k] = v;
+  }
+  const out = vm.runInContext(code, ctx, { timeout: 5000 });
+  if (typeof out !== 'string') throw new Error('sandbox must return JSON string');
+  return JSON.parse(out);
+}
+// 原函数（fixb2Translate/trilnagTranslate*）沙箱版：表与参数以 JSON
+// 字符串进、结果 JSON 字符串出，调用签名与原函数一致。
+function sandboxedFn(tableName, table, fnSrc, fnName) {
+  const tableJson = JSON.stringify(table);
+  return (...args) => runSandboxed(
+    'var ' + tableName + ' = JSON.parse(__table);\n' + fnSrc +
+    '\nJSON.stringify(' + fnName + '(...JSON.parse(__args)));',
+    { __table: tableJson, __args: JSON.stringify(args) });
+}
+
 const qtDir = path.resolve(__dirname, '..', '..');
 const base = path.resolve(qtDir, '..');
 const html = fs.readFileSync(
@@ -17,9 +43,9 @@ const html = fs.readFileSync(
 const lines = html.split('\n');
 const LANGS = ['zh-CN', 'zh-TW', 'en', 'ja', 'ko'];
 
-// ---- 提取工具：按行号定位 var 声明，括号配平取完整字面量后 eval --------
+// ---- 提取工具：按行号定位 var 声明，括号配平取完整字面量后沙箱求值 ----
 // （行号为 2026-12-16 基线实测；提取后有条数断言，基线漂移会直接报错。）
-function evalVar(name, startLine) {
+function extractVar(name, startLine) {
   let depth = 0, started = false, src = '';
   for (let i = startLine - 1; i < lines.length; i++) {
     src += lines[i] + '\n';
@@ -36,8 +62,7 @@ function evalVar(name, startLine) {
     }
     if (started && depth <= 0) break;
   }
-  const fn = new Function(src + '\nreturn ' + name + ';');
-  return fn();
+  return runSandboxed(src + '\nJSON.stringify(' + name + ');');
 }
 function assertEq(actual, expected, what) {
   if (actual !== expected)
@@ -45,24 +70,28 @@ function assertEq(actual, expected, what) {
 }
 
 // ---- 1. FIXB2_TABLE 初表 296 + TITLEPAGE push 9 -------------------------
-let FIXB2_TABLE;
-eval(lines[24724].replace(/^var FIXB2_TABLE =/, 'FIXB2_TABLE ='));
+let FIXB2_TABLE = runSandboxed(
+  lines[24724] + '\nJSON.stringify(FIXB2_TABLE);');
 assertEq(FIXB2_TABLE.length, 296, 'FIXB2 initial');
-eval(lines.slice(24841, 24852).join('\n'));  // FIXB2_TABLE.push(9 条)
+FIXB2_TABLE = runSandboxed(
+  'var FIXB2_TABLE = JSON.parse(__table);\n' +
+  lines.slice(24841, 24852).join('\n') +  // FIXB2_TABLE.push(9 条)
+  '\nJSON.stringify(FIXB2_TABLE);',
+  { __table: JSON.stringify(FIXB2_TABLE) });
 assertEq(FIXB2_TABLE.length, 305, 'FIXB2 runtime');
 // Electron 原匹配/渲染函数（L24726-24756），生成测试期望值用
-const fixb2Translate = new Function('FIXB2_TABLE',
-  lines.slice(24725, 24756).join('\n') + '\nreturn fixb2Translate;')(FIXB2_TABLE);
+const fixb2Translate = sandboxedFn('FIXB2_TABLE', FIXB2_TABLE,
+  lines.slice(24725, 24756).join('\n'), 'fixb2Translate');
 
 // ---- 2. TRILANG_TOASTS 24 + TRILANG_LIVEPROG 7 --------------------------
-const TRILANG_TOASTS = evalVar('TRILANG_TOASTS', 24235);
-const TRILANG_LIVEPROG = evalVar('TRILANG_LIVEPROG', 24275);
+const TRILANG_TOASTS = extractVar('TRILANG_TOASTS', 24235);
+const TRILANG_LIVEPROG = extractVar('TRILANG_LIVEPROG', 24275);
 assertEq(TRILANG_TOASTS.length, 24, 'TRILANG_TOASTS');
 assertEq(TRILANG_LIVEPROG.length, 7, 'TRILANG_LIVEPROG');
-const trilnagTranslateToast = new Function('TRILANG_TOASTS',
-  lines.slice(24260, 24274).join('\n') + '\nreturn trilnagTranslateToast;')(TRILANG_TOASTS);
-const trilnagTranslateLive = new Function('TRILANG_LIVEPROG',
-  lines.slice(24283, 24298).join('\n') + '\nreturn trilnagTranslateLive;')(TRILANG_LIVEPROG);
+const trilnagTranslateToast = sandboxedFn('TRILANG_TOASTS', TRILANG_TOASTS,
+  lines.slice(24260, 24274).join('\n'), 'trilnagTranslateToast');
+const trilnagTranslateLive = sandboxedFn('TRILANG_LIVEPROG', TRILANG_LIVEPROG,
+  lines.slice(24283, 24298).join('\n'), 'trilnagTranslateLive');
 
 // TRILANG 条目转统一段格式：s=[a] 或 [a,b]，译文按 {X} 切两段，
 // suffixMatch=true（前缀+后缀，变量为中间整体，语义见 i18n_dynamic.hpp）。
@@ -84,13 +113,13 @@ function trilangToPattern(p) {
 
 // ---- 3. 运行时 UI_STRINGS 池 ---------------------------------------------
 const pools = {
-  UI_STRINGS: evalVar('UI_STRINGS', 18452),
-  TRILANG_STRINGS: evalVar('TRILANG_STRINGS', 23554),
-  TRILANG_GUIDE: evalVar('TRILANG_GUIDE', 23772),
-  TRILANG_EXTRA: evalVar('TRILANG_EXTRA', 23892),
-  TRILANG_PLACEHOLDERS: evalVar('TRILANG_PLACEHOLDERS', 23901),
-  TITLEPAGE_STRINGS: evalVar('TITLEPAGE_STRINGS', 24821),
-  NETPOLL_DICT: evalVar('NETPOLL_DICT', 27420),
+  UI_STRINGS: extractVar('UI_STRINGS', 18452),
+  TRILANG_STRINGS: extractVar('TRILANG_STRINGS', 23554),
+  TRILANG_GUIDE: extractVar('TRILANG_GUIDE', 23772),
+  TRILANG_EXTRA: extractVar('TRILANG_EXTRA', 23892),
+  TRILANG_PLACEHOLDERS: extractVar('TRILANG_PLACEHOLDERS', 23901),
+  TITLEPAGE_STRINGS: extractVar('TITLEPAGE_STRINGS', 24821),
+  NETPOLL_DICT: extractVar('NETPOLL_DICT', 27420),
 };
 assertEq(Object.keys(pools.UI_STRINGS).length, 845, 'UI_STRINGS');
 assertEq(Object.keys(pools.TRILANG_STRINGS).length, 215, 'TRILANG_STRINGS');
