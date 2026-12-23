@@ -602,7 +602,7 @@ CHECK(win.findChild<QListWidget*>("themeList") != nullptr);
     const QString stored =
         st.value(QStringLiteral("tqQtTranslateApiKey")).toString();
     CHECK(stored != dummyKey && !stored.contains(dummyKey));
-    CHECK(stored.startsWith(QStringLiteral("dpapi1:")) ||
+    CHECK(stored.startsWith(QStringLiteral("dpapi2:")) ||
           stored.startsWith(QStringLiteral("keychain1:")) ||
           stored.startsWith(QStringLiteral("obf1:")));
   }

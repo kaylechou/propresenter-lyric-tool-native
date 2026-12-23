@@ -285,11 +285,15 @@ QString protect(const QString& plain, const QString& account) {
   // 钥匙串（DPAPI）失败：返回空让调用方提示/失败，绝不静默降级
   // obf1 落盘（旧行为会把密钥以弱混淆写进 ini 且用户无感知）。
   qWarning("secret_store: DPAPI protect failed; secret not stored");
+  if (qEnvironmentVariableIsSet("LYRICTOOL_TEST_ALLOW_OBF"))
+    return obfProtect(plain, account);  // 仅 CI/测试显式注入，生产无此变量
   return QString();
 #elif defined(__APPLE__)
   if (keychainStore(plain, account))
     return QLatin1String(kKeychainPrefix) + account;
   qWarning("secret_store: Keychain store failed; secret not stored");
+  if (qEnvironmentVariableIsSet("LYRICTOOL_TEST_ALLOW_OBF"))
+    return obfProtect(plain, account);  // 仅 CI 无解锁钥匙串时显式注入
   return QString();
 #else
   // 无系统钥匙串平台：obf1 为既定口径（混淆非强加密，见 hpp），

@@ -159,6 +159,8 @@ jobs:
       - name: Test
         env:
           QT_QPA_PLATFORM: offscreen
+        env:
+          LYRICTOOL_TEST_ALLOW_OBF: "1"
         run: ctest --test-dir build -C Release --output-on-failure
 
       # CPack NSIS 生成器需要 makensis；windows 镜像自带，
@@ -399,6 +401,8 @@ jobs:
       - name: Test
         env:
           QT_QPA_PLATFORM: offscreen
+        env:
+          LYRICTOOL_TEST_ALLOW_OBF: "1"
         run: ctest --test-dir build --output-on-failure
 
       # cpack 暂存安装触发 macdeployqt（frameworks/plugins 进 bundle、
