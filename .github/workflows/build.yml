@@ -159,7 +159,6 @@ jobs:
       - name: Test
         env:
           QT_QPA_PLATFORM: offscreen
-        env:
           LYRICTOOL_TEST_ALLOW_OBF: "1"
         run: ctest --test-dir build -C Release --output-on-failure
 
@@ -401,7 +400,6 @@ jobs:
       - name: Test
         env:
           QT_QPA_PLATFORM: offscreen
-        env:
           LYRICTOOL_TEST_ALLOW_OBF: "1"
         run: ctest --test-dir build --output-on-failure
 
