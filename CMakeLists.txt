@@ -2,7 +2,10 @@ cmake_minimum_required(VERSION 3.21)
 project(ProPagesTool VERSION 1.2.0 LANGUAGES CXX)
 # 验收版显示版本（pre-release）：project VERSION 须为纯数字供 Mac bundle/
 # 资源版本用；产物名/CPack/界面显示/更新检查用带 -beta 后缀的显示版本。
-set(LYRICTOOL_DISPLAY_VERSION "1.2.0-beta.4")
+set(LYRICTOOL_DISPLAY_VERSION "1.2.0-beta.5")
+# N1: 测试专用 obf 降级编译开关，默认 OFF；生产包绝不定义该宏
+# （CI 测试构建开、打包前重配关，见 build.yml）。
+option(LYRICTOOL_TEST_ALLOW_OBF "Allow obf secret fallback in test builds only" OFF)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_AUTOMOC ON)

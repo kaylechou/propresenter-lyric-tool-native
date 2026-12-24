@@ -13,6 +13,7 @@
 // 公开 Issue。基址可配置：env LYRICTOOL_FEEDBACK_BASE / QSettings
 // tqQtFeedbackBase，填 off 只走 Issues。
 #include "mainwindow_internal.hpp"
+#include "secure_base.hpp"
 #include <QComboBox>
 #include <QDesktopServices>
 #include <QHostAddress>
@@ -34,7 +35,7 @@
 #include <memory>
 
 #ifndef LYRICTOOL_VERSION
-#define LYRICTOOL_VERSION "1.2.0-beta.4"  // 无 CMake 注入时的 fallback
+#define LYRICTOOL_VERSION "1.2.0-beta.5"  // 无 CMake 注入时的 fallback
 #endif
 
 namespace {
@@ -53,24 +54,7 @@ constexpr int kUpdateTimeoutMs = 15000;  // 同 translate_client 机翻口径
 // 更新响应决定下载地址，明文 http 可被中间人篡改/窃听）；仅
 // localhost/回环放行 http（本机测试假服务端）。带 userinfo/query/
 // fragment 的基址一律拒绝（拼接路径会变形、userinfo 易藏凭据）。
-bool isLocalHostName(const QString& host) {
-  const QString h = host.trimmed().toLower();
-  if (h == QStringLiteral("localhost") ||
-      h.endsWith(QStringLiteral(".localhost")))
-    return true;
-  const QHostAddress addr(h);
-  return !addr.isNull() && addr.isLoopback();
-}
-bool isSecureOrLocalBase(const QString& base) {
-  const QUrl url(base.trimmed());
-  if (!url.isValid() || url.host().isEmpty() ||
-      !url.userName().isEmpty() || !url.password().isEmpty() ||
-      url.hasQuery() || url.hasFragment())
-    return false;
-  if (url.scheme() == QStringLiteral("https")) return true;
-  return url.scheme() == QStringLiteral("http") &&
-         isLocalHostName(url.host());
-}
+using securebase::isSecureOrLocalBase;
 // 备用基址被拒的提示须活到检查结算（状态栏会被进度帧覆盖）：
 // 单次检查在途（updateInFlight_ 防重入）、UI 线程，文件级暂存安全。
 QString g_updateBackupRejectedNote;

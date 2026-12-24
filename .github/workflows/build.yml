@@ -151,7 +151,7 @@ jobs:
         run: >
           cmake -S . -B build -G "Visual Studio 17 2022" -A x64
           -DCMAKE_BUILD_TYPE=Release
-          -DLYRICTOOL_DEPLOY_QT=ON
+          -DLYRICTOOL_DEPLOY_QT=ON -DLYRICTOOL_TEST_ALLOW_OBF=ON
 
       - name: Build
         run: cmake --build build --config Release --parallel
@@ -159,7 +159,6 @@ jobs:
       - name: Test
         env:
           QT_QPA_PLATFORM: offscreen
-          LYRICTOOL_TEST_ALLOW_OBF: "1"
         run: ctest --test-dir build -C Release --output-on-failure
 
       # CPack NSIS 生成器需要 makensis；windows 镜像自带，
@@ -175,6 +174,12 @@ jobs:
       # cpack 暂存安装会触发 install(CODE) 里的 windeployqt
       # （Qt DLL + platforms 插件 + VC 运行库拷进包，见 app/CMakeLists.txt）。
       # NSIS 与 ZIP 共用同一份 install 白名单，内容一致，只差外壳。
+      # N1：打包前重配生产版（关测试 obf 宏）并重编，生产包无降级代码
+      - name: Reconfigure production (no test fallback)
+        run: |
+          cmake -S . -B build -DLYRICTOOL_TEST_ALLOW_OBF=OFF
+          cmake --build build --config Release --parallel
+
       - name: Package (NSIS installer + portable zip)
         run: cpack --config build/CPackConfig.cmake -C Release -G "NSIS;ZIP" -B dist --verbose
 
@@ -392,7 +397,7 @@ jobs:
         run: >
           cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
           -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64"
-          -DLYRICTOOL_DEPLOY_QT=ON
+          -DLYRICTOOL_DEPLOY_QT=ON -DLYRICTOOL_TEST_ALLOW_OBF=ON
 
       - name: Build
         run: cmake --build build --parallel
@@ -400,7 +405,6 @@ jobs:
       - name: Test
         env:
           QT_QPA_PLATFORM: offscreen
-          LYRICTOOL_TEST_ALLOW_OBF: "1"
         run: ctest --test-dir build --output-on-failure
 
       # cpack 暂存安装触发 macdeployqt（frameworks/plugins 进 bundle、
@@ -410,6 +414,11 @@ jobs:
       # ZIP 必须保留 framework 内的软链接（Versions/Current 等），
       # 下一步校验软链接条目数；若 CPack zip 跟随链接复制导致校验失败，
       # 改用 ditto 手工打包（命令见 PACKAGING.md「软链接」一节），不要放宽校验。
+      - name: Reconfigure production (no test fallback)
+        run: |
+          cmake -S . -B build -DLYRICTOOL_TEST_ALLOW_OBF=OFF
+          cmake --build build --parallel
+
       - name: Package (.app zip)
         run: cpack --config build/CPackConfig.cmake -G ZIP -B dist --verbose
 

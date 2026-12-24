@@ -10,7 +10,7 @@ qt_add_library(mainwindow STATIC
   mainwindow_shell.cpp mainwindow_services030.cpp mainwindow_040.cpp preview_canvas.cpp preview_canvas.hpp
   i18n_bind.cpp i18n_bind.hpp translate_client.cpp translate_client.hpp
   search_client.cpp search_client.hpp network_watch.cpp network_watch.hpp
-  help_tip.cpp help_tip.hpp secret_store.cpp secret_store.hpp
+  help_tip.cpp help_tip.hpp secret_store.cpp secret_store.hpp secure_base.hpp
   ui_style.cpp ui_style.hpp)
 # 勾选对勾/单选圆点图（QSS indicator image，:/ui/...）
 qt_add_resources(mainwindow "ui_icons" PREFIX "/ui" BASE "icons"
@@ -28,6 +28,10 @@ endif()
 # （更新检查/反馈页脚共用；代码内有 fallback，见 mainwindow_services.cpp）。
 target_compile_definitions(mainwindow PUBLIC
   LYRICTOOL_VERSION="${LYRICTOOL_DISPLAY_VERSION}")
+if(LYRICTOOL_TEST_ALLOW_OBF)
+  target_compile_definitions(mainwindow PRIVATE LYRICTOOL_TEST_ALLOW_OBF=1)
+endif()
+# N3 共享头随库源列出（IDE/依赖可见）
 target_include_directories(mainwindow PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 qt_add_executable(ProPagesTool main.cpp)
 target_link_libraries(ProPagesTool PRIVATE mainwindow)

@@ -447,6 +447,33 @@ int main() {
     CHECK(hasHeader(proxied, "Host", "proxy.example.com:8443"));
   }
 
+  // ---- N4：probundle title 控制字符净化 ----
+  {
+    std::string title = std::string("歌\r\n名\x01\x7f/../x");
+    auto bundle = buildProBundle(title, {1,2,3}, "", {}, "", {});
+    std::string raw(bundle.begin(), bundle.end());
+    // zip 二进制头本身含控制字节，只核条目名已净化
+    CHECK_CONTAINS(raw, "歌__名___.._x.pro");
+    auto dotdot = buildProBundle("..", {1}, "", {}, "", {});
+    std::string raw2(dotdot.begin(), dotdot.end());
+    CHECK_CONTAINS(raw2, "Untitled.pro");
+  }
+  // ---- N5：腾讯响应形状不对显式报错，不当空文本 ----
+  {
+    CloudOcrConfig c; c.provider = "tencent";
+    CloudHttpResponse r; r.status = 200; r.body = "{\"foo\":1}";
+    auto st = parseCloudOcrResponse(c, r);
+    CHECK(!st.ok);
+    CHECK(st.state == CloudOcrState::UnknownError);
+    CHECK_CONTAINS(st.messageZh, "无法解析");
+    r.body = "{\"Response\":{\"TextDetections\":[]}}";
+    auto st2 = parseCloudOcrResponse(c, r);
+    CHECK(st2.state == CloudOcrState::EmptyText);
+    r.body = "{\"Response\":{\"TextDetections\":[{\"DetectedText\":\"你好\"}]}}";
+    auto st3 = parseCloudOcrResponse(c, r);
+    CHECK(st3.ok); CHECK_CONTAINS(st3.text, "你好");
+  }
+
   if (failures == 0)
     std::printf("test_batch_a_hardening OK (%d checks)\n", checks);
   return failures ? 1 : 0;

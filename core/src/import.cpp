@@ -1911,8 +1911,22 @@ CloudOcrStatus parseCloudOcrResponse(const CloudOcrConfig& config,
                      (msg.empty() ? "" : "：" + msg) + "）。";
       return st;
     }
-    std::string text;
+    // N5：响应形状不对（无 Response/TextDetections 或非数组）显式
+    // 报错，不再静默当空文本（与真空识别 EmptyText 区分）。
     const JsonValue* dets = jsonFind(response, "TextDetections");
+    if (!response || !response->isObject() || !dets || !dets->isArray()) {
+      if (resp.status == 0 || resp.status >= 400) {
+        classifyHttp(&st, resp);
+        return st;
+      }
+      st.state = CloudOcrState::UnknownError;
+      st.ok = false;
+      st.messageZh =
+          "腾讯云 OCR 响应无法解析（缺少 Response/TextDetections），"
+          "请检查端点与服务状态后重试。";
+      return st;
+    }
+    std::string text;
     if (dets && dets->isArray())
       for (const auto& d : dets->arrayValue) {
         std::string line = jsonStr(&d, "DetectedText");

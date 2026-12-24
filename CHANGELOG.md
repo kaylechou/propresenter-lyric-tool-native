@@ -1,5 +1,14 @@
 # CHANGELOG
 
+## 1.2.0-beta.5（2026-12-25，验收版 pre-release；复审 N1–N5 收口）
+- [审计/N1] secret_store 测试 obf 降级由环境变量改编译宏 LYRICTOOL_TEST_ALLOW_OBF（CMake option 默认 OFF）；CI 测试构建开、打包前重配 OFF 重编，生产包无降级代码、环境变量不可触发。
+- [审计/N2] 更新包流式落盘加 512MB 上限（超限中止删 .part）、小请求内存上限 16MB；DlState.current 改 QPointer 防 abort 竞态悬垂指针。
+- [审计/N3] isSecureOrLocalBase/isLocalHostName/isLocalBase 合并 app/secure_base.hpp 单一来源，删 services/services030 两份副本。
+- [审计/N4] buildProBundle title 净化控制字符（<0x20/0x7F→_，./..→Untitled），与 media/poster 同口径。
+- [审计/N5] 腾讯 OCR 无 Response/TextDetections 或非数组显式 UnknownError「响应无法解析」，与 EmptyText 区分。
+- [测试] batch_a_hardening 补 N4/N5 用例；版本 1.2.0-beta.5，产物 ProPagesTool-1.2.0-beta.5-*，pre-release。架构优化 O1–O5 排后续。
+- [未验] Win/Mac 真机、ProPresenter/PowerPoint、真实网络/云OCR、ja/ko 母语。
+
 ## 1.2.0-beta.4（2026-12-23，验收版 pre-release；图标修复+深度审计20项）
 - [审计/批A高4] pbDecode/zipRead减法判界防溢出、zip条目≤1024总解压≤128MB、rtfParas from_chars无异常、readFileBytes上限文本32/包128MB、inflate stored块64MB上限、probundle媒体名净化、百度凭证POST body、云OCR强制https(localhost放行)、腾讯host动态解析；新增batch_a_hardening_tests负向边界（41套）。
 - [审计/批B中8] secret_store DPAPI entropy(dpapi2,旧dpapi1/obf1可读)/Keychain accessible+CF判空/失败不静默降级；备用更新/反馈/ocrPackBaseUrl强制https；OCR 29包钉版SHA-256强校验（tessdata_fast commit 8741641逐包实算）；更新包流式落盘增量SHA-256。

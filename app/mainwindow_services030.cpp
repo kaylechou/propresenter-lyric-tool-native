@@ -3,6 +3,7 @@
 // 才走备用线路（注入点默认空，生产路由未定案不写死）、401/403 明确
 // 拒绝不回退。密钥/PAT 只存本地 QSettings 独立键、不回显、不进日志。
 #include "mainwindow_internal.hpp"
+#include "secure_base.hpp"
 #include <QComboBox>
 #include <QJsonObject>
 #include <QJsonDocument>
@@ -29,6 +30,7 @@
 #include <QPlainTextEdit>
 #include <QNetworkAccessManager>
 #include <QNetworkReply>
+#include <QPointer>
 #include <QNetworkRequest>
 #include <QPushButton>
 #include <QProgressBar>
@@ -59,28 +61,8 @@ QString settingsDirOf(const QString& dir) {
 // 放行，本机测试假服务端）；带 userinfo/query/fragment 的基址
 // 一律拒绝。与 mainwindow_services.cpp 同口径（两文件各自持有，
 // 不新增头文件）。
-bool isLocalHostName(const QString& host) {
-  const QString h = host.trimmed().toLower();
-  if (h == QStringLiteral("localhost") ||
-      h.endsWith(QStringLiteral(".localhost")))
-    return true;
-  const QHostAddress addr(h);
-  return !addr.isNull() && addr.isLoopback();
-}
-bool isSecureOrLocalBase(const QString& base) {
-  const QUrl url(base.trimmed());
-  if (!url.isValid() || url.host().isEmpty() ||
-      !url.userName().isEmpty() || !url.password().isEmpty() ||
-      url.hasQuery() || url.hasFragment())
-    return false;
-  if (url.scheme() == QStringLiteral("https")) return true;
-  return url.scheme() == QStringLiteral("http") &&
-         isLocalHostName(url.host());
-}
-bool isLocalBase(const QString& base) {
-  const QUrl url(base.trimmed());
-  return url.isValid() && isLocalHostName(url.host());
-}
+using securebase::isSecureOrLocalBase;
+using securebase::isLocalBase;
 }  // namespace
 
 MainWindow::SyncHttpResult MainWindow::syncHttp(
@@ -988,7 +970,9 @@ bool MainWindow::downloadUpdateFile(const QString& url,
   }
   struct DlState {
     bool cancelled = false;
-    QNetworkReply* current = nullptr;
+    // N2：QPointer 防竞态——reply 被 deleteLater/销毁后自动变空，
+    // abort 钩子不再碰悬垂指针。
+    QPointer<QNetworkReply> current;
   };
   auto state = std::make_shared<DlState>();
   auto* cancelBtn =
@@ -1002,7 +986,7 @@ bool MainWindow::downloadUpdateFile(const QString& url,
   token->setAbort([state] {
     state->cancelled = true;
     if (state->current) {
-      QNetworkReply* reply = state->current;
+      QNetworkReply* reply = state->current.data();
       QMetaObject::invokeMethod(reply, [reply] { reply->abort(); },
                                 Qt::QueuedConnection);
     }
@@ -1019,6 +1003,10 @@ bool MainWindow::downloadUpdateFile(const QString& url,
     }
   } cancelGuard{cancelBtn};
 
+  // N2：落盘上限 512MB（更新包 66-92MB，防恶意/异常源无限写盘）；
+  // 小请求（校验文件等）内存上限 16MB。
+  constexpr qint64 kMaxPackageBytes = 512LL * 1024 * 1024;
+  constexpr qint64 kMaxSmallBodyBytes = 16LL * 1024 * 1024;
   // 下载专用通道：无活动超时 + 进度续期 + 可取消。showProgress 时
   // 更新字节进度/速度；校验文件等小请求不劫持进度条。
   auto downloadLeg = [this, state, inactivityMs, token](
@@ -1051,7 +1039,7 @@ bool MainWindow::downloadUpdateFile(const QString& url,
     token->setAbort([state] {
       state->cancelled = true;
       if (state->current) {
-        QNetworkReply* r = state->current;
+        QNetworkReply* r = state->current.data();
         QMetaObject::invokeMethod(r, [r] { r->abort(); },
                                   Qt::QueuedConnection);
       }
@@ -1066,8 +1054,14 @@ bool MainWindow::downloadUpdateFile(const QString& url,
       reply->abort();
     });
     // 有新字节就续期：慢速但持续传输不算超时，停滞才断。
-    connect(reply, &QNetworkReply::readyRead, &watchdog,
-            [&] { watchdog.start(inactivityMs); });
+    bool tooLarge = false;
+    connect(reply, &QNetworkReply::readyRead, &watchdog, [&] {
+      watchdog.start(inactivityMs);
+      if (reply->bytesAvailable() > kMaxSmallBodyBytes) {
+        tooLarge = true;
+        reply->abort();
+      }
+    });
     qint64 lastReceived = -1;
     connect(reply, &QNetworkReply::downloadProgress, this,
             [&](qint64 received, qint64 total) {
@@ -1107,11 +1101,13 @@ bool MainWindow::downloadUpdateFile(const QString& url,
     out.status =
         reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
     out.timeout = timedOut;
-    out.networkError = !timedOut && !state->cancelled &&
-                       reply->error() != QNetworkReply::NoError &&
-                       out.status < 400;
-    out.body =
-        (timedOut || state->cancelled) ? QByteArray() : reply->readAll();
+    out.networkError = tooLarge ||
+                       (!timedOut && !state->cancelled &&
+                        reply->error() != QNetworkReply::NoError &&
+                        out.status < 400);
+    out.body = (timedOut || state->cancelled || tooLarge)
+                   ? QByteArray()
+                   : reply->readAll();
     for (const auto& pair : reply->rawHeaderPairs())
       out.headers.insert(QString::fromLatin1(pair.first).toLower(),
                          QString::fromLatin1(pair.second));
@@ -1165,19 +1161,25 @@ bool MainWindow::downloadUpdateFile(const QString& url,
     token->setAbort([state] {
       state->cancelled = true;
       if (state->current) {
-        QNetworkReply* r = state->current;
+        QNetworkReply* r = state->current.data();
         QMetaObject::invokeMethod(r, [r] { r->abort(); },
                                   Qt::QueuedConnection);
       }
     });
     bool timedOut = false;
     bool writeFailed = false;
+    bool tooLarge = false;
     QCryptographicHash hash(QCryptographicHash::Sha256);
     qint64 written = 0;
     auto drain = [&] {
       while (!writeFailed && reply->bytesAvailable() > 0) {
         const QByteArray chunk = reply->read(256 * 1024);
         if (chunk.isEmpty()) break;
+        if (written + chunk.size() > kMaxPackageBytes) {
+          tooLarge = true;  // 超 512MB 上限：中止并丢弃 .part
+          reply->abort();
+          break;
+        }
         hash.addData(chunk);
         if (file.write(chunk) != chunk.size()) {
           writeFailed = true;
@@ -1234,14 +1236,14 @@ bool MainWindow::downloadUpdateFile(const QString& url,
     loop.exec();
     watchdog.stop();
     state->current = nullptr;
-    if (!timedOut && !state->cancelled && !writeFailed) drain();
+    if (!timedOut && !state->cancelled && !writeFailed && !tooLarge) drain();
     const bool flushed = file.flush();
     file.close();
     out.result.status =
         reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
     out.result.timeout = timedOut;
     out.result.networkError =
-        writeFailed || !flushed ||
+        tooLarge || writeFailed || !flushed ||
         (!timedOut && !state->cancelled &&
          reply->error() != QNetworkReply::NoError &&
          out.result.status < 400);
@@ -1265,7 +1267,8 @@ bool MainWindow::downloadUpdateFile(const QString& url,
       const qint64 expected = declared.toLongLong(&parsed);
       if (parsed && expected >= 0 && expected != written) lengthOk = false;
     }
-    if (timedOut || state->cancelled || writeFailed || !flushed ||
+    if (timedOut || state->cancelled || writeFailed || tooLarge ||
+        !flushed ||
         !lengthOk || out.result.status < 200 ||
         out.result.status >= 300 || written == 0) {
       QFile::remove(partPath);  // 半截/错误包不留 .part 冒充

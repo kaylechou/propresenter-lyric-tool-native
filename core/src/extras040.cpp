@@ -675,7 +675,12 @@ std::vector<uint8_t> buildProBundle(
   // .probundle，调用方据空返回报错不写文件。
   if (proBytes.empty()) return {};
   std::string safe = title.empty() ? "Untitled" : title;
-  for (auto& c : safe) if (c == '/' || c == '\\') c = '_';
+  // N4：title 与 media/poster 同口径净化控制字符（防 zip 条目名
+  // 含 \r\n/\0 等控制符）；斜杠仍换 _，净化后为 ./.. 回退 Untitled。
+  for (auto& c : safe)
+    if (c == '/' || c == '\\' || (unsigned char)c < 0x20 || c == 0x7F)
+      c = '_';
+  if (safe == "." || safe == "..") safe = "Untitled";
   // media/poster 名净化：只取 basename（去 ../、绝对路径与子目录），
   // 防 zip 条目穿越到 Media/ 之外；净化后为空/./.. 则不打包该件。
   auto safeLeaf = [](const std::string& name) {
