@@ -1,5 +1,12 @@
 # CHANGELOG
 
+## 1.2.0-beta.6（2026-12-28，验收版 pre-release；启动动画反馈+启动提速）
+- [app/启动屏] beta.5 真机「安装完打不开、桌面无图标」后确认程序能启动只是慢且零反馈。新增 StartupSplash（app/startup_splash.*）：main 构造主窗口前立即显示图标+转圈动画（30fps 圆点尾迹）+阶段文案+进度条，MainWindow 构造各段（shell/9 页/菜单/语言）经进度钩子回报并泵帧，主窗口 show 后关闭；LYRICTOOL_NO_SPLASH=1 可关。
+- [app/启动提速] 真实启动（钩子在场）时字体全量枚举+下拉填充延到主窗口显示后空闲（构造期仅当前字体占位，搜索先触发同步懒补齐只跑一次）；34 主题缩略图+大预览渲染延后空闲（themeCardsDeferred_ 挡构造期 retranslate 偷跑）；NetworkWatch 改 show 后空闲启动不挡首屏。测试无钩子走同步旧路，断言不变。
+- [CI/安装冒烟] Windows job 新增 NSIS 静默安装冒烟：/S 安装→断言 exe/ProPagesTool.ico/Qt 运行时→断言桌面或开始菜单快捷方式存在→offscreen 启动已安装 exe 8 秒断言存活→静默卸载。补此前只验 zip 内容、安装/快捷方式/启动零验证的盲区。
+- [版本] LYRICTOOL_DISPLAY_VERSION 1.2.0-beta.6，产物 ProPagesTool-1.2.0-beta.6-*，pre-release。
+- [未验] Win 真机启动屏观感/实际时长/覆盖安装图标、Mac 真机、ProPresenter/PowerPoint、真实网络/云OCR、ja/ko 母语。
+
 ## 1.2.0-beta.5（2026-12-25，验收版 pre-release；复审 N1–N5 收口）
 - [审计/N1] secret_store 测试 obf 降级由环境变量改编译宏 LYRICTOOL_TEST_ALLOW_OBF（CMake option 默认 OFF）；CI 测试构建开、打包前重配 OFF 重编，生产包无降级代码、环境变量不可触发。
 - [审计/N2] 更新包流式落盘加 512MB 上限（超限中止删 .part）、小请求内存上限 16MB；DlState.current 改 QPointer 防 abort 竞态悬垂指针。

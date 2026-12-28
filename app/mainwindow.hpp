@@ -57,6 +57,12 @@ class MainWindow : public QMainWindow {
   Q_OBJECT
  public:
   explicit MainWindow(QWidget* parent = nullptr);
+  // beta.6 启动反馈：main 在构造前装钩子，构造各段回报阶段/百分比给
+  // 启动屏；钩子在场同时表示真实启动，字体全量填充/主题缩略图等重活
+  // 延到主窗口显示后空闲执行（测试无钩子走同步旧路，断言不变）。
+  using StartupProgressFn = std::function<void(const QString&, int)>;
+  static void setStartupProgressHook(StartupProgressFn fn);
+  static bool startupDeferHeavyWork();
   // 供集成测试/自动化：等价于用户在界面操作
   void setInputText(const QString& text);
   void setTitleArtist(const QString& title, const QString& artist);
@@ -697,6 +703,7 @@ class MainWindow : public QMainWindow {
   QLabel* splitZhRef_ = nullptr;
   void refreshSplitPreview();
   QListWidget* themeList_ = nullptr;
+  bool themeCardsDeferred_ = false;  // beta.6：构造期延后主题缩略图渲染
   QLabel* themePreview_ = nullptr;
   void refreshThemeCards();
   void refreshThemePreview();

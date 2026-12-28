@@ -361,13 +361,24 @@ connect(themeList_, &QListWidget::itemDoubleClicked, this,
   QSignalBlocker block(themeList_);
   themeList_->setCurrentRow(rowIdx);
 }
-refreshThemeCards();
-refreshThemePreview();
+if (startupDeferHeavyWork()) {
+  // beta.6：34 张缩略图+大预览渲染延到主窗口显示后空闲（构造期
+  // retranslate 的 refresh 调用由 themeCardsDeferred_ 挡住不偷跑）。
+  themeCardsDeferred_ = true;
+  QTimer::singleShot(0, page, [this] {
+    themeCardsDeferred_ = false;
+    refreshThemeCards();
+    refreshThemePreview();
+  });
+} else {
+  refreshThemeCards();
+  refreshThemePreview();
+}
 return page;
 }
 
 void MainWindow::refreshThemeCards() {
-  if (!themeList_) return;
+  if (!themeList_ || themeCardsDeferred_) return;
   const QStringList sample = {
       uiTr(QStringLiteral("qt.fontPreviewSample"))};
   for (int i = 0; i < themeList_->count(); ++i) {
@@ -388,7 +399,7 @@ void MainWindow::refreshThemeCards() {
 }
 
 void MainWindow::refreshThemePreview() {
-  if (!themePreview_) return;
+  if (!themePreview_ || themeCardsDeferred_) return;
   QString id = themeId_;
   if (themeList_ && themeList_->currentItem())
     id = themeList_->currentItem()->data(Qt::UserRole).toString();

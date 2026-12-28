@@ -46,6 +46,11 @@
 // 顶栏（标题+使用说明/反馈+语言/界面主题入口）、9 模块胶囊导航
 // （小窗口横向滚动不截断）、各页滚动区（分页预览除外，画布铺满）、
 // 底部导出栏常驻（页数/画布状态+复制分页+四格式导出，任何模块可达）。
+
+// beta.6 启动进度钩子（main 装、构造各段回报启动屏）
+namespace { MainWindow::StartupProgressFn g_startupHook; }
+void MainWindow::setStartupProgressHook(StartupProgressFn fn) { g_startupHook = std::move(fn); }
+bool MainWindow::startupDeferHeavyWork() { return static_cast<bool>(g_startupHook); }
 MainWindow::MainWindow(QWidget* parent): QMainWindow(parent) {
 // 批4集成性能：启动分段计时（TQ_STARTUP_TIMING=1 时 stderr 输出
 // 各段 ms，默认关；定位构造热点用，不改行为）。
@@ -57,6 +62,17 @@ auto tqMark = [&](const char* seg) {
   if (tqTiming)
     std::fprintf(stderr, "[startup] %-18s %7.1f ms\n", seg,
                  tqBoot.nsecsElapsed() / 1e6);
+  if (g_startupHook) {  // beta.6：阶段文案+进度给启动屏并泵一帧动画
+    static const struct { const char* seg; const char* text; int pct; } kStages[] = {
+      {"shell+nav","正在准备界面…",12},{"page0-import","正在加载导入…",22},
+      {"page2-split","正在加载拆页…",34},{"page3-font","正在加载字体…",44},
+      {"page5-style","正在加载样式…",54},{"page6-translate","正在加载翻译·拼音…",64},
+      {"page7-preview","正在加载分页预览…",72},{"page8-library","正在加载歌库…",80},
+      {"menus","正在准备菜单…",88},{"retranslate","正在应用语言…",94},
+      {"shell-texts","即将完成…",97}};
+    for (const auto& st : kStages)
+      if (qstrcmp(seg, st.seg) == 0) { g_startupHook(QString::fromUtf8(st.text), st.pct); break; }
+  }
 };
 setWindowTitle(QStringLiteral("Pro Pages tool"));
 // 中央区底为液态玻璃模糊层（GlassBackdrop 真模糊 body 背景），

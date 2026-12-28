@@ -10,7 +10,7 @@ qt_add_library(mainwindow STATIC
   mainwindow_shell.cpp mainwindow_services030.cpp mainwindow_040.cpp preview_canvas.cpp preview_canvas.hpp
   i18n_bind.cpp i18n_bind.hpp translate_client.cpp translate_client.hpp
   search_client.cpp search_client.hpp network_watch.cpp network_watch.hpp
-  help_tip.cpp help_tip.hpp secret_store.cpp secret_store.hpp secure_base.hpp
+  help_tip.cpp help_tip.hpp startup_splash.cpp startup_splash.hpp secret_store.cpp secret_store.hpp secure_base.hpp
   ui_style.cpp ui_style.hpp)
 # 勾选对勾/单选圆点图（QSS indicator image，:/ui/...）
 qt_add_resources(mainwindow "ui_icons" PREFIX "/ui" BASE "icons"

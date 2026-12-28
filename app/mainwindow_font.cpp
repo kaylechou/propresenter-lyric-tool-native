@@ -23,6 +23,8 @@
 #include <QStyledItemDelegate>
 #include <QListView>
 #include <QAbstractItemView>
+#include <QTimer>
+#include <memory>
 
 namespace {
 // 字体下拉 delegate（批4集成性能）：此前每项 setItemData(FontRole)
@@ -80,21 +82,30 @@ fontView->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOn);
 fontView->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
 fontView->setVerticalScrollMode(QAbstractItemView::ScrollPerItem);
 fontView->setUniformItemSizes(true);
-const QStringList allFams = systemFontFamilies();
+// beta.6 启动提速：真实启动时字体全量枚举（Win 数百族）延到主窗口
+// 显示后空闲填充，构造期下拉只有当前字体占位；搜索/展开前若先触发
+// fillFonts 会同步补齐（懒枚举只跑一次）。测试无钩子走同步旧路。
+auto allFamsPtr = std::make_shared<QStringList>();
+auto allDispPtr = std::make_shared<QStringList>();
+auto ensureFams = [this, allFamsPtr, allDispPtr] {
+  if (!allFamsPtr->isEmpty()) return;
+  *allFamsPtr = systemFontFamilies();
+  allDispPtr->reserve(allFamsPtr->size());
+  for (const QString& fam : *allFamsPtr)
+    *allDispPtr << QString::fromUtf8(
+        lyriccore::fontDisplayName(fam.toUtf8().toStdString()));
+};
+if (!startupDeferHeavyWork()) ensureFams();
+const QStringList& allFams = *allFamsPtr;
 auto* fontCount = new QLabel(page);
 fontCount->setObjectName("fontCountLabel");
 fontCount->setWordWrap(true);
 // 复审计性能：显示名映射每键过滤都对全部字体重算（Win 数百字体），
 // 预计算一次随 lambda 捕获，过滤只做子串匹配。
-const auto allDisp = [allFams] {
-  QStringList d;
-  d.reserve(allFams.size());
-  for (const QString& fam : allFams)
-    d << QString::fromUtf8(
-        lyriccore::fontDisplayName(fam.toUtf8().toStdString()));
-  return d;
-}();
-auto fillFonts = [this, allFams, allDisp, fontCount](const QString& filter) {
+auto fillFonts = [this, allFamsPtr, allDispPtr, ensureFams, fontCount](const QString& filter) {
+  ensureFams();
+  const QStringList& allFams = *allFamsPtr;
+  const QStringList& allDisp = *allDispPtr;
   const QString keep = fontFamily_;
   QSignalBlocker block(fontCombo_);
   fontCombo_->clear();
@@ -142,11 +153,18 @@ auto fillFonts = [this, allFams, allDisp, fontCount](const QString& filter) {
                          .arg(allFams.size())
                          .arg(shown));
 };
-fillFonts(QString());
+if (startupDeferHeavyWork()) {
+  fontCombo_->addItem(QString::fromUtf8(lyriccore::fontDisplayName(
+                          fontFamily_.toUtf8().toStdString())),
+                      fontFamily_);
+  QTimer::singleShot(0, page, [fillFonts] { fillFonts(QString()); });
+} else {
+  fillFonts(QString());
+}
 auto* fontSearch = new QLineEdit(page);
 fontSearch->setObjectName("fontSearch");
 fontSearch->setPlaceholderText(
-    uiTr(QStringLiteral("qt.fontSearchPh")).arg(allFams.size()));
+    uiTr(QStringLiteral("qt.fontSearchPh")).arg(allFams.isEmpty() ? QStringLiteral("…") : QString::number(allFams.size())));
 fontSearch->setMinimumWidth(420);
 fontSearch->setMaximumWidth(560);
 fontSearch->setClearButtonEnabled(true);

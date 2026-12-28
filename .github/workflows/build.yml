@@ -292,6 +292,41 @@ jobs:
             throw "packaged pdftoppm produced no PNG"
           }
 
+
+      # beta.6：NSIS 真安装冒烟（此前 CI 只验 zip 内容，安装/快捷方式/
+      # 启动零验证，beta.5 真机「装完桌面无图标、打不开」即此盲区）。
+      # 静默安装到临时目录 → 断言 exe/ico/桌面+开始菜单快捷方式 →
+      # offscreen 启动已安装 exe 断言存活 → 静默卸载断言清理。
+      - name: Smoke NSIS install + shortcuts + launch
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $installer = (Get-ChildItem dist\*.exe)[0].FullName
+          $dest = Join-Path $env:RUNNER_TEMP "nsis-install"
+          $proc = Start-Process $installer -ArgumentList "/S", "/D=$dest" -Wait -PassThru
+          if ($proc.ExitCode -ne 0) { throw "NSIS silent install exit $($proc.ExitCode)" }
+          foreach ($f in @("Pro Pages tool.exe", "ProPagesTool.ico", "Qt6Widgets.dll", "platforms\qwindows.dll")) {
+            if (-not (Test-Path (Join-Path $dest $f))) { throw "installed file missing: $f" }
+          }
+          $lnks = @(
+            (Join-Path ([Environment]::GetFolderPath("Desktop")) "Pro Pages tool.lnk"),
+            (Join-Path $env:PUBLIC "Desktop\Pro Pages tool.lnk"),
+            (Join-Path ([Environment]::GetFolderPath("Programs")) "Pro Pages tool.lnk"))
+          $found = $lnks | Where-Object { Test-Path $_ }
+          Write-Host "shortcuts found: $($found -join '; ')"
+          if (-not $found) { throw "no desktop/start-menu shortcut created" }
+          $env:QT_QPA_PLATFORM = "offscreen"
+          $app = Start-Process (Join-Path $dest "Pro Pages tool.exe") -PassThru
+          Start-Sleep -Seconds 8
+          if ($app.HasExited) { throw "installed exe exited early, code $($app.ExitCode)" }
+          Stop-Process -Id $app.Id -Force
+          $un = Get-ChildItem $dest -Filter "Uninstall*.exe" | Select-Object -First 1
+          if ($un) {
+            $up = Start-Process $un.FullName -ArgumentList "/S" -Wait -PassThru
+            Write-Host "uninstall exit $($up.ExitCode)"
+          }
+          Write-Host "NSIS install smoke OK"
+
       - name: Upload artifacts
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
