@@ -125,7 +125,7 @@ if(TARGET ProPagesTool)
     ${_lyrictool_shortcut_cmds}
     "WriteRegStr HKCU \\\"Software\\\\Classes\\\\ProPagesTool.LyricFile\\\" \\\"\\\" \\\"Pro Pages tool 歌词文件\\\""
     "WriteRegStr HKCU \\\"Software\\\\Classes\\\\ProPagesTool.LyricFile\\\\DefaultIcon\\\" \\\"\\\" \\\"$INSTDIR\\\\ProPagesTool.ico,0\\\""
-    "WriteRegStr HKCU \\\"Software\\\\Classes\\\\ProPagesTool.LyricFile\\\\shell\\\\open\\\\command\\\" \\\"\\\" \\\"\\\\\\\"$INSTDIR\\\\Pro Pages tool.exe\\\\\\\" \\\\\\\"%1\\\\\\\"\\\""
+    "WriteRegStr HKCU \\\"Software\\\\Classes\\\\ProPagesTool.LyricFile\\\\shell\\\\open\\\\command\\\" \\\"\\\" \\\"$\\\\\\\"$INSTDIR\\\\Pro Pages tool.exe$\\\\\\\" $\\\\\\\"%1$\\\\\\\"\\\""
     "WriteRegStr HKCU \\\"Software\\\\Classes\\\\.txt\\\\OpenWithProgids\\\" \\\"ProPagesTool.LyricFile\\\" \\\"\\\""
     "WriteRegStr HKCU \\\"Software\\\\Classes\\\\.md\\\\OpenWithProgids\\\" \\\"ProPagesTool.LyricFile\\\" \\\"\\\""
     "WriteRegStr HKCU \\\"Software\\\\Classes\\\\.lrc\\\\OpenWithProgids\\\" \\\"ProPagesTool.LyricFile\\\" \\\"\\\""

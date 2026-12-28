@@ -183,6 +183,12 @@ jobs:
       - name: Package (NSIS installer + portable zip)
         run: cpack --config build/CPackConfig.cmake -C Release -G "NSIS;ZIP" -B dist --verbose
 
+      - name: NSIS log on failure
+        if: failure()
+        shell: pwsh
+        run: |
+          $log = Get-ChildItem dist -Recurse -Filter NSISOutput.log -ErrorAction SilentlyContinue | Select-Object -First 1
+          if ($log) { Get-Content $log.FullName -Tail 60 }
       - name: Verify package contents (whitelist + OCR)
         shell: python
         run: |
