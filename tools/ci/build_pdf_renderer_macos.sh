@@ -163,7 +163,7 @@ case "$ARCHS" in *x86_64*) ;; *) echo "missing x86_64 slice"; exit 1;; esac
 
 echo "-- dynamic deps (must be macOS system libs only)"
 otool -L "$DEST/bin/pdftoppm"
-if otool -L "$DEST/bin/pdftoppm" | grep -vE '^[[:space:]]+(/usr/lib/|/System/)|\(architecture'; then
+if otool -L "$DEST/bin/pdftoppm" | grep -vE '^[[:space:]]+(/usr/lib/|/System/)|\(architecture|:[[:space:]]*$'; then
   echo "non-system dynamic dependency leaked into static build"
   exit 1
 fi

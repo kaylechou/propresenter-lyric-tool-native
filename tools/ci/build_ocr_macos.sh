@@ -224,7 +224,7 @@ echo "-- dynamic deps (must be macOS system libs only)"
 otool -L "$DEST/bin/tesseract"
 # otool prints one header line per arch slice ("path (architecture
 # arm64):"); exclude those, every remaining line must be a system lib.
-if otool -L "$DEST/bin/tesseract" | grep -vE '^[[:space:]]+(/usr/lib/|/System/)|\(architecture'; then
+if otool -L "$DEST/bin/tesseract" | grep -vE '^[[:space:]]+(/usr/lib/|/System/)|\(architecture|:[[:space:]]*$'; then
   echo "non-system dynamic dependency leaked into static build"
   exit 1
 fi
