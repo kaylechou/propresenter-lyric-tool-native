@@ -117,9 +117,11 @@ if(TARGET ProPagesTool)
   # ProgId 注册 + 各扩展名 OpenWithProgids（不抢默认打开方式，
   # 用户右键「打开方式」可选；卸载时删 ProgId）。
   # beta.6 CI NSIS 冒烟实证：CREATE_ICONS_EXTRA 在静默安装时不执行
-  # （装完桌面/开始菜单零快捷方式，正是真机「桌面无图标」根源）。
-  # 快捷方式命令改走 EXTRA_INSTALL_COMMANDS（安装段恒执行）。
-  set(CPACK_NSIS_EXTRA_INSTALL_COMMANDS
+  # （MUI_STARTMENU_WRITE_BEGIN 在静默时跳过整段，装完零快捷方式，
+  # 正是真机「桌面无图标」根源）。改走 EXTRA_INSTALL_COMMANDS，
+  # 且必须换行连接：分号连接进 .nsi 后首条后全变 NSIS 注释（冒烟实证，
+  # 文件关联此前也因此从未生效）。
+  set(_lyrictool_extra_install
     ${_lyrictool_shortcut_cmds}
     "WriteRegStr HKCU \\\"Software\\\\Classes\\\\ProPagesTool.LyricFile\\\" \\\"\\\" \\\"Pro Pages tool 歌词文件\\\""
     "WriteRegStr HKCU \\\"Software\\\\Classes\\\\ProPagesTool.LyricFile\\\\DefaultIcon\\\" \\\"\\\" \\\"$INSTDIR\\\\ProPagesTool.ico,0\\\""
@@ -132,8 +134,10 @@ if(TARGET ProPagesTool)
     "WriteRegStr HKCU \\\"Software\\\\Classes\\\\.ass\\\\OpenWithProgids\\\" \\\"ProPagesTool.LyricFile\\\" \\\"\\\""
     "WriteRegStr HKCU \\\"Software\\\\Classes\\\\.pdf\\\\OpenWithProgids\\\" \\\"ProPagesTool.LyricFile\\\" \\\"\\\"")
   # 图标缓存刷新：广播 SHCNE_ASSOCCHANGED，Shell 重读快捷方式/关联图标
-  list(APPEND CPACK_NSIS_EXTRA_INSTALL_COMMANDS
+  list(APPEND _lyrictool_extra_install
     "System::Call 'shell32::SHChangeNotify(i 0x8000000, i 0, i 0, i 0)'")
+  string(JOIN "\n" CPACK_NSIS_EXTRA_INSTALL_COMMANDS ${_lyrictool_extra_install})
+  string(JOIN "\n" CPACK_NSIS_DELETE_ICONS_EXTRA ${CPACK_NSIS_DELETE_ICONS_EXTRA})
   set(CPACK_NSIS_EXTRA_UNINSTALL_COMMANDS
     "DeleteRegKey HKCU \\\"Software\\\\Classes\\\\ProPagesTool.LyricFile\\\"")
   # 未签名：NSIS 安装包与 exe 均无代码签名，SmartScreen 首次拦截属预期，
