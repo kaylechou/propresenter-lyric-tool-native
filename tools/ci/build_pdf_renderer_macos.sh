@@ -125,13 +125,15 @@ EOF
 build_arch arm64
 build_arch x86_64
 
-echo "-- native slice smoke (arm64 runner)"
-"$WORK/prefix-arm64/bin/pdftoppm" -v
-echo "-- Intel slice smoke via Rosetta (best-effort)"
-if arch -x86_64 "$WORK/prefix-x86_64/bin/pdftoppm" -v; then
-  echo "x86_64 slice runs under Rosetta"
+NATIVE_ARCH="$(uname -m)"
+echo "-- native slice smoke ($NATIVE_ARCH runner)"
+"$WORK/prefix-$NATIVE_ARCH/bin/pdftoppm" -v
+echo "-- other slice smoke via Rosetta/arch (best-effort)"
+OTHER_ARCH=arm64; [ "$NATIVE_ARCH" = arm64 ] && OTHER_ARCH=x86_64
+if arch -$OTHER_ARCH "$WORK/prefix-$OTHER_ARCH/bin/pdftoppm" -v; then
+  echo "$OTHER_ARCH slice runs here"
 else
-  echo "::warning::x86_64 slice did not run here (Rosetta absent?); arch presence still asserted via lipo"
+  echo "::warning::$OTHER_ARCH slice did not run here; arch presence still asserted via lipo"
 fi
 
 echo "-- lipo universal -> $DEST/bin/pdftoppm"
