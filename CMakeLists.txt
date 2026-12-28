@@ -86,7 +86,7 @@ if(TARGET ProPagesTool)
   # 图标位置指向 exe、命中旧缓存）未被删，同名遮蔽公共桌面新快捷方式。
   # beta.4：公共与当前用户两处（User Shell Folders，含 OneDrive 重定向
   # 桌面）都先删旧 .lnk 再显式图标重建，卸载同样两处删。
-  set(CPACK_NSIS_CREATE_ICONS_EXTRA
+  set(_lyrictool_shortcut_cmds
     "Delete \\\"$DESKTOP\\\\Pro Pages tool.lnk\\\""
     "Delete \\\"$SMPROGRAMS\\\\Pro Pages tool.lnk\\\""
     "Delete \\\"$%PUBLIC%\\\\Desktop\\\\Pro Pages tool.lnk\\\""
@@ -116,7 +116,11 @@ if(TARGET ProPagesTool)
   # 文件关联（0.3.0）：双击歌词文本/字幕/PDF/图片用本工具打开。
   # ProgId 注册 + 各扩展名 OpenWithProgids（不抢默认打开方式，
   # 用户右键「打开方式」可选；卸载时删 ProgId）。
+  # beta.6 CI NSIS 冒烟实证：CREATE_ICONS_EXTRA 在静默安装时不执行
+  # （装完桌面/开始菜单零快捷方式，正是真机「桌面无图标」根源）。
+  # 快捷方式命令改走 EXTRA_INSTALL_COMMANDS（安装段恒执行）。
   set(CPACK_NSIS_EXTRA_INSTALL_COMMANDS
+    ${_lyrictool_shortcut_cmds}
     "WriteRegStr HKCU \\\"Software\\\\Classes\\\\ProPagesTool.LyricFile\\\" \\\"\\\" \\\"Pro Pages tool 歌词文件\\\""
     "WriteRegStr HKCU \\\"Software\\\\Classes\\\\ProPagesTool.LyricFile\\\\DefaultIcon\\\" \\\"\\\" \\\"$INSTDIR\\\\ProPagesTool.ico,0\\\""
     "WriteRegStr HKCU \\\"Software\\\\Classes\\\\ProPagesTool.LyricFile\\\\shell\\\\open\\\\command\\\" \\\"\\\" \\\"\\\\\\\"$INSTDIR\\\\Pro Pages tool.exe\\\\\\\" \\\\\\\"%1\\\\\\\"\\\""

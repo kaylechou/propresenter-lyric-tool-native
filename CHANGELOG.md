@@ -3,6 +3,7 @@
 ## 1.2.0-beta.6（2026-12-28，验收版 pre-release；启动动画反馈+启动提速）
 - [app/启动屏] beta.5 真机「安装完打不开、桌面无图标」后确认程序能启动只是慢且零反馈。新增 StartupSplash（app/startup_splash.*）：main 构造主窗口前立即显示图标+转圈动画（30fps 圆点尾迹）+阶段文案+进度条，MainWindow 构造各段（shell/9 页/菜单/语言）经进度钩子回报并泵帧，主窗口 show 后关闭；LYRICTOOL_NO_SPLASH=1 可关。
 - [app/启动提速] 真实启动（钩子在场）时字体全量枚举+下拉填充延到主窗口显示后空闲（构造期仅当前字体占位，搜索先触发同步懒补齐只跑一次）；34 主题缩略图+大预览渲染延后空闲（themeCardsDeferred_ 挡构造期 retranslate 偷跑）；NetworkWatch 改 show 后空闲启动不挡首屏。测试无钩子走同步旧路，断言不变。
+- [app/桌面图标] CI 冒烟实证静默安装零快捷方式：CPACK_NSIS_CREATE_ICONS_EXTRA 不执行，真机桌面无图标同源；快捷方式命令改走 CPACK_NSIS_EXTRA_INSTALL_COMMANDS 安装段恒执行。
 - [CI/安装冒烟] Windows job 新增 NSIS 静默安装冒烟：/S 安装→断言 exe/ProPagesTool.ico/Qt 运行时→断言桌面或开始菜单快捷方式存在→offscreen 启动已安装 exe 8 秒断言存活→静默卸载。补此前只验 zip 内容、安装/快捷方式/启动零验证的盲区。
 - [版本] LYRICTOOL_DISPLAY_VERSION 1.2.0-beta.6，产物 ProPagesTool-1.2.0-beta.6-*，pre-release。
 - [未验] Win 真机启动屏观感/实际时长/覆盖安装图标、Mac 真机、ProPresenter/PowerPoint、真实网络/云OCR、ja/ko 母语。
