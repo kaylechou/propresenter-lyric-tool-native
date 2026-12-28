@@ -7,6 +7,7 @@
 - [CI/安装冒烟] Windows job 新增 NSIS 静默安装冒烟：/S 安装→断言 exe/ProPagesTool.ico/Qt 运行时→断言桌面或开始菜单快捷方式存在→offscreen 启动已安装 exe 8 秒断言存活→静默卸载。补此前只验 zip 内容、安装/快捷方式/启动零验证的盲区。
 - [app/下一句格式+溢出] 显示格式「下一句 → XXXXX」（预览/.pro/.pptx 共用、不重复加前缀）； 长句按估算宽度缩字号塞进框宽、超长省略号截断，预览/.pro/.pptx 共用 fitNextLine；placement 边距钳进画布，绝不溢出。
 - [app/拼音开关] 拼音开/关+带调可选联动：拼音关时带调置灰（状态保留），设置载入同步；预览/导出/分页高度全走开关。
+- [app/单行居中] 单行歌词整块垂直居中（pptx 去 56s 预留偏移、预览补边距口径同 .pro）。
 - [版本] LYRICTOOL_DISPLAY_VERSION 1.2.0-beta.6，产物 ProPagesTool-1.2.0-beta.6-*，pre-release。
 - [未验] Win 真机启动屏观感/实际时长/覆盖安装图标、Mac 真机、ProPresenter/PowerPoint、真实网络/云OCR、ja/ko 母语。
 
@@ -23,6 +24,7 @@
 - [审计/批A高4] pbDecode/zipRead减法判界防溢出、zip条目≤1024总解压≤128MB、rtfParas from_chars无异常、readFileBytes上限文本32/包128MB、inflate stored块64MB上限、probundle媒体名净化、百度凭证POST body、云OCR强制https(localhost放行)、腾讯host动态解析；新增batch_a_hardening_tests负向边界（41套）。
 - [审计/批B中8] secret_store DPAPI entropy(dpapi2,旧dpapi1/obf1可读)/Keychain accessible+CF判空/失败不静默降级；备用更新/反馈/ocrPackBaseUrl强制https；OCR 29包钉版SHA-256强校验（tessdata_fast commit 8741641逐包实算）；更新包流式落盘增量SHA-256。
 - [审计/批C低8+许可] crc32 constexpr、thread_local rng/atomic counter、RTF代理对、严格UTF-8、Actions钉SHA、package-lock+egress超时、extractall filter/eval vm沙箱、mirror坏编码400、README 41套；新增专有LICENSE+THIRD_PARTY_NOTICES.md。5项架构优化排beta.5。
+- [app/单行居中] 单行歌词整块垂直居中（pptx 去 56s 预留偏移、预览补边距口径同 .pro）。
 - [版本] LYRICTOOL_DISPLAY_VERSION 1.2.0-beta.4，产物ProPagesTool-1.2.0-beta.4-*，pre-release。
 - [未验] Win图标/DPAPI、Mac Keychain/真机、ProPresenter/PowerPoint、真实网络/云OCR、ja/ko母语。
 - [app/快捷方式图标] beta.3 真机桌面仍淡粉发白旧 LOGO 图。实证随包 ProPagesTool.ico 与仓库 app/icons/app.ico 逐字节一致（sha256 74f74a63…，16/32/48/64/128 DIB+256 PNG 六条目），beta.3 便携包 exe 内含 256 PNG 条目，源图方案 B 不透明均色 RGB 111,205,213、48px 均色 113,206,214，透明抠图未伤主体；旧 LOGO 图均色 208,211,236 与真机淡粉一致，即桌面仍是旧快捷方式而非方案 B 发白。根源：管理员安装 SetShellVarContext all 时 $DESKTOP/$SMPROGRAMS 指向公共桌面/开始菜单，用户桌面旧 .lnk（图标指向 exe、命中旧缓存）未被 beta.3 删除，同名遮蔽新快捷方式。修：公共桌面（$%PUBLIC%\Desktop）与当前用户桌面/开始菜单（User Shell Folders 注册表，含 OneDrive 重定向）两处都先删旧 .lnk 再以显式 ProPagesTool.ico 重建，卸载同步两处删；CMake 转义经 cmake -P 解析核对与 beta.3 同口径。Win 真机待 beta.4 复验；当前机器可先删桌面旧快捷方式，公共桌面新图标即显现。
@@ -33,6 +35,7 @@
 - [app/快捷方式图标] beta.2 真机：安装包图标已是方案 B、安装后桌面快捷方式仍旧图。实证 beta.2 便携包 exe 内嵌图标 16–256 全尺寸均为方案 B（app.rc→app.ico 无误）；根源 NSIS CreateShortCut 未给图标参数，.lnk 图标位置为空，Shell 按目标 exe 路径查图标缓存，覆盖安装同路径命中旧缓存。修：随包安装独立图标文件 ProPagesTool.ico（新文件名未被缓存），桌面/开始菜单快捷方式先删旧 .lnk 再重建并显式指向该 ico，文件关联 DefaultIcon 同步改指 ico，安装末尾 SHChangeNotify 广播刷新 Shell 图标缓存。Win 真机待 beta.3 复验；已装 beta.2 的机器可删桌面快捷方式后从安装目录 exe 右键重建，或清图标缓存（ie4uinit.exe -show）/重启资源管理器。
 - [app/下拉] beta.2 真机：装饰下拉弹出项全是「...」、字体下拉滚动条太细拖不动。根源弹出层跟随被布局挤窄的 combo 本体宽、项文本被省略（文本/五语翻译本身正常）。修：全局所有下拉按最长项文本给弹出视图设最小宽（180–520，语言切换重算），弹出层可宽于本体；全局下拉滚动条 14→20px、滑块最小高 44px。回归 connection_tests 实测本体压 90px 打开装饰下拉，弹出宽与项矩形均容纳最长项。Win 真机待 beta.3 复验。
 - [docs] 仓库根目录 MD 整理：根目录只留 README/CHANGELOG/USER_GUIDE 五语；RELEASE_NOTES_* 移入 docs/release-notes/，其余文档（ARCHITECTURE/COMPARISON/DECISIONS/REBUILD_PLAN/SEARCH_ALIGN/UI_ALIGN/PACKAGING/PLUWEN_UPLOAD_* 等）移入 docs/；README 与相关链接同步更新。
+- [app/单行居中] 单行歌词整块垂直居中（pptx 去 56s 预留偏移、预览补边距口径同 .pro）。
 - [版本] LYRICTOOL_DISPLAY_VERSION 1.2.0-beta.3（fallback 与测试断言同步），产物名 ProPagesTool-1.2.0-beta.3-*；pre-release，1.1.0 正式版用户不提示升级验收版。
 - [docs] README/RELEASE_NOTES_1.2.0-beta.3.md（验收清单+未签名打开方式+未验项）/PLUWEN_UPLOAD_1.2.0-beta.3.md（pluwen 待用户手动）/五语 USER_GUIDE 状态行同步 beta.3。
 - [未验] Win 真机：覆盖安装后桌面/开始菜单快捷方式图标、装饰下拉弹出宽度、全局滚动条拖动、开/关 VPN（网络工具）实时切换选线、改歌词/设置实时生效；Mac 真机、ProPresenter 21.4.2/PowerPoint 渲染、真实网络/中央库/翻译与云端 OCR、真实歌谱 OCR、ja/ko 母语校对均未验，待真机验收清单逐项确认。
@@ -49,6 +52,7 @@
 - [审计/真机操作路径] 按真机点击组合审计（hidden_files/op-audit-20261221/，A 78/78、B 46/46、C 83/83 真点击 harness）：修整份替换残留上一首、.docx 不能导入（解包抽文本+拖放/对话框过滤器）、粘贴字幕每行一页、只有段落名假歌名页、搜索未预选填入静默、清理开关改后导出旧分页、行尾括号拼音删不掉；拼音/译文开关预览不刷新、翻译翻旧歌、禁用态靠定时器点选无反应、歌库载入预览残留与样式不恢复、分类 id 撞车、空歌词可存库、标签控件不回填、主题/语言勾选不同步；probundle 样式对齐+重入守卫、演示改词保鲜、pptx 主题渐变、反馈回执状态、proTheme 无主题默认导出/改词保鲜/手选样式与逐页主题进生效层/重入守卫/文件名消毒。
 - [P1/空歌词导出] core hasExportableLyricPages 统一判定，.pro/.pptx/.txt/.probundle 无有效歌词页返回空；app 入口保鲜后拦截报错「歌词为空」、不写 .part 不覆盖原文件（.proTheme/打印/复制/演示同口径）。新增 p1_empty_ocr_tests。
 - [P1/OCR超时] core runCliProcess 统一子进程运行器（Win CreateProcessW+Job 对象、POSIX 进程组），tesseract/Paddle 默认 120s 超时、取消杀进程树、stdout 上限；pdftoppm 启动失败快速失败。
+- [app/单行居中] 单行歌词整块垂直居中（pptx 去 56s 预留偏移、预览补边距口径同 .pro）。
 - [版本] LYRICTOOL_DISPLAY_VERSION 1.2.0-beta.2，产物名 ProPagesTool-1.2.0-beta.2-*。
 - [未验] Win/Mac 真机复验字体下拉拖拉条、勾选框、颜色优先级、下一句六位置、预览逐字编辑、图标 B、OCR 超时 Win 路径、ProPresenter 渲染，待真机。
 

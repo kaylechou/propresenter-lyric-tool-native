@@ -580,7 +580,14 @@ PageLayout layoutLyricPage(const Ctx& ctx, const Song& song, const Page& page,
   // 任务A 保入画布：到下限仍超高继续等比缩（整块同比例）。
   while (total() > limitFor() && zh > 1.0) zh *= 0.95;
   double pin = pinOf(), en = enOf();
-  double y = std::max(10 * s, (H - 56 * s - total()) / 2);
+  // 单行歌词垂直居中（beta.6）：不预留 56s 偏移，整块中心=画布中心
+  // （上下边距差折半，与 .pro 同口径）；多行保留原预留。
+  auto centeredY = [&] {
+    return n == 1 ? std::max(0.0, (H - total()) / 2 +
+                                 (ctx.opt.marginT - ctx.opt.marginB) * s / 2)
+                  : std::max(10 * s, (H - 56 * s - total()) / 2);
+  };
+  double y = centeredY();
   PageLayout out;
   double textW = 0;
   for (size_t i = 0; i < page.lines.size(); ++i)
@@ -595,7 +602,7 @@ PageLayout layoutLyricPage(const Ctx& ctx, const Song& song, const Page& page,
       const double f = fit.zhSize / decoZh;
       if (f > 0 && f < 1.0) {
         zh *= f; pin = pinOf(); en = enOf(); textW *= f;
-        y = std::max(10 * s, (H - 56 * s - total()) / 2);
+        y = centeredY();
       }
     }
   }

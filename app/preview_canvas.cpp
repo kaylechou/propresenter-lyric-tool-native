@@ -375,7 +375,7 @@ void PreviewCanvas::paintContent(QPainter& p) {
       textW = availW;
     }
   }
-  double blockTop = (ch - m.totalHeight) / 2;
+  double blockTop = (ch - m.totalHeight) / 2 + (opt_.marginT - opt_.marginB) * s / 2; // 单行垂直居中，边距口径同 .pro
   // 装饰 fit 若缩小字号，文字块必须同步缩小（1.1.1）：此前只取
   // geometry 不取 shrunk 尺寸，装饰行落进原文字块压住拼音行。
   lyriccore::DecoGeometry decoGeo;
@@ -398,7 +398,7 @@ void PreviewCanvas::paintContent(QPainter& p) {
       m.zhSize *= f; m.pinSize *= f; m.enSize *= f;
       m.zhBoxHeight *= f; m.blockHeight *= f; m.totalHeight *= f;
       m.gapAfterPinyin *= f; m.gapAfterLyrics *= f; m.lineGap *= f;
-      blockTop = (ch - m.totalHeight) / 2;
+      blockTop = (ch - m.totalHeight) / 2 + (opt_.marginT - opt_.marginB) * s / 2;
       textW *= f;
     }
   }
