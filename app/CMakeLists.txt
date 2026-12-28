@@ -19,7 +19,7 @@ target_link_libraries(mainwindow PUBLIC lyriccore Qt6::Widgets Qt6::Network Qt6:
 # 密钥保护平台库：Win DPAPI（crypt32）/ Mac Keychain（Security 框架）；
 # 其它平台走 secret_store 本机绑定混淆兜底，无额外链接。
 if(WIN32)
-  target_link_libraries(mainwindow PRIVATE crypt32)
+  target_link_libraries(mainwindow PRIVATE crypt32 shell32)
 elseif(APPLE)
   target_link_libraries(mainwindow PRIVATE "-framework Security")
 endif()
@@ -53,7 +53,7 @@ set_target_properties(ProPagesTool PROPERTIES
 #      BUNDLE) 一并进包，不需要单独 install 规则（白名单不变）。
 # 窗口/任务栏：PNG 尺寸集经 Qt 资源嵌入 exe，main.cpp setWindowIcon 全尺寸
 # （此前从未设置，窗口图标靠系统兜底）。图标=方案B源图全幅，勿加边框裁切。
-qt_add_resources(ProPagesTool "app_icon" PREFIX "/icons" BASE "icons"
+qt_add_resources(mainwindow "app_icon" PREFIX "/icons" BASE "icons"
   FILES icons/app-16.png icons/app-32.png icons/app-48.png icons/app-64.png
         icons/app-128.png icons/app-256.png icons/app-512.png)
 configure_file(Info.plist.in ${CMAKE_CURRENT_BINARY_DIR}/Info.plist @ONLY)

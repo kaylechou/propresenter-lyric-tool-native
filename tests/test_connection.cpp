@@ -4,6 +4,7 @@
 #include <QCheckBox>
 #include <QFile>
 #include <QComboBox>
+#include <QIcon>
 #include <QListWidget>
 #include <QAbstractItemView>
 #include <QMenuBar>
@@ -680,6 +681,12 @@ CHECK(win.findChild<QListWidget*>("themeList") != nullptr);
   // [services] 帮助菜单接线：版本单一来源、动作 objectName、反馈对话框
   // 只构造不断言打开浏览器（离线，不真提交）。
   CHECK(win.appVersion() == QStringLiteral("1.2.0-beta.6"));
+    // beta.6 任务栏通用图标回归：图标资源须可载入（非空、多尺寸）
+    Q_INIT_RESOURCE(app_icon);
+    QIcon appIcon;
+    for (int sz : {16, 32, 48, 64, 128, 256})
+      appIcon.addFile(QStringLiteral(":/icons/app-%1.png").arg(sz));
+    CHECK(!appIcon.isNull() && appIcon.availableSizes().size() >= 4);
   CHECK(!win.updateCheckInFlight());
   const QList<QAction*> top = win.menuBar()->actions();
   CHECK(top.size() > 5 && top[5]->menu() != nullptr);
