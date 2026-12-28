@@ -365,6 +365,23 @@ int main(int argc, char** argv) {
     CHECK(nextLinePlacement("bottom-right",1280,720).align == TextAlign::Right);
     CHECK(nextLinePlacement("top-left",1280,720).top);
     CHECK(nextLinePlacement("top-right",1280,720).align == TextAlign::Right);
+    // beta.6 下一句防溢出：长句缩字号、超长截断省略、边距钳进画布
+    {
+      const std::string longLine(60, 'x');
+      auto fit = fitNextLine(longLine, 36, 1140);
+      CHECK(fit.fontSize < 36 && fit.fontSize >= 16);
+      CHECK(nextLineTextUnits(fit.text) * fit.fontSize * 1.06 <= 1140.5);
+      std::string cjk; for (int i=0;i<80;++i) cjk += "\xe4\xb8\xbb";
+      auto fit2 = fitNextLine(cjk, 36, 1140);
+      CHECK(fit2.text.size() < cjk.size());
+      CHECK(nextLineTextUnits(fit2.text) * fit2.fontSize * 1.06 <= 1140.5);
+      CHECK(nextLineDisplayText("abc").rfind("\xe4\xb8\x8b\xe4\xb8\x80\xe5\x8f\xa5 \xe2\x86\x92 abc",0)==0);
+      CHECK(nextLineDisplayText(nextLineDisplayText("abc")) == nextLineDisplayText("abc"));
+      auto place = nextLinePlacement("bottom",1280,720,0,0,0,900);
+      CHECK(place.y >= 0 && place.y + 50 <= 720);
+      auto place2 = nextLinePlacement("top",1280,720,2000,900,0,0);
+      CHECK(place2.x + place2.w <= 1280.5 && place2.y + 50 <= 720);
+    }
     CHECK(normalizeNextLinePos("bad") == "bottom");
     Song es; es.title = "Title";
     Section sec; sec.name = "主歌";

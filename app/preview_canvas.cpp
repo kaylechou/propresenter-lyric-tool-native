@@ -869,8 +869,13 @@ void PreviewCanvas::paintContent(QPainter& p) {
     if (i + 1 < page_.lines.size()) y += m.lineGap;
   }
   if (!opt_.nextLine.isEmpty() && !page_.isTitlePage) {
+    const auto nxPlace0 = lyriccore::nextLinePlacement(
+        opt_.nextLinePos.toStdString(), cw, ch, opt_.marginL, opt_.marginT,
+        opt_.marginR, opt_.marginB);
+    const auto nxFit = lyriccore::fitNextLine(
+        lyriccore::nextLineDisplayText(opt_.nextLine.toStdString()), opt_.nextLineSize * s, nxPlace0.w);
     QFont f(family);
-    f.setPixelSize(std::max(9, int(S(opt_.nextLineSize * s))));
+    f.setPixelSize(std::max(9, int(S(nxFit.fontSize))));
     p.setFont(f);
     QColor nc = opt_.nextLineColor.isEmpty() ? textColor
                                              : QColor(opt_.nextLineColor);
@@ -885,6 +890,6 @@ void PreviewCanvas::paintContent(QPainter& p) {
                    : place.align == lyriccore::TextAlign::Right
                          ? Qt::AlignRight
                          : Qt::AlignCenter,
-               opt_.nextLine);
+               QString::fromStdString(nxFit.text));
   }
 }

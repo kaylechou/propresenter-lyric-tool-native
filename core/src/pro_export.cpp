@@ -994,6 +994,8 @@ std::vector<uint8_t> exportPro(const Song& song, const std::vector<Page>& pages,
             opt.nextLinePos, opt.canvasW, opt.canvasH, opt.marginL,
             opt.marginT, opt.marginR, opt.marginB);
         nx.align = nxPlace.align; nx.shadowOff = true;
+        const auto nxFit = fitNextLine(nextLineDisplayText(nxText), nx.fontSize, nxPlace.w);
+        nx.fontSize = nxFit.fontSize; nxText = nxFit.text;
         elements.push_back(textElement(ids, "NextLine", nxText, nxPlace.x,
                                        nxPlace.y, nxPlace.w, 50.0 * s, nx));
       }

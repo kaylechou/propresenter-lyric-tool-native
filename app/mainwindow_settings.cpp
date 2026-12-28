@@ -229,6 +229,8 @@ void MainWindow::syncUiFromAdv(const QStringList& presentFields) {
     QSignalBlocker block(toneCheck_);
     toneCheck_->setChecked(a.pyTone != "none");
   }
+  if (toneCheck_ && pinyinCheck_)
+    toneCheck_->setEnabled(pinyinCheck_->isChecked());
   if (has("transLangs") && !a.transLangs.empty())
     setTargetLangCode(QString::fromUtf8(a.transLangs.front().code));
   if (!presentFields.isEmpty() &&

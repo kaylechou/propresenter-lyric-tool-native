@@ -7,6 +7,8 @@
 #include <cstdint>
 #include <map>
 #include <vector>
+#include <algorithm>
+#include <cmath>
 namespace lyriccore {
 // 导出 options 独立头（ARCHITECTURE.md §8-C1 解耦）：ProOptions/PptxOptions
 // 及依赖类型住这里，theme/settings 只依赖本头、不再反向拖入导出实现头；
@@ -124,17 +126,64 @@ inline NextLinePlacement nextLinePlacement(
   const std::string p = normalizeNextLinePos(pos);
   const double s = canvasH / kCanvasBaseH;
   NextLinePlacement out;
-  out.x = 70.0 * s + marginL * s;
-  out.w = canvasW - 140.0 * s - (marginL + marginR) * s;
+  out.x = std::clamp(70.0 * s + marginL * s, 0.0, std::max(0.0, canvasW - 40.0 * s));
+  out.w = std::max(40.0 * s, std::min(canvasW - out.x,
+                   canvasW - 140.0 * s - (marginL + marginR) * s));
   out.top = p.rfind("top", 0) == 0;
-  out.y = out.top ? 34.0 * s + marginT * s
-                  : canvasH - 84.0 * s - marginB * s;
+  // 框高 50*s：y 钳进画布，边距再大下一句也不溢出画布（beta.6）
+  out.y = std::clamp(out.top ? 34.0 * s + marginT * s
+                             : canvasH - 84.0 * s - marginB * s,
+                     0.0, std::max(0.0, canvasH - 50.0 * s));
   out.align = p.size() >= 5 && p.compare(p.size() - 5, 5, "-left") == 0
                   ? TextAlign::Left
               : p.size() >= 6 && p.compare(p.size() - 6, 6, "-right") == 0
                   ? TextAlign::Right
                   : TextAlign::Center;
   return out;
+}
+
+// 下一句防溢出（beta.6 真机）：长句按估算宽度缩字号塞进框宽单行，
+// 缩到下限仍放不下才省略号截断；预览/.pro/.pptx 共用，绝不溢出画布。
+// 宽度估算：CJK/全角 1em、ASCII 0.55em、空格 0.3em（粗体留 6% 余量）。
+inline double nextLineTextUnits(const std::string& t) {
+  double u = 0;
+  for (size_t i = 0; i < t.size();) {
+    const unsigned char c = static_cast<unsigned char>(t[i]);
+    size_t len = c < 0x80 ? 1 : (c >> 5) == 0x6 ? 2 : (c >> 4) == 0xE ? 3 : 4;
+    if (i + len > t.size()) len = 1;
+    u += len == 1 ? (c == ' ' ? 0.3 : 0.55) : 1.0;
+    i += len;
+  }
+  return u;
+}
+// 下一句显示格式（beta.6 用户定）：「下一句 → XXXXX」，预览/.pro/.pptx
+// 共用；已带前缀不重复加。箭头 U+2192。
+inline std::string nextLineDisplayText(const std::string& text) {
+  const std::string prefix = "\xe4\xb8\x8b\xe4\xb8\x80\xe5\x8f\xa5 \xe2\x86\x92 ";
+  if (text.empty() || text.rfind(prefix, 0) == 0) return text;
+  return prefix + text;
+}
+struct NextLineFit { double fontSize; std::string text; };
+inline NextLineFit fitNextLine(const std::string& text, double baseSize,
+                               double boxW) {
+  const double units = nextLineTextUnits(text);
+  if (units <= 0 || boxW <= 0) return {baseSize, text};
+  const double fitSize = boxW / (units * 1.06);
+  if (fitSize >= baseSize) return {baseSize, text};
+  const double minSize = std::max(12.0, baseSize * 0.45);
+  if (fitSize >= minSize) return {fitSize, text};
+  // 截断到 minSize 能放下的宽度 + 省略号
+  const double maxUnits = boxW / (minSize * 1.06) - 1.0;
+  std::string out; double u = 0;
+  for (size_t i = 0; i < text.size();) {
+    const unsigned char c = static_cast<unsigned char>(text[i]);
+    size_t len = c < 0x80 ? 1 : (c >> 5) == 0x6 ? 2 : (c >> 4) == 0xE ? 3 : 4;
+    if (i + len > text.size()) len = 1;
+    const double w = len == 1 ? (c == ' ' ? 0.3 : 0.55) : 1.0;
+    if (u + w > maxUnits) break;
+    out.append(text, i, len); u += w; i += len;
+  }
+  return {minSize, out + "\xe2\x80\xa6"};
 }
 // 通用背景形状 + 逐行显示 + 下一句 + 版权（Electron shape*/revealMode/
 // nextLine/CCLI 口径）

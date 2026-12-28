@@ -947,8 +947,10 @@ std::vector<uint8_t> exportPptx(const Song& song, const std::vector<Page>& pages
         nx.x = nxPlace.x;
         nx.y = nxPlace.y;
         nx.w = nxPlace.w;
-        nx.h = boxH(opt.nextLineSize * ctx.s, 1.16);
-        nx.size = opt.nextLineSize * ctx.s; nx.bold = false;
+        const auto nxFit = fitNextLine(nextLineDisplayText(nxText), opt.nextLineSize * ctx.s, nxPlace.w);
+        nx.text = nxFit.text;
+        nx.h = boxH(nxFit.fontSize, 1.16);
+        nx.size = nxFit.fontSize; nx.bold = false;
         nx.align = alignCode(nxPlace.align); nx.strokePt = 0.75;
         lay.shapes.push_back(nx);
       }

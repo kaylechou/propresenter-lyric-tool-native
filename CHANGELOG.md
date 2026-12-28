@@ -5,6 +5,8 @@
 - [app/启动提速] 真实启动（钩子在场）时字体全量枚举+下拉填充延到主窗口显示后空闲（构造期仅当前字体占位，搜索先触发同步懒补齐只跑一次）；34 主题缩略图+大预览渲染延后空闲（themeCardsDeferred_ 挡构造期 retranslate 偷跑）；NetworkWatch 改 show 后空闲启动不挡首屏。测试无钩子走同步旧路，断言不变。
 - [app/桌面图标] CI 冒烟实证静默安装零快捷方式：CPACK_NSIS_CREATE_ICONS_EXTRA 不执行，真机桌面无图标同源；快捷方式命令改走 CPACK_NSIS_EXTRA_INSTALL_COMMANDS 安装段恒执行。
 - [CI/安装冒烟] Windows job 新增 NSIS 静默安装冒烟：/S 安装→断言 exe/ProPagesTool.ico/Qt 运行时→断言桌面或开始菜单快捷方式存在→offscreen 启动已安装 exe 8 秒断言存活→静默卸载。补此前只验 zip 内容、安装/快捷方式/启动零验证的盲区。
+- [app/下一句格式+溢出] 显示格式「下一句 → XXXXX」（预览/.pro/.pptx 共用、不重复加前缀）； 长句按估算宽度缩字号塞进框宽、超长省略号截断，预览/.pro/.pptx 共用 fitNextLine；placement 边距钳进画布，绝不溢出。
+- [app/拼音开关] 拼音开/关+带调可选联动：拼音关时带调置灰（状态保留），设置载入同步；预览/导出/分页高度全走开关。
 - [版本] LYRICTOOL_DISPLAY_VERSION 1.2.0-beta.6，产物 ProPagesTool-1.2.0-beta.6-*，pre-release。
 - [未验] Win 真机启动屏观感/实际时长/覆盖安装图标、Mac 真机、ProPresenter/PowerPoint、真实网络/云OCR、ja/ko 母语。
 

@@ -701,6 +701,10 @@ pinyinCheck_ = new QCheckBox(QStringLiteral("逐字拼音"), importPage);
 pinyinCheck_->setObjectName("pinyinCheck"); pinyinCheck_->setProperty("class", "pill"); pinyinCheck_->setChecked(true);
 toneCheck_ = new QCheckBox(QStringLiteral("拼音带音调"), importPage);
 toneCheck_->setObjectName("toneCheck"); toneCheck_->setProperty("class", "pill"); toneCheck_->setChecked(true); // 带调可选，默认带调
+// 拼音开关（开/关）+带调可选联动：拼音关时带调置灰不可点（状态保留，
+// 重开拼音恢复原带调选择）；菜单开关同走这两个 checkbox 自动同步。
+connect(pinyinCheck_, &QCheckBox::toggled, this,
+        [this](bool on) { if (toneCheck_) toneCheck_->setEnabled(on); });
 titleFollowCheck_ = new QCheckBox(QStringLiteral("歌名页跟随整首最长行规则"), importPage);
 titleFollowCheck_->setObjectName("titleFollowCheck"); titleFollowCheck_->setProperty("class", "pill"); titleFollowCheck_->setChecked(true);
 titleFollowCheck_->setToolTip(titleFollowCheck_->text());
