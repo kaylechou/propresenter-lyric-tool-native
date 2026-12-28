@@ -349,7 +349,7 @@ jobs:
 
   macos:
     name: macOS universal (.app zip, unsigned)
-    runs-on: macos-14  # macos-15 队列 2026-12-28 三次排队约15分钟被取消；macos-latest 新 SDK 已移除 AGL（CI 实证），14 的 SDK 仍有 AGL
+    runs-on: macos-15-intel  # macos-15 队列 2026-12-28 三次排队约15分钟被取消，换 Intel 池；macos-latest 新 SDK 已移除 AGL（CI 实证）
     timeout-minutes: 90  # 1.1.0 起多 poppler 双架构源码构建
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
