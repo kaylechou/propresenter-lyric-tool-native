@@ -312,8 +312,11 @@ jobs:
             (Join-Path ([Environment]::GetFolderPath("Desktop")) "Pro Pages tool.lnk"),
             (Join-Path $env:PUBLIC "Desktop\Pro Pages tool.lnk"),
             (Join-Path ([Environment]::GetFolderPath("Programs")) "Pro Pages tool.lnk"))
+          Start-Sleep -Seconds 3
           $found = $lnks | Where-Object { Test-Path $_ }
           Write-Host "shortcuts found: $($found -join '; ')"
+          Write-Host "desktop=$([Environment]::GetFolderPath('Desktop')) programs=$([Environment]::GetFolderPath('Programs')) public=$env:PUBLIC user=$env:USERNAME"
+          Get-ChildItem "C:\Users","C:\ProgramData\Microsoft\Windows\Start Menu" -Recurse -Filter "Pro Pages tool.lnk" -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "lnk anywhere: $($_.FullName)" }
           if (-not $found) { throw "no desktop/start-menu shortcut created" }
           $env:QT_QPA_PLATFORM = "offscreen"
           $app = Start-Process (Join-Path $dest "Pro Pages tool.exe") -PassThru
