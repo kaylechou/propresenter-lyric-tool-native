@@ -146,6 +146,7 @@ int main(int argc, char** argv) {
 
   // ---- .pro：RTF 多段 + 逐句折叠 + 逐段贯通 ----
   ProOptions opt; opt.withPinyin = true; opt.withEnglish = true;
+  opt.strokeWidthAt720 = 4;  // 描边默认关（beta.7），本节显式开描边验 RTF 等比
   auto pro = exportPro(song, pages, opt, uuids);
   std::string ps = strOf(pro);
   CHECK(writeFile(proPath, pro));

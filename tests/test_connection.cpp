@@ -724,6 +724,13 @@ CHECK(win.findChild<QListWidget*>("themeList") != nullptr);
     CHECK(fontPreview != nullptr && !fontPreview->text().isEmpty());
     auto* fontCombo = win.findChild<QComboBox*>("fontCombo");
     CHECK(fontCombo != nullptr && fontCombo->count() > 1);
+    // 首次展开即全量（beta.7）：下拉项数 == 系统字体总数
+    if (auto* fc = win.findChild<QLabel*>("fontCountLabel")) {
+      // shown=全部系统字体；count 可多 1 项当前字体占位（本机未装时）
+      CHECK(fc->property("fontShown").toInt() ==
+            fc->property("fontTotal").toInt());
+      CHECK(fontCombo->count() >= fc->property("fontTotal").toInt());
+    }
     // beta.7 字体下拉每项以该字体渲染+中文样字：delegate 绘制不崩、
     // 行高固定、item 文本不被样字污染（搜索/选中口径不变）。
     if (fontCombo && fontCombo->count() > 0) {

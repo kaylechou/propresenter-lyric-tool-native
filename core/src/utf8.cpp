@@ -48,6 +48,16 @@ std::string encodeUtf8(char32_t cp) {
 std::string encodeUtf8(const std::vector<char32_t>& cps) {
   std::string o; for (auto cp : cps) o += encodeUtf8(cp); return o;
 }
+std::string sanitizeUtf8(const std::string& s) {
+  std::vector<char32_t> keep;
+  for (char32_t cp : decodeUtf8(s)) {
+    if (cp == 0) continue;
+    if (cp < 0x20 && cp != '\n' && cp != '\t') continue;
+    if (cp == 0x7F) continue;
+    keep.push_back(cp);
+  }
+  return encodeUtf8(keep);
+}
 size_t charCount(const std::string& s) { return decodeUtf8(s).size(); }
 bool isHan(char32_t cp) { return (cp >= 0x4E00 && cp <= 0x9FFF) || (cp >= 0x3400 && cp <= 0x4DBF); }
 std::string trim(const std::string& s) {

@@ -262,10 +262,14 @@ void PreviewCanvas::paintContent(QPainter& p) {
   if (opt_.manualBold) bold = opt_.bold;
   if (opt_.manualItalic) italic = opt_.italic;
   if (opt_.manualAlign) align = opt_.align;
+  // 描边/阴影默认关（beta.7）：关时主题效果也不显示，与导出一致。
   if (opt_.strokeOn) {
     strokeW = opt_.strokeWidth;
     strokeColor = qcolor(opt_.strokeColor.toStdString(), strokeColor);
+  } else {
+    strokeW = 0;
   }
+  if (!opt_.shadowOn) hasShadow = false;
   if (opt_.shadowOn) {
     hasShadow = true;
     shadowColor = qcolor(opt_.shadowColor.toStdString(), Qt::black);
@@ -771,9 +775,11 @@ void PreviewCanvas::paintContent(QPainter& p) {
                                    d.run->gradientTo->b)};
         else if (!(d.fmt && d.fmt->gradientOn && !*d.fmt->gradientOn) &&
                  !(d.run && d.run->gradientOn && !*d.run->gradientOn)) {
+          // 渐变默认关（beta.7）：关时主题渐变也不显示，与导出一致
+          // （逐字/逐句显式渐变仍按其自身设置，见上方分支）。
           if (opt_.gradientOn)
             grad = {QColor(opt_.gradientFrom), QColor(opt_.gradientTo)};
-          else if (!opt_.manualColor && theme_ && theme_->gradient)
+          else if (false && !opt_.manualColor && theme_ && theme_->gradient)
             grad = {QColor::fromRgbF(theme_->gradient->start.r,
                                      theme_->gradient->start.g,
                                      theme_->gradient->start.b),

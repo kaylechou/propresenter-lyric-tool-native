@@ -957,20 +957,8 @@ std::vector<uint8_t> exportPptx(const Song& song, const std::vector<Page>& pages
     }
     lay.shapes.insert(lay.shapes.begin(), under.begin(), under.end());
     if (opt.showNextLine && !pages[i].isTitlePage) {
-      std::string nxText;
-      const bool lastOfSection =
-          i + 1 >= nSlides ||
-          pages[i + 1].sectionName != pages[i].sectionName;
-      if (lastOfSection) {
-        auto it = opt.nextLineCustom.find(pages[i].sectionName);
-        if (it != opt.nextLineCustom.end()) nxText = it->second;
-      }
-      if (nxText.empty())
-        for (int ni = i + 1; ni < nSlides; ++ni) {
-          if (pages[ni].blank() || pages[ni].isTitlePage) continue;
-          nxText = pages[ni].lines[0];
-          break;
-        }
+      std::string nxText = resolveNextLineText(
+          pages, (size_t)i, opt.nextLineCustom, opt.nextLineMode);
       if (!nxText.empty()) {
         Shape nx; nx.name = "NextLine"; nx.text = nxText;
         Rgb dim = opt.nextLineColor ? *opt.nextLineColor : pctx.opt.color;

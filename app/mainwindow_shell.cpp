@@ -873,25 +873,17 @@ void MainWindow::fillNextLinePreviewOpt(int pageIdx,
     opt.nextLineColor = QString::fromUtf8(v->stringValue);
   if (auto* v = adv_.extra.find("tqQtNextLinePos"); v && v->isString())
     opt.nextLinePos = QString::fromUtf8(v->stringValue);
-  const bool lastOfSection =
-      pageIdx + 1 >= (int)pages_.size() ||
-      pages_[(size_t)pageIdx + 1].sectionName !=
-          pages_[(size_t)pageIdx].sectionName;
-  if (lastOfSection) {
-    if (auto* v = adv_.extra.find("tqQtNextLineCustom");
-        v && v->isObject()) {
-      if (auto* hit = v->find(pages_[(size_t)pageIdx].sectionName);
-          hit && hit->isString() && !hit->stringValue.empty()) {
-        opt.nextLine = QString::fromUtf8(hit->stringValue);
-        return;
-      }
-    }
-  }
-  for (size_t ni = (size_t)pageIdx + 1; ni < pages_.size(); ++ni)
-    if (!pages_[ni].blank() && !pages_[ni].isTitlePage) {
-      opt.nextLine = QString::fromUtf8(pages_[ni].lines[0]);
-      break;
-    }
+  // 段末三档与导出共用 core 解析（beta.7）：auto/none/custom。
+  std::map<std::string, std::string> custom, mode;
+  if (auto* v = adv_.extra.find("tqQtNextLineCustom");
+      v && v->isObject())
+    for (const auto& [k, val] : v->objectValue)
+      if (val.isString()) custom[k] = val.stringValue;
+  if (auto* v = adv_.extra.find("tqQtNextLineMode"); v && v->isObject())
+    for (const auto& [k, val] : v->objectValue)
+      if (val.isString()) mode[k] = val.stringValue;
+  opt.nextLine = QString::fromUtf8(lyriccore::resolveNextLineText(
+      pages_, (size_t)pageIdx, custom, mode));
 }
 void MainWindow::refreshPreviewCanvas() {
   if (!previewCanvas_) return;

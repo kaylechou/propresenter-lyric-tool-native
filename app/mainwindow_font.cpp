@@ -23,7 +23,9 @@
 #include <QStyledItemDelegate>
 #include <QListView>
 #include <QAbstractItemView>
+#include <QEvent>
 #include <QTimer>
+#include <functional>
 #include <memory>
 #include <QHash>
 
@@ -73,6 +75,16 @@ class FontItemDelegate : public QStyledItemDelegate {
     return f;
   }
   mutable QHash<QString, QFont> cache_;
+};
+// 首次展开字体下拉即全量（beta.7）：启动延后枚举时若用户抢在空闲
+// 填充前展开，弹出层 Show 时同步补齐全量再显示，不只见占位一项。
+class FontPopupFilter : public QObject {
+ public:
+  std::function<void()> onShow;
+  bool eventFilter(QObject*, QEvent* e) override {
+    if (e->type() == QEvent::Show && onShow) onShow();
+    return false;
+  }
 };
 }  // namespace
 
@@ -191,6 +203,23 @@ if (startupDeferHeavyWork()) {
 } else {
   fillFonts(QString());
 }
+// 首次展开补齐：弹出层显示前若全量未填充（fontTotal 未设），先同步
+// 枚举填充全部字体（搜索框有词时按词过滤），首次展开即全量。
+{
+  auto* filter = new FontPopupFilter();
+  filter->setParent(fontCombo_);
+  filter->onShow = [this, fillFonts, fontCount] {
+    if (fontCount->property("fontTotal").toInt() <= 0) {
+      QString f;
+      if (auto* search = findChild<QLineEdit*>(
+              QStringLiteral("fontSearch")))
+        f = search->text().trimmed();
+      fillFonts(f);
+    }
+  };
+  fontView->window()->installEventFilter(filter);
+  fontView->installEventFilter(filter);
+}
 auto* fontSearch = new QLineEdit(page);
 fontSearch->setObjectName("fontSearch");
 fontSearch->setPlaceholderText(
@@ -292,6 +321,34 @@ styleRow->addStretch();
 auto* styleRowLabel = new QLabel(QStringLiteral("粗体 / 斜体"), page);
 styleRowLabel->setObjectName("fontStyleRowLabel");
 styleForm->addRow(styleRowLabel, styleRow);
+// 字体效果可选（beta.7）：描边/阴影/渐变开关，默认全关；关时预览与
+// 导出都不带该效果（主题效果也不强制打开），开时用高级设置数值。
+auto* fxRow = new QHBoxLayout();
+fxRow->setSpacing(28);
+auto mkFx = [this, page, fxRow](const char* name, const QString& text,
+                                bool init, auto setter) {
+  auto* box = new QCheckBox(text, page);
+  box->setObjectName(QLatin1String(name));
+  box->setChecked(init);
+  connect(box, &QCheckBox::toggled, this, [this, setter](bool on) {
+    setter(on);
+    refreshFontPreview();
+    refreshPreviewCanvas();
+    scheduleAutoSave();
+  });
+  fxRow->addWidget(box);
+  return box;
+};
+mkFx("strokeCheck", QStringLiteral("描边"), adv_.strokeOn,
+     [this](bool on) { adv_.strokeOn = on; });
+mkFx("shadowCheck", QStringLiteral("阴影"), adv_.shadowOn,
+     [this](bool on) { adv_.shadowOn = on; });
+mkFx("gradientCheck", QStringLiteral("渐变"), adv_.textGradOn,
+     [this](bool on) { adv_.textGradOn = on; });
+fxRow->addStretch();
+auto* fxLabel = new QLabel(QStringLiteral("字体效果"), page);
+fxLabel->setObjectName("fontEffectsLabel");
+styleForm->addRow(fxLabel, fxRow);
 auto* alignCombo = new QComboBox(page); alignCombo->setObjectName("alignCombo");
 alignCombo->addItems({QStringLiteral("左对齐"), QStringLiteral("右对齐"),
                       QStringLiteral("居中")});
@@ -370,6 +427,14 @@ void MainWindow::refreshFontPreview() {
   if (auto* boldCheck = findChild<QCheckBox*>(QStringLiteral("boldCheck"))) {
     QSignalBlocker block(boldCheck);
     boldCheck->setChecked(bold_);
+  }
+  for (const auto& [name, on] : {std::pair{"strokeCheck", adv_.strokeOn},
+                                 {"shadowCheck", adv_.shadowOn},
+                                 {"gradientCheck", adv_.textGradOn}}) {
+    if (auto* box = findChild<QCheckBox*>(QLatin1String(name))) {
+      QSignalBlocker block(box);
+      box->setChecked(on);
+    }
   }
   if (auto* italicCheck =
           findChild<QCheckBox*>(QStringLiteral("italicCheck"))) {

@@ -577,6 +577,7 @@ auto* nxGroup = new QGroupBox(QStringLiteral("下一句提示"), page);
 nxGroup->setObjectName("paraNextLineGroup");
 auto* nxLayout = new QVBoxLayout(nxGroup);
 QLineEdit* nxEditPtr = nullptr;
+QComboBox* nxModePtr = nullptr;
 {
   auto* nxRow = new QHBoxLayout();
   auto* nxCheck = new QCheckBox(QStringLiteral("显示下一句"), page);
@@ -589,6 +590,39 @@ QLineEdit* nxEditPtr = nullptr;
     scheduleAutoSave();
   });
   nxRow->addWidget(nxCheck);
+  // 段末下一句三档（beta.7）：显示下一段首句/不显示/自定义文本，
+  // 按段落名存 tqQtNextLineMode；旧设置只有自定义文本时回填 custom。
+  auto* nxModeLabel = new QLabel(QStringLiteral("段末下一句"), page);
+  nxModeLabel->setObjectName("nextLineModeLabel");
+  nxRow->addWidget(nxModeLabel);
+  auto* nxMode = new QComboBox(page);
+  nxMode->setObjectName("nextLineModeCombo");
+  nxMode->addItem(QStringLiteral("显示下一段首句"), QStringLiteral("auto"));
+  nxMode->addItem(QStringLiteral("不显示"), QStringLiteral("none"));
+  nxMode->addItem(QStringLiteral("自定义文本"), QStringLiteral("custom"));
+  nxMode->setMaximumWidth(190);
+  connect(nxMode, &QComboBox::currentIndexChanged, this,
+          [this, nxMode, nxEditPtr](int i) {
+            const int row = sectionList_ ? sectionList_->currentRow() : -1;
+            if (row < 0 || row >= (int)song_.sections.size()) return;
+            auto* obj = adv_.extra.find("tqQtNextLineMode");
+            if (!obj) {
+              adv_.extra.set("tqQtNextLineMode",
+                             lyriccore::JsonValue::makeObject());
+              obj = adv_.extra.find("tqQtNextLineMode");
+            }
+            obj->set(song_.sections[(size_t)row].name,
+                     lyriccore::JsonValue(
+                         nxMode->itemData(i).toString().toStdString()));
+            if (nxEditPtr)
+              nxEditPtr->setEnabled(
+                  nxMode->itemData(i).toString() ==
+                  QStringLiteral("custom"));
+            refreshPreview();
+            scheduleAutoSave();
+          });
+  nxModePtr = nxMode;
+  nxRow->addWidget(nxMode);
   auto* nxLabel = new QLabel(QStringLiteral("本段下一句"), page);
   nxLabel->setObjectName("nextLineLabel");
   nxRow->addWidget(nxLabel);
@@ -690,7 +724,7 @@ pl->addWidget(nxGroup);
 // 选中段落变化：段落名/下一句自定义回填（C④次要：此前不回填，
 // 用户看不到已存下一句、误以为没存）+ 标签预览色块跟随。
 connect(sectionList_, &QListWidget::currentRowChanged, this,
-        [this, nameEdit, nxEditPtr, refreshChip](int r) {
+        [this, nameEdit, nxEditPtr, nxModePtr, refreshChip](int r) {
           if (r >= 0 && r < (int)song_.sections.size()) {
             const std::string& secName = song_.sections[(size_t)r].name;
             QSignalBlocker blockName(nameEdit);
@@ -702,6 +736,18 @@ connect(sectionList_, &QListWidget::currentRowChanged, this,
                 custom = QString::fromUtf8(v->stringValue);
             QSignalBlocker blockNx(nxEditPtr);
             nxEditPtr->setText(custom);
+            QString mode = custom.isEmpty() ? QStringLiteral("auto")
+                                            : QStringLiteral("custom");
+            if (auto* obj = adv_.extra.find("tqQtNextLineMode");
+                obj && obj->isObject())
+              if (auto* v = obj->find(secName); v && v->isString())
+                mode = QString::fromUtf8(v->stringValue);
+            if (nxModePtr) {
+              QSignalBlocker blockMode(nxModePtr);
+              const int mi = nxModePtr->findData(mode);
+              nxModePtr->setCurrentIndex(mi >= 0 ? mi : 0);
+            }
+            nxEditPtr->setEnabled(mode == QStringLiteral("custom"));
           }
           refreshChip();
           // B路真机审计：禁用态即时跟随选择，不等 600ms 定时器
@@ -772,6 +818,11 @@ if (oldName != newName) {
       const std::string custom = v->stringValue;
       obj->set(newName, lyriccore::JsonValue(custom));
     }
+  }
+  if (auto* obj = adv_.extra.find("tqQtNextLineMode");
+      obj && obj->isObject()) {
+    if (auto* v = obj->find(oldName); v && v->isString())
+      obj->set(newName, lyriccore::JsonValue(v->stringValue));
   }
 }
 return repaginate();

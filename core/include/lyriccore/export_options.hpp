@@ -164,6 +164,13 @@ inline double nextLineTextUnits(const std::string& t) {
 }
 // 下一句显示格式（beta.6 用户定）：「下一句 → XXXXX」，预览/.pro/.pptx
 // 共用；已带前缀不重复加。箭头 U+2192。
+// 段末下一句三档解析（预览/.pro/.pptx 共用，beta.7）：返回本页应显示
+// 的下一句原文（不含「下一句 →」前缀），空串=不显示。mode/custom
+// 以段落名为键；非段末页恒取下一非空非歌名页首行。
+struct Page;
+std::string resolveNextLineText(const std::vector<Page>& pages, size_t pageIdx,
+    const std::map<std::string, std::string>& custom,
+    const std::map<std::string, std::string>& mode);
 inline std::string nextLineDisplayText(const std::string& text) {
   const std::string prefix = "\xe4\xb8\x8b\xe4\xb8\x80\xe5\x8f\xa5 \xe2\x86\x92 ";
   if (text.empty() || text.rfind(prefix, 0) == 0) return text;
@@ -244,7 +251,7 @@ struct ProOptions {
   // 主题应用 applyTheme 同步此项（主题无渐变则清掉，防残留）。
   std::optional<TextGradient> gradient;
   Rgb strokeColor{0,0,0};
-  double strokeWidthAt720 = 4;           // 中文描边宽：按 zhActual/100 等比（720 基准）
+  double strokeWidthAt720 = 0;  // 默认无描边（beta.7 用户定）           // 中文描边宽：按 zhActual/100 等比（720 基准）
   // 中文（歌名/歌词）样式，默认值与加字段前行为一致；主题应用见
   // theme.hpp applyTheme。拼音层恒居中/行距 1.0（逐字定位），英文层
   // 跟 align/lineHeight 但字体/粗细/阴影保持对照版固定样式。
@@ -286,6 +293,11 @@ struct ProOptions {
   std::string revealMode = "none";  // none/line/word
   bool showNextLine = false;        // 下一句小字（页底）
   std::map<std::string, std::string> nextLineCustom;  // 段落名->自定义下一句
+  // 段末下一句三档（段落名->"auto"/"none"/"custom"，beta.7）：
+  // auto=显示下一段首句；none=段末页不显示；custom=显示自定义文本
+  // （空则不显示）。未设档时有自定义文本按 custom（旧设置迁移），
+  // 否则 auto。非段末页不受影响，恒取下一页首行。
+  std::map<std::string, std::string> nextLineMode;
   double nextLineSize = 36.0;       // 720 基准
   std::optional<Rgb> nextLineColor;
   std::string nextLinePos = "bottom";  // bottom/top/bottom-left/bottom-right/top-left/top-right
@@ -336,7 +348,7 @@ struct PptxOptions {
   // align/lineHeight 但颜色/粗细保持固定样式，歌手恒不粗体、灰色。
   Rgb color{1, 1, 1};                     // 歌名/歌词文字色
   Rgb strokeColor{0, 0, 0};               // 歌名/歌词/歌手描边色
-  double strokeWidthPt = 1.5;             // 歌名/歌词描边宽（pt）；歌手为其 2/3
+  double strokeWidthPt = 0;  // 默认无描边（beta.7）             // 歌名/歌词描边宽（pt）；歌手为其 2/3
   bool bold = true;                       // 歌名/歌词粗体
   bool italic = false;                    // 歌名/歌词/歌手斜体
   TextAlign align = TextAlign::Center;    // a:pPr algn（l/ctr/r）
@@ -366,6 +378,7 @@ struct PptxOptions {
   ShapeSettings shape;
   bool showNextLine = false;
   std::map<std::string, std::string> nextLineCustom;
+  std::map<std::string, std::string> nextLineMode;  // 同 ProOptions 三档
   double nextLineSize = 36.0;
   std::optional<Rgb> nextLineColor;
   std::string nextLinePos = "bottom";  // 同 ProOptions 六位置

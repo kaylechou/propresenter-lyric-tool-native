@@ -81,6 +81,9 @@ void applyNextLineExtra(const lyriccore::Settings& a, Opt& opt) {
     for (const auto& [k, val] : v->objectValue)
       if (val.isString() && !val.stringValue.empty())
         opt.nextLineCustom[k] = val.stringValue;
+  if (auto* v = a.extra.find("tqQtNextLineMode"); v && v->isObject())
+    for (const auto& [k, val] : v->objectValue)
+      if (val.isString()) opt.nextLineMode[k] = val.stringValue;
 }
 
 // ---- 标签差异化配色（beta.7）----
@@ -464,10 +467,16 @@ void MainWindow::applyAdvToProOptionsFor(
   opt.marginR = a.marginR; opt.marginB = a.marginB;
   opt.textTransform = (int)a.textTransform;
   opt.titleSizeScale = extraNum(a, "tqQtTitleSizeScale", 1.0);
+  // 描边/阴影/渐变默认关（beta.7）：开关关时明确清掉主题带来的
+  // 效果，不被主题/旧设置强制打开；开时用高级设置数值。
   if (a.strokeOn) {
     opt.strokeWidthAt720 = a.strokeWidth;
     opt.strokeColor = rgbOf(a.strokeColor);
+  } else {
+    opt.strokeWidthAt720 = 0;
   }
+  if (!a.shadowOn) opt.shadow.reset();
+  if (!a.textGradOn) opt.gradient.reset();
   if (a.shadowOn) {
     lyriccore::TextShadow sh;
     sh.angle = a.shadowAngle; sh.offset = a.shadowOffset;
@@ -553,6 +562,9 @@ void MainWindow::applyAdvToProOptionsFor(
       po.align = t->align;
       po.lineHeight = t->lineHeight;
       if (t->hasShadow) po.shadow = t->textShadow();
+      if (!a.strokeOn) po.strokeWidthAt720 = 0;
+      if (!a.shadowOn) po.shadow.reset();
+      if (!a.textGradOn) po.gradient.reset();
     }
     opt.pageStyles[idx] = po;
   }
@@ -689,7 +701,11 @@ void MainWindow::applyAdvToPptxOptionsFor(
   if (a.strokeOn) {
     opt.strokeWidthPt = a.strokeWidth / 10.0;
     opt.strokeColor = rgbOf(a.strokeColor);
+  } else {
+    opt.strokeWidthPt = 0;
   }
+  if (!a.shadowOn) opt.shadow.reset();
+  if (!a.textGradOn) opt.gradient.reset();
   if (a.shadowOn) {
     lyriccore::TextShadow sh;
     sh.angle = a.shadowAngle; sh.offset = a.shadowOffset;
@@ -728,6 +744,9 @@ void MainWindow::applyAdvToPptxOptionsFor(
       po.bold = t->bold;
       po.italic = t->italic;
       if (t->hasShadow) po.shadow = t->textShadow();
+      if (!a.strokeOn) po.strokeWidthAt720 = 0;
+      if (!a.shadowOn) po.shadow.reset();
+      if (!a.textGradOn) po.gradient.reset();
     }
     opt.pageStyles[idx] = po;
   }

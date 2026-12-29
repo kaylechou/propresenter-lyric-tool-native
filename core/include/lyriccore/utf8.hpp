@@ -10,5 +10,9 @@ std::string encodeUtf8(char32_t cp);
 std::string encodeUtf8(const std::vector<char32_t>& cps);
 size_t charCount(const std::string& s);          // code points, not bytes
 bool isHan(char32_t cp);
+// 导出净化（beta.7 崩溃排查）：非法 UTF-8 字节->U+FFFD，删 NUL 与
+// C0 控制字符（保留 \n\t）。protobuf string 字段含非法 UTF-8 是
+// 解析器崩溃的已知诱因；合法文本逐字节不变。
+std::string sanitizeUtf8(const std::string& s);
 std::string trim(const std::string& s);          // ASCII + full-width spaces
 }

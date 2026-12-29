@@ -21,6 +21,7 @@
 #include <QKeySequence>
 #include <QPlainTextEdit>
 #include <QCheckBox>
+#include <QDialog>
 #include <QComboBox>
 #include <QSpinBox>
 #include <QDoubleSpinBox>
@@ -735,6 +736,65 @@ helpMenu->addSeparator();
 mkAction(helpMenu, "menuAbout", QStringLiteral("关于"),
          QKeySequence(), [this] { createAboutDialog()->exec(); });
 tqMark("menus");
+// ---- 菜单功能分化到各模块（beta.7）----
+// 顶部菜单保留不变；每个模块页顶部加一排就近入口按钮，触发同一
+// QAction（文案/勾选态随菜单同步，五语与 ❓ 随动作），功能不丢、
+// 不必回顶部菜单找。objectName=modEntry<模块>_<动作名>。
+{
+  static const char* kModuleEntries[9][16] = {
+    {"menuNewClear", "menuImport", "menuImportPro", "menuOcrPacks", "menuOcrEngine", "menuDemo", "menuUsage"},
+    {"menuClean", "menuSheet", "menuOrganize", "menuSemantic", "menuToSimp", "menuToTrad", "menuFind", "menuReplace"},
+    {"menuRunPipeline", "menuCopyPaged", "menuPrint"},
+    {"menuAdvanced", "menuPresets", "menuImportProTheme"},
+    {"menuAdvanced", "menuPresets"},
+    {"menuImportProTheme", "menuExportProTheme", "menuAdvanced", "menuPresets"},
+    {"menuPinyinToggle", "menuToneToggle", "menuEnglishToggle", "menuTranslatePage"},
+    {"menuZoomIn", "menuZoomOut", "menuZoomReset", "menuPresent", "menuBgVideo", "menuBgVideoToggle", "menuBgVideoClear", "menuPrevPage", "menuNextPage", "menuFullScreen", "menuExportTxt", "menuExportPro", "menuExportPptx", "menuExportProBundle"},
+    {"menuSaveLibrary", "menuGithubSync", "menuCentralLibrary"}};
+  for (int m = 0; m < 9; ++m) {
+    QWidget* host = pages[m];
+    if (auto* sc = qobject_cast<QScrollArea*>(host))
+      if (sc->widget()) host = sc->widget();
+    auto* box = qobject_cast<QBoxLayout*>(host->layout());
+    if (!box) continue;
+    const bool verticalHost = box->direction() == QBoxLayout::TopToBottom;
+    auto* bar = new QWidget(host);
+    bar->setObjectName(QStringLiteral("moduleEntryBar%1").arg(m));
+    QBoxLayout* barLayout = verticalHost
+        ? static_cast<QBoxLayout*>(new QHBoxLayout(bar))
+        : static_cast<QBoxLayout*>(new QVBoxLayout(bar));
+    barLayout->setContentsMargins(0, 0, 0, 0);
+    barLayout->setSpacing(6);
+    for (int j = 0; j < 16 && kModuleEntries[m][j]; ++j) {
+      const QString actionName = QLatin1String(kModuleEntries[m][j]);
+      QAction* act = nullptr;
+      for (auto* a : findChildren<QAction*>())
+        if (a->objectName() == actionName) { act = a; break; }
+      if (!act) continue;
+      auto* btn = new QPushButton(bar);
+      btn->setObjectName(QStringLiteral("modEntry%1_").arg(m) + actionName);
+      btn->setText(act->text());
+      btn->setToolTip(act->toolTip());
+      if (act->isCheckable()) {
+        btn->setCheckable(true);
+        btn->setChecked(act->isChecked());
+        connect(act, &QAction::toggled, btn, [btn](bool on) {
+          QSignalBlocker block(btn);
+          btn->setChecked(on);
+        });
+      }
+      connect(btn, &QPushButton::clicked, act, &QAction::trigger);
+      connect(act, &QAction::changed, btn, [btn, act] {
+        btn->setText(act->text());
+        btn->setToolTip(act->toolTip());
+      });
+      barLayout->addWidget(btn);
+    }
+    barLayout->addStretch();
+    box->insertWidget(0, bar);
+  }
+}
+
 setUiThemeId(uiTheme_);
 tqMark("ui-theme");
 // 批4-A/E09 模块切换快捷键 Ctrl+1..9 + 全网搜索 Ctrl+Shift+F。
@@ -952,6 +1012,63 @@ void MainWindow::applyOpFrameToUi() {
     opCancelBtn_->setEnabled(opCancellable());
   }
   if (active) refreshOpProgressLabel();
+  syncOpFeedbackDialog();
+}
+void MainWindow::ensureOpFeedbackDialog() {
+  if (opDialog_) return;
+  opDialog_ = new QDialog(this);
+  opDialog_->setObjectName(QStringLiteral("opFeedbackDialog"));
+  opDialog_->setModal(false);
+  opDialog_->setMinimumWidth(420);
+  auto* layout = new QVBoxLayout(opDialog_);
+  opDialogStage_ = new QLabel(opDialog_);
+  opDialogStage_->setObjectName(QStringLiteral("opFeedbackStage"));
+  opDialogStage_->setWordWrap(true);
+  layout->addWidget(opDialogStage_);
+  opDialogBar_ = new QProgressBar(opDialog_);
+  opDialogBar_->setObjectName(QStringLiteral("opFeedbackBar"));
+  opDialogBar_->setTextVisible(true);
+  layout->addWidget(opDialogBar_);
+  auto* row = new QHBoxLayout();
+  row->addStretch();
+  opDialogCancel_ = new QPushButton(opDialog_);
+  opDialogCancel_->setObjectName(QStringLiteral("opFeedbackCancel"));
+  connect(opDialogCancel_, &QPushButton::clicked, this,
+          [this] { requestOpCancel(); });
+  row->addWidget(opDialogCancel_);
+  opDialogClose_ = new QPushButton(opDialog_);
+  opDialogClose_->setObjectName(QStringLiteral("opFeedbackClose"));
+  connect(opDialogClose_, &QPushButton::clicked, opDialog_,
+          &QDialog::close);
+  row->addWidget(opDialogClose_);
+  layout->addLayout(row);
+  opDialogAutoClose_ = new QTimer(this);
+  opDialogAutoClose_->setSingleShot(true);
+  connect(opDialogAutoClose_, &QTimer::timeout, opDialog_,
+          &QDialog::close);
+}
+void MainWindow::syncOpFeedbackDialog() {
+  if (opStack_.empty()) return;
+  ensureOpFeedbackDialog();
+  if (opDialogAutoClose_) opDialogAutoClose_->stop();
+  const OpFrame& f = opStack_.back();
+  opDialog_->setWindowTitle(uiTr(QStringLiteral("qt.opFeedbackTitle")));
+  opDialogStage_->setText(f.stage + opElapsedSuffix());
+  if (f.done >= 0 && f.total > 0) {
+    opDialogBar_->setRange(0, f.total);
+    opDialogBar_->setValue(qMin(f.done, f.total));
+    opDialogBar_->setFormat(QStringLiteral("%p%"));
+  } else {
+    opDialogBar_->setRange(0, 0);
+    opDialogBar_->setFormat(QString());
+  }
+  opDialogCancel_->setText(uiTr(QStringLiteral("button.cancel")));
+  opDialogCancel_->setVisible(f.cancellable);
+  opDialogCancel_->setEnabled(opCancellable());
+  opDialogClose_->setText(uiTr(QStringLiteral("button.close")));
+  opDialogClose_->setEnabled(false);
+  if (!opDialog_->isVisible()) opDialog_->show();
+  opDialog_->raise();
 }
 void MainWindow::refreshOpProgressLabel() {
   if (opStack_.empty()) return;
@@ -962,6 +1079,8 @@ void MainWindow::refreshOpProgressLabel() {
                  opElapsedSuffix());
   if (searchProgressLabel_ && !searchSourceStatuses_.isEmpty())
     searchProgressLabel_->setText(searchSourceStatusText());
+  if (opDialog_ && opDialog_->isVisible() && !opStack_.empty())
+    opDialogStage_->setText(opStageText_ + opElapsedSuffix());
 }
 MainWindow::OpToken MainWindow::beginOpProgress(const QString& stageText,
                                                 int done, int total,
@@ -1071,6 +1190,27 @@ void MainWindow::endOpFrame(const OpToken& token, OpOutcome outcome,
     opStageText_ = finalText;
     setStatusLabel(finalText + elapsed);
   }
+  // 弹窗结果反馈（beta.7）：成功/失败/取消+原因+用时；成功 1.5s
+  // 自动关，失败/取消保留等用户关，绝不静默失败。
+  ensureOpFeedbackDialog();
+  const QString head = uiTr(outcome == OpOutcome::Ok
+                                ? QStringLiteral("qt.opResultOk")
+                            : outcome == OpOutcome::Cancelled
+                                ? QStringLiteral("qt.opResultCancelled")
+                                : QStringLiteral("qt.opResultFail"));
+  opDialog_->setWindowTitle(head);
+  opDialogStage_->setText(
+      (finalText.isEmpty() ? head : finalText) + elapsed);
+  opDialogBar_->setRange(0, 1);
+  opDialogBar_->setValue(outcome == OpOutcome::Ok ? 1 : 0);
+  opDialogBar_->setFormat(QString());
+  opDialogCancel_->setVisible(false);
+  opDialogClose_->setText(uiTr(QStringLiteral("button.close")));
+  opDialogClose_->setEnabled(true);
+  if (!opDialog_->isVisible()) opDialog_->show();
+  opDialog_->raise();
+  if (outcome == OpOutcome::Ok && opDialogAutoClose_)
+    opDialogAutoClose_->start(1500);
 }
 void MainWindow::runOpInBackground(
     const std::function<void(const OpToken&)>& work,

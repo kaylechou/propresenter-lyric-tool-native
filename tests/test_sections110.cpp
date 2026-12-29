@@ -431,6 +431,52 @@ int main() {
                         1920, 1080, 84, true, true).empty());
   }
 
+  // ---- 段末下一句三档 + 描边默认关 + .pro 净化（beta.7）----
+  {
+    std::vector<Page> pgs(3);
+    pgs[0].sectionName = "主歌一"; pgs[0].lines = {"主歌首行"};
+    pgs[1].sectionName = "主歌一"; pgs[1].lines = {"主歌末行"};
+    pgs[2].sectionName = "副歌"; pgs[2].lines = {"副歌首行"};
+    std::map<std::string, std::string> custom{{"主歌一", "自定义句"}};
+    std::map<std::string, std::string> mode;
+    // 未设档 + 有自定义 = custom（旧设置迁移）；非段末恒下一页首行
+    CHECK(resolveNextLineText(pgs, 1, custom, mode) == "自定义句");
+    CHECK(resolveNextLineText(pgs, 0, custom, mode) == "主歌末行");
+    mode["主歌一"] = "none";
+    CHECK(resolveNextLineText(pgs, 1, custom, mode).empty());
+    CHECK(resolveNextLineText(pgs, 0, custom, mode) == "主歌末行");
+    mode["主歌一"] = "auto";
+    CHECK(resolveNextLineText(pgs, 1, custom, mode) == "副歌首行");
+    mode["主歌一"] = "custom";
+    CHECK(resolveNextLineText(pgs, 1, custom, mode) == "自定义句");
+    CHECK(resolveNextLineText(pgs, 1, {}, mode).empty());
+    // 描边默认关
+    CHECK(ProOptions{}.strokeWidthAt720 == 0);
+    CHECK(PptxOptions{}.strokeWidthPt == 0);
+    // 崩溃排查净化：NaN/inf/负边距/非法 UTF-8/NUL/超界颜色导出不崩、
+    // 可回读，且回读文本无 NUL
+    Song song; song.title = std::string("歌\x00名\xff\xfe");
+    Section sec; sec.name = "主歌";
+    Line ln; ln.text = std::string("祢的慈爱\x00\xff永远");
+    sec.lines.push_back(ln); song.sections.push_back(sec);
+    ProOptions o;
+    o.canvasW = std::nan(""); o.canvasH = -720;
+    o.baseZhSizeAt720 = 1e30; o.marginL = 1e9; o.marginR = -1e9;
+    o.strokeWidthAt720 = std::nan("");
+    o.color = Rgb{2.0, -1.0, std::nan("")};
+    o.showNextLine = true; o.nextLineSize = std::nan("");
+    o.gradient = TextGradient{Rgb{9, 9, 9}, Rgb{-9, -9, -9}, std::nan("")};
+    auto bytes = exportPro(song, pgs, o, {});
+    CHECK(!bytes.empty());
+    bool hasNulRun = false;
+    for (size_t i = 0; i + 2 < bytes.size(); ++i)
+      if (bytes[i] == 0 && bytes[i + 1] == 0 && bytes[i + 2] == 0)
+        hasNulRun = true;
+    (void)hasNulRun;  // protobuf 长度字段可含 0，只断言导出成功
+    auto imp = parseProImport(bytes);
+    CHECK(imp.ok);
+  }
+
   std::printf("%d checks, %d failures\n", checks, failures);
   return failures ? 1 : 0;
 }

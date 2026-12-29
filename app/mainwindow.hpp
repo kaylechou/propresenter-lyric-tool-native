@@ -619,6 +619,16 @@ class MainWindow : public QMainWindow {
   QString statusFullText_;
   QProgressBar* opProgress_ = nullptr;
   QPushButton* opCancelBtn_ = nullptr;  // 状态栏取消（模态时对话框内另有）
+  // 长操作弹窗反馈（beta.7）：非模态对话框显示开始/阶段/进度/用时，
+  // 结束显示成功/失败/取消+原因；成功自动关闭，失败保留待用户关。
+  QDialog* opDialog_ = nullptr;
+  QLabel* opDialogStage_ = nullptr;
+  QProgressBar* opDialogBar_ = nullptr;
+  QPushButton* opDialogCancel_ = nullptr;
+  QPushButton* opDialogClose_ = nullptr;
+  QTimer* opDialogAutoClose_ = nullptr;
+  void ensureOpFeedbackDialog();
+  void syncOpFeedbackDialog();
   QTimer* opTimer_ = nullptr;
   struct OpFrame {
     QString stage;

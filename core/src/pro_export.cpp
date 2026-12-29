@@ -694,10 +694,93 @@ void appendPinyin(std::vector<Bytes>& elements, UuidSource& ids,
 }
 } // namespace
 
-std::vector<uint8_t> exportPro(const Song& song, const std::vector<Page>& pages,
-                               const ProOptions& opt, const std::vector<std::string>& uuids) {
+std::string resolveNextLineText(const std::vector<Page>& pages,
+    size_t pageIdx, const std::map<std::string, std::string>& custom,
+    const std::map<std::string, std::string>& mode) {
+  if (pageIdx >= pages.size() || pages[pageIdx].isTitlePage) return "";
+  const bool lastOfSection =
+      pageIdx + 1 >= pages.size() ||
+      pages[pageIdx + 1].sectionName != pages[pageIdx].sectionName;
+  if (lastOfSection) {
+    std::string m;
+    if (auto it = mode.find(pages[pageIdx].sectionName); it != mode.end())
+      m = it->second;
+    std::string cust;
+    if (auto it = custom.find(pages[pageIdx].sectionName);
+        it != custom.end())
+      cust = it->second;
+    if (m.empty()) m = cust.empty() ? "auto" : "custom";  // 旧设置迁移
+    if (m == "none") return "";
+    if (m == "custom") return cust;
+  }
+  for (size_t ni = pageIdx + 1; ni < pages.size(); ++ni) {
+    if (pages[ni].blank() || pages[ni].isTitlePage) continue;
+    return pages[ni].lines.empty() ? std::string() : pages[ni].lines[0];
+  }
+  return "";
+}
+std::vector<uint8_t> exportPro(const Song& songIn,
+                               const std::vector<Page>& pagesIn,
+                               const ProOptions& optIn,
+                               const std::vector<std::string>& uuids) {
   // 无有效歌词页返回空，调用方报错不写文件（不生成只有歌名页的 .pro）。
-  if (!hasExportableLyricPages(pages)) return {};
+  if (!hasExportableLyricPages(pagesIn)) return {};
+  // ---- 导出净化（beta.7 ProPresenter 崩溃排查）----
+  // 损坏的主题/模板/手填数值可能带 NaN/inf/负宽高/超界颜色，导入
+  // 文本可能带非法 UTF-8/NUL；全部在此钳制/净化后再写 protobuf，
+  // 正常输入逐字节不变。wire 层另有 finite/颜色/宽高兜底。
+  Song song = songIn;
+  std::vector<Page> pages = pagesIn;
+  ProOptions opt = optIn;
+  song.title = sanitizeUtf8(song.title);
+  song.artist = sanitizeUtf8(song.artist);
+  for (auto& sec : song.sections) {
+    sec.name = sanitizeUtf8(sec.name);
+    for (auto& l : sec.lines) { l.text = sanitizeUtf8(l.text);
+      l.translation = sanitizeUtf8(l.translation); }
+  }
+  for (auto& pg : pages) {
+    pg.sectionName = sanitizeUtf8(pg.sectionName);
+    for (auto& l : pg.lines) l = sanitizeUtf8(l);
+    for (auto& t : pg.translations) t = sanitizeUtf8(t);
+  }
+  auto clampD = [](double v, double lo, double hi, double dflt) {
+    return std::isfinite(v) ? std::clamp(v, lo, hi) : dflt;
+  };
+  opt.canvasW = clampD(opt.canvasW, 320, 16384, 1280);
+  opt.canvasH = clampD(opt.canvasH, 240, 16384, 720);
+  opt.baseZhSizeAt720 = clampD(opt.baseZhSizeAt720, 8, 400, 84);
+  opt.marginL = clampD(opt.marginL, -400, 400, 0);
+  opt.marginR = clampD(opt.marginR, -400, 400, 0);
+  opt.marginT = clampD(opt.marginT, -400, 400, 0);
+  opt.marginB = clampD(opt.marginB, -400, 400, 0);
+  opt.paraSpacing = clampD(opt.paraSpacing, -100, 400, 0);
+  opt.charSpacing = clampD(opt.charSpacing, -50, 200, 0);
+  opt.lineHeight = clampD(opt.lineHeight, 0.5, 3.0, 1.0);
+  opt.strokeWidthAt720 = clampD(opt.strokeWidthAt720, 0, 100, 0);
+  opt.nextLineSize = clampD(opt.nextLineSize, 8, 200, 36);
+  opt.titleSizeScale = clampD(opt.titleSizeScale, 0.2, 4.0, 1.0);
+  opt.transitionDuration = clampD(opt.transitionDuration, 0, 10, 1.0);
+  opt.textScroller.rate = clampD(opt.textScroller.rate, 0.01, 5.0, 0.15);
+  opt.textScroller.fadeLeft = clampD(opt.textScroller.fadeLeft, 0, 0.5, 0);
+  opt.textScroller.fadeRight = clampD(opt.textScroller.fadeRight, 0, 0.5, 0);
+  opt.shape.fillAlpha = clampD(opt.shape.fillAlpha, 0, 1, 1);
+  opt.shape.strokeW = clampD(opt.shape.strokeW, 0, 100, 0);
+  if (opt.gradient)
+    opt.gradient->angle = clampD(opt.gradient->angle, -360, 720, 315);
+  if (opt.shadow) {
+    opt.shadow->opacity = clampD(opt.shadow->opacity, 0, 1, 0.5);
+    opt.shadow->offset = clampD(opt.shadow->offset, -100, 100, 0);
+    opt.shadow->radius = clampD(opt.shadow->radius, 0, 200, 0);
+    opt.shadow->angle = clampD(opt.shadow->angle, -360, 720, 0);
+  }
+  opt.fontName = sanitizeUtf8(opt.fontName);
+  opt.fontFamily = sanitizeUtf8(opt.fontFamily);
+  for (auto& [k, v] : opt.nextLineCustom) v = sanitizeUtf8(v);
+  if (opt.media) { opt.media->absolutePath = sanitizeUtf8(opt.media->absolutePath);
+    opt.media->relativePath = sanitizeUtf8(opt.media->relativePath);
+    opt.media->durationSec = clampD(opt.media->durationSec, 0, 86400, 0);
+    opt.media->frameRate = clampD(opt.media->frameRate, 1, 240, 30); }
   UuidSource ids{uuids};
   const double s = opt.canvasH / kCanvasBaseH;
   const double marginX = 70.0 * s + opt.marginL * s;
@@ -966,21 +1049,9 @@ std::vector<uint8_t> exportPro(const Song& song, const std::vector<Page>& pages,
       if (i + 1 < n) y += m.lineGap + opt.paraSpacing * s;
     }
     if (opt.showNextLine && !page.isTitlePage) {
-      // 本段落下一句：段末页优先自定义文本，否则下一页首行（1.1.1）
-      std::string nxText;
-      const bool lastOfSection =
-          pageIdx + 1 >= pages.size() ||
-          pages[pageIdx + 1].sectionName != page.sectionName;
-      if (lastOfSection) {
-        auto it = opt.nextLineCustom.find(page.sectionName);
-        if (it != opt.nextLineCustom.end()) nxText = it->second;
-      }
-      if (nxText.empty())
-        for (size_t ni = pageIdx + 1; ni < pages.size(); ++ni) {
-          if (pages[ni].blank() || pages[ni].isTitlePage) continue;
-          nxText = pages[ni].lines[0];
-          break;
-        }
+      // 段末三档（auto/none/custom）与预览/.pptx 共用解析（beta.7）
+      std::string nxText = resolveNextLineText(
+          pages, pageIdx, opt.nextLineCustom, opt.nextLineMode);
       if (!nxText.empty()) {
         TextStyle nx; nx.fontName = eff.fontName; nx.fontFamily = eff.fontFamily;
         nx.fontSize = opt.nextLineSize * s;

@@ -1,5 +1,6 @@
 #include "lyriccore/rtf.hpp"
 #include "lyriccore/utf8.hpp"
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 namespace lyriccore {
@@ -25,8 +26,11 @@ std::string esc(const std::string& text) {
   }
   return o;
 }
-long r255(double c) { return std::lround(c * 255); }
-long r100k(double c) { return std::lround(c * 100000); }
+double clamp01(double c) {
+  return std::isfinite(c) ? std::clamp(c, 0.0, 1.0) : 0.0;
+}
+long r255(double c) { return std::lround(clamp01(c) * 255); }
+long r100k(double c) { return std::lround(clamp01(c) * 100000); }
 bool sameColor(Rgb a, Rgb b) {
   return r100k(a.r) == r100k(b.r) && r100k(a.g) == r100k(b.g) &&
          r100k(a.b) == r100k(b.b);
@@ -106,22 +110,29 @@ std::string makeRtfRuns(const std::vector<RtfRun>& runsIn, const RtfStyle& st) {
   for (size_t i = 0; i < colors.size(); ++i)
     o += expandedEntry(colors[i], i != 2);  // 第 3 项背景透明，其余不透明
   o += "}{\\*\\listtable}{\\*\\listoverridetable}\\uc1";
-  o += "\\paperw" + std::to_string((long)(st.boxWidth * 20)) +
+  o += "\\paperw" + std::to_string(
+      (long)(std::clamp(std::isfinite(st.boxWidth) ? st.boxWidth : 0.0,
+                         1.0, 100000.0) * 20)) +
        "\\margl0\\margr0\\margt0\\margb0";
   // 对齐/行距与 paragraph_style 同值（主题 align/lh 贯通 RTF run）；
   // 默认 Center/1.0 时与旧版字节一致（\qc、\sl240）。
   const char* alignCode = st.align == TextAlign::Left ? "\\ql"
                         : st.align == TextAlign::Right ? "\\qr" : "\\qc";
   o += "\\pard\\li0\\fi0\\ri0"; o += alignCode;
-  o += "\\sb0\\sa0\\sl" + std::to_string(std::lround(st.lineHeight * 240)) +
+  o += "\\sb0\\sa0\\sl" + std::to_string(std::lround(
+      std::clamp(std::isfinite(st.lineHeight) ? st.lineHeight : 1.0,
+                 0.1, 10.0) * 240)) +
        "\\slmult1\\slleading200";
   o += "\\f0"; o += st.bold ? "\\b" : "\\b0";
   o += st.italic ? "\\i" : "\\i0";
-  o += "\\ul0\\strike0\\fs" + std::to_string((long)(st.size * 2));
+  o += "\\ul0\\strike0\\fs" + std::to_string((long)(
+      std::clamp(std::isfinite(st.size) ? st.size : 0.0, 1.0, 2000.0) * 2));
   o += "\\expnd" + std::to_string((long)(st.kerning * 4)) +
        "\\expndtw" + std::to_string((long)(st.kerning * 20));
   o += "\\CocoaLigature1\\cf1\\strokewidth" +
-       std::to_string((long)(st.strokeWidth * 20));
+       std::to_string((long)(std::clamp(
+           std::isfinite(st.strokeWidth) ? st.strokeWidth : 0.0,
+           0.0, 500.0) * 20));
   o += "\\strokec2\\nosupersub\\ulc0\\highlight3\\cb3";
   o += " ";  // 分隔空格：防首词被吃（RTF 三坑之二）
   // 当前状态 = 头部基准控制字；逐 run 只写变化项。

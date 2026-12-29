@@ -230,6 +230,11 @@ void MainWindow::retranslateUi() {
       {"charFormatItalic", "qt.charFormatItalic"},
       {"nextLineCheck", "qt.nextLineCheck"},
       {"nextLineLabel", "qt.nextLineTextLabel"},
+      {"nextLineModeLabel", "qt.nextLineModeLabel"},
+      {"fontEffectsLabel", "qt.fontEffectsLabel"},
+      {"strokeCheck", "qt.strokeCheck"},
+      {"shadowCheck", "qt.shadowCheck"},
+      {"gradientCheck", "qt.gradientCheck"},
       {"nextLineSizeLabel", "qt.nextLineSizeLabel2"},
       {"labelAsTagCheck", "qt.labelAsTagCheck"},
       {"semanticBtn", "qt.proofSemanticBtn"},
@@ -302,6 +307,10 @@ void MainWindow::retranslateUi() {
   reCombo(QStringLiteral("paginateModeCombo"),
           {QStringLiteral("qt.paginateBySection"),
            QStringLiteral("qt.paginateContinuous")});
+  reCombo(QStringLiteral("nextLineModeCombo"),
+          {QStringLiteral("qt.nextLineModeAuto"),
+           QStringLiteral("qt.nextLineModeNone"),
+           QStringLiteral("qt.nextLineModeCustom")});
   reCombo(QStringLiteral("nextLinePosCombo"),
           {QStringLiteral("qt.nextLinePosBottom"),
            QStringLiteral("qt.nextLinePosTop"),

@@ -5,6 +5,8 @@
 // Wire order note: fields are always written in ascending field-number order
 // so parse->serialize with the recovered schema is byte-identical.
 #include "lyriccore/rtf.hpp"  // Rgb
+#include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -18,14 +20,21 @@ inline void tag(Bytes& o, int field, int wireType) { varint(o, (uint64_t(field) 
 inline void lenField(Bytes& o, int field, const Bytes& payload) { tag(o, field, 2); varint(o, payload.size()); o.insert(o.end(), payload.begin(), payload.end()); }
 inline void strField(Bytes& o, int field, const std::string& s) { lenField(o, field, Bytes(s.begin(), s.end())); }
 inline void varField(Bytes& o, int field, uint64_t v) { tag(o, field, 0); varint(o, v); }
-inline void dblField(Bytes& o, int field, double d) { tag(o, field, 1); uint8_t b[8]; std::memcpy(b, &d, 8); o.insert(o.end(), b, b + 8); }
-inline void fltField(Bytes& o, int field, float f) { tag(o, field, 5); uint8_t b[4]; std::memcpy(b, &f, 4); o.insert(o.end(), b, b + 4); }
+// 非有限值（NaN/inf，来自损坏的主题/模板/手填数值）写 0：ProPresenter
+// 对 NaN 几何/颜色的容忍未知，宁可降级不写非法值（beta.7 崩溃排查）。
+inline double finiteOr0(double d) { return std::isfinite(d) ? d : 0.0; }
+inline void dblField(Bytes& o, int field, double d) { tag(o, field, 1); d = finiteOr0(d); uint8_t b[8]; std::memcpy(b, &d, 8); o.insert(o.end(), b, b + 8); }
+inline void fltField(Bytes& o, int field, float f) { tag(o, field, 5); f = (float)finiteOr0(f); uint8_t b[4]; std::memcpy(b, &f, 4); o.insert(o.end(), b, b + 4); }
 
 inline Bytes uuidMsg(const std::string& s) { Bytes o; strField(o, 1, s); return o; }
 inline Bytes colorMsg(Rgb c, double alpha = 1.0) {
-  Bytes o; fltField(o, 1, (float)c.r); fltField(o, 2, (float)c.g); fltField(o, 3, (float)c.b); fltField(o, 4, (float)alpha); return o;
+  auto cl = [](double v) { return (float)std::clamp(finiteOr0(v), 0.0, 1.0); };
+  Bytes o; fltField(o, 1, cl(c.r)); fltField(o, 2, cl(c.g)); fltField(o, 3, cl(c.b)); fltField(o, 4, cl(alpha)); return o;
 }
 inline Bytes boundsMsg(double x, double y, double w, double h) {
+  // 宽高钳为正（边距过大/异常数值致负宽高是可疑崩溃源，beta.7）；
+  // 正常导出宽高恒正，逐字节不变。
+  w = std::max(1.0, finiteOr0(w)); h = std::max(1.0, finiteOr0(h));
   Bytes origin; dblField(origin, 1, x); dblField(origin, 2, y);
   Bytes size; dblField(size, 1, w); dblField(size, 2, h);
   Bytes bounds; lenField(bounds, 1, origin); lenField(bounds, 2, size);

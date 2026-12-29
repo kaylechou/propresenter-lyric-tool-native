@@ -5,6 +5,7 @@
 #include <QFile>
 #include <QPushButton>
 #include <QComboBox>
+#include <QCheckBox>
 #include <QLabel>
 #include <QLineEdit>
 #include <QTimer>
@@ -211,6 +212,51 @@ int main(int argc, char** argv) {
       chorusKey->setCurrentIndex(0);
       versePalette->setCurrentIndex(
           versePalette->findData(QStringLiteral("#0078cc")));
+    }
+
+    // beta.7 追加：段末三档控件 + 字体效果默认关 + 模块快捷入口
+    {
+      auto* modeCombo = win4.findChild<QComboBox*>(
+          QStringLiteral("nextLineModeCombo"));
+      CHECK(modeCombo && modeCombo->count() == 3);
+      CHECK(modeCombo->findData(QStringLiteral("auto")) >= 0);
+      CHECK(modeCombo->findData(QStringLiteral("none")) >= 0);
+      CHECK(modeCombo->findData(QStringLiteral("custom")) >= 0);
+      for (const char* name : {"strokeCheck", "shadowCheck",
+                               "gradientCheck"}) {
+        auto* box = win4.findChild<QCheckBox*>(QLatin1String(name));
+        CHECK(box != nullptr);
+        CHECK(box && !box->isChecked());  // 默认关
+      }
+      // 各模块入口存在（菜单功能分化，菜单本身保留）
+      for (const char* name : {"modEntry0_menuImport",
+                               "modEntry0_menuOcrPacks",
+                               "modEntry1_menuClean",
+                               "modEntry1_menuFind",
+                               "modEntry2_menuRunPipeline",
+                               "modEntry3_menuAdvanced",
+                               "modEntry4_menuPresets",
+                               "modEntry5_menuExportProTheme",
+                               "modEntry6_menuPinyinToggle",
+                               "modEntry7_menuPresent",
+                               "modEntry7_menuExportPro",
+                               "modEntry8_menuGithubSync"}) {
+        auto* btn = win4.findChild<QPushButton*>(QLatin1String(name));
+        CHECK(btn != nullptr && !btn->text().isEmpty());
+      }
+      CHECK(win4.findChild<QAction*>(QStringLiteral("menuImport")) !=
+            nullptr);
+      // 长操作弹窗反馈：导出后弹窗存在、结果文案非空、关闭可用
+      CHECK(win4.exportProTo(tmp.path() + "/opfeedback.pro"));
+      auto* opDlg = win4.findChild<QDialog*>(
+          QStringLiteral("opFeedbackDialog"));
+      CHECK(opDlg != nullptr);
+      auto* opStage = win4.findChild<QLabel*>(
+          QStringLiteral("opFeedbackStage"));
+      CHECK(opStage && !opStage->text().isEmpty());
+      auto* opClose = win4.findChild<QPushButton*>(
+          QStringLiteral("opFeedbackClose"));
+      CHECK(opClose && opClose->isEnabled());
     }
 
     // G36 改歌词不重跑管线直接导出：须导出新歌词而非旧分页
