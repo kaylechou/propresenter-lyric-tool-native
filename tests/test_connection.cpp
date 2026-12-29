@@ -771,7 +771,11 @@ CHECK(win.findChild<QListWidget*>("themeList") != nullptr);
       // 滚动容器设 12/10 边距，滚动条宽度被吃成 0（策略常显也
       // 看不见）。弹出后实测可见、宽度足够、鼠标拖动能滚动。
       fontCombo->showPopup();
-      QTest::qWait(50);
+      // Windows CI 弹出层布局较慢：等几何稳定再量滚动条范围
+      // （50ms 时 maximum 仍为 0 的假阴性，beta.7 CI 实证）。
+      QTest::qWait(500);
+      fontCombo->view()->updateGeometry();
+      QTest::qWait(100);
       auto* fsb = fontCombo->view()->verticalScrollBar();
       CHECK(fsb != nullptr && fsb->isVisible());
       CHECK(fsb != nullptr && fsb->width() >= 16);
