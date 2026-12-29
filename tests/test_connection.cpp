@@ -779,6 +779,10 @@ CHECK(win.findChild<QListWidget*>("themeList") != nullptr);
       auto* fsb = fontCombo->view()->verticalScrollBar();
       CHECK(fsb != nullptr && fsb->isVisible());
       CHECK(fsb != nullptr && fsb->width() >= 16);
+      std::printf("font popup count=%d viewH=%d viewportH=%d max=%d\n",
+                  fontCombo->count(), fontCombo->view()->height(),
+                  fontCombo->view()->viewport()->height(),
+                  fsb ? fsb->maximum() : -1);
       CHECK(fsb != nullptr && fsb->maximum() > 0);
       if (fsb && fsb->maximum() > 0) {
         fsb->setValue(0);

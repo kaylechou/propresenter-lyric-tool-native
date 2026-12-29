@@ -121,6 +121,9 @@ fontView->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOn);
 fontView->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
 fontView->setVerticalScrollMode(QAbstractItemView::ScrollPerItem);
 fontView->setUniformItemSizes(true);
+// 弹出层高度钳到 18 行（beta.7 Windows CI 实证：不钳时弹出层
+// 撑满全部字体、滚动条 maximum=0 无拖动范围）。行高 delegate 26。
+fontView->setMaximumHeight(18 * 26 + 8);
 // delegate 必须在 setView 之后装：setView 会重置为默认 delegate
 // （此前装在 setView 前，字体自身渲染实际未生效，beta.7 回归测试实证）。
 fontCombo_->setItemDelegate(new FontItemDelegate(fontCombo_));
