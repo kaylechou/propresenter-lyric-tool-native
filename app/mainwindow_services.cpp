@@ -35,7 +35,7 @@
 #include <memory>
 
 #ifndef LYRICTOOL_VERSION
-#define LYRICTOOL_VERSION "1.2.0-beta.6"  // 无 CMake 注入时的 fallback
+#define LYRICTOOL_VERSION "1.2.0-beta.7"  // 无 CMake 注入时的 fallback
 #endif
 
 namespace {

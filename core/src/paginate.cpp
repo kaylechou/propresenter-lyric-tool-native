@@ -164,4 +164,64 @@ BlockMetrics fitBlock(double canvasH, int lineCount, double baseZhSize,
   }
   return m;
 }
+
+std::vector<TextFitIssue> assessTextFit(const std::vector<Page>& pages,
+                                        double canvasW, double canvasH,
+                                        double baseZhSizeAt720,
+                                        bool withPinyin, bool withEnglish) {
+  std::vector<TextFitIssue> issues;
+  if (canvasW <= 0 || canvasH <= 0 || baseZhSizeAt720 <= 0) return issues;
+  const double s = canvasH / kCanvasBaseH;
+  auto units = [](const std::string& t) {
+    double u = 0;
+    for (size_t i = 0; i < t.size();) {
+      const unsigned char c = static_cast<unsigned char>(t[i]);
+      size_t len = c < 0x80 ? 1 : (c >> 5) == 0x6 ? 2 : (c >> 4) == 0xE ? 3 : 4;
+      if (i + len > t.size()) len = 1;
+      u += len == 1 ? (c == ' ' ? 0.3 : 0.55) : 1.02;
+      i += len;
+    }
+    return u;
+  };
+  for (size_t pi = 0; pi < pages.size(); ++pi) {
+    const Page& page = pages[pi];
+    if (page.blank()) continue;
+    const int n = static_cast<int>(page.lines.size());
+    bool en = withEnglish;
+    if (en) {
+      bool any = false;
+      for (const auto& t : page.translations)
+        if (!t.empty()) any = true;
+      en = any;
+    }
+    auto m = page.isTitlePage
+        ? fitBlock(canvasH, n,
+                   (n <= 1 ? 110.0 : 92.0) * s * baseZhSizeAt720 / 84.0,
+                   withPinyin, en, 26.0,
+                   kTitlePinSizeAt720 * s * baseZhSizeAt720 / 84.0,
+                   kTitleEnSizeAt720 * s * baseZhSizeAt720 / 84.0,
+                   maxCharSizeScale(page))
+        : fitBlock(canvasH, n, baseZhSizeAt720 * s, withPinyin, en, 26.0,
+                   0.0, 0.0, maxCharSizeScale(page));
+    double zh = m.zhSize;
+    // 长行宽 shrink（原文/英文译文都算，取最宽）
+    double textW = 0;
+    for (size_t i = 0; i < page.lines.size(); ++i) {
+      double scale = 1.0;
+      if (i < page.charFormats.size())
+        scale = maxCharSizeScale(page.charFormats[i]);
+      textW = std::max(textW, units(page.lines[i]) * zh * scale);
+      if (en && i < page.translations.size() && !page.translations[i].empty())
+        textW = std::max(textW, units(page.translations[i]) * m.enSize);
+    }
+    const double availW = canvasW - 140.0 * s;
+    if (textW > availW && textW > 0 && availW > 0) zh *= availW / textW;
+    const double zh720 = s > 0 ? zh / s : zh;
+    if (zh720 < 32.0)
+      issues.push_back({(int)pi, TextFitIssueKind::Tiny, zh720});
+    else if (zh720 < 44.0)
+      issues.push_back({(int)pi, TextFitIssueKind::Small, zh720});
+  }
+  return issues;
+}
 }

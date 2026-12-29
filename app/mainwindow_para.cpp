@@ -9,6 +9,7 @@
 #include <QComboBox>
 #include <QDoubleSpinBox>
 #include <QFormLayout>
+#include <QGridLayout>
 #include <QGroupBox>
 #include <QHBoxLayout>
 #include <QLineEdit>
@@ -16,10 +17,13 @@
 #include <QLabel>
 #include <QColor>
 #include <QColorDialog>
+#include <QIcon>
+#include <QPixmap>
 #include <QPushButton>
 #include <QSignalBlocker>
 #include <QSpinBox>
 #include <QVBoxLayout>
+#include <algorithm>
 
 namespace {
 // 标签预览色块：按输出语言本地化段落名 + 背景/文字色实时呈现，
@@ -39,6 +43,31 @@ void updateLabelChip(QLabel* chip, const std::string& sectionName,
                      "padding:3px 12px;font-weight:bold")
           .arg(bg.isValid() ? bg.name() : QStringLiteral("#335577"),
                fg.isValid() ? fg.name() : QStringLiteral("#ffffff")));
+}
+// 预设色板（beta.7）：段落类默认色 + 常用色，点选即用；「自定义…」
+// 打开取色器。色值框保留作精确输入，不再是唯一改色方式。
+const char* kPalettePresets[] = {
+    "#0078cc", "#e6801a", "#cc004f", "#d93373", "#33b34d", "#6666e6",
+    "#4d99e6", "#9933b3", "#e64d1a", "#e6b31a", "#335577", "#00bfa5",
+    "#5e35b1", "#c62828", "#ffd54f", "#ffffff", "#000000",
+};
+QIcon paletteIcon(const QString& hex) {
+  QPixmap pm(28, 16);
+  pm.fill(QColor(hex));
+  return QIcon(pm);
+}
+void fillPaletteCombo(QComboBox* combo, const QString& customText) {
+  combo->addItem(customText, QString());
+  for (const char* hex : kPalettePresets)
+    combo->addItem(paletteIcon(QString::fromUtf8(hex)),
+                   QString::fromUtf8(hex), QString::fromUtf8(hex));
+  combo->setMaximumWidth(128);
+}
+void syncPaletteCombo(QComboBox* combo, const QString& hex) {
+  if (!combo) return;
+  QSignalBlocker block(combo);
+  const int i = combo->findData(QColor(hex).name());
+  combo->setCurrentIndex(i >= 0 ? i : 0);
 }
 QString swatchStyle(const QString& hex) {
   const QColor c(hex);
@@ -240,8 +269,9 @@ auto refreshChip = [this, chip] {
       (r >= 0 && r < (int)song_.sections.size())
           ? song_.sections[(size_t)r].name
           : std::string();
-  updateLabelChip(chip, name, effectiveLabelLang(), labelBgHex_,
-                  labelTextHex_);
+  const auto colors = labelColorsFor(name);
+  updateLabelChip(chip, name, effectiveLabelLang(), colors.first,
+                  colors.second);
 };
 {
   auto* labRow = new QHBoxLayout();
@@ -299,8 +329,36 @@ auto refreshChip = [this, chip] {
               refreshPreviewKeepPage();
               scheduleAutoSave();
             });
+    auto* palette = new QComboBox(page);
+    palette->setObjectName(QString::fromUtf8(name) +
+                           QStringLiteral("Palette"));
+    fillPaletteCombo(palette, uiTr(QStringLiteral("qt.paletteCustom")));
+    syncPaletteCombo(palette, *target);
+    connect(palette, &QComboBox::currentIndexChanged, this,
+            [this, palette, b, hex, target, refreshChip,
+             refreshPreviewKeepPage](int i) {
+              QString v = palette->itemData(i).toString();
+              if (v.isEmpty()) {  // 自定义取色
+                const QColor picked =
+                    QColorDialog::getColor(QColor(*target), this);
+                if (!picked.isValid()) {
+                  syncPaletteCombo(palette, *target);
+                  return;
+                }
+                v = picked.name();
+              }
+              *target = v;
+              b->setStyleSheet(swatchStyle(v));
+              QSignalBlocker block(hex);
+              hex->setText(v);
+              hex->setStyleSheet(QString());
+              syncPaletteCombo(palette, v);
+              refreshChip();
+              refreshPreviewKeepPage();
+              scheduleAutoSave();
+            });
     connect(hex, &QLineEdit::textChanged, this,
-            [this, b, hex, target, refreshChip, refreshPreviewKeepPage](const QString& t) {
+            [this, b, hex, palette, target, refreshChip, refreshPreviewKeepPage](const QString& t) {
               const QString v = t.trimmed();
               const QColor c(v);
               hex->setStyleSheet(
@@ -310,17 +368,195 @@ auto refreshChip = [this, chip] {
               if (!c.isValid()) return;  // 非法色值不落状态，只红框提示
               *target = c.name();
               b->setStyleSheet(swatchStyle(*target));
+              syncPaletteCombo(palette, *target);
               refreshChip();
               refreshPreviewKeepPage();
               scheduleAutoSave();
             });
     labRow->addWidget(b);
+    labRow->addWidget(palette);
     labRow->addWidget(hex);
   };
-  mkSwatch("labelBgSwatch", QStringLiteral("标签背景色"), &labelBgHex_);
   mkSwatch("labelTextSwatch", QStringLiteral("标签文字色"), &labelTextHex_);
   labRow->addStretch();
   labelLayout->addLayout(labRow);
+  // 差异化配色（beta.7，用户定）：主歌/副歌/桥段/预副歌/前奏/间奏/
+  // 尾声等每类不同背景色，逐类可改；预览色块/预览列表/.pro 分组色/
+  // .pptx 页角标签共用同一解析。other=未知段落回退（旧单一背景色
+  // 迁移到此，objectName 沿用 labelBgSwatch）。
+  {
+    auto* grid = new QGridLayout();
+    grid->setSpacing(5);
+    struct Cls { const char* id; const char* obj; const char* zh; };
+    static const Cls kClasses[] = {
+        {"verse", "labelClassVerse", "主歌"},
+        {"prechorus", "labelClassPrechorus", "预副歌"},
+        {"chorus", "labelClassChorus", "副歌"},
+        {"postchorus", "labelClassPostchorus", "后副歌"},
+        {"bridge", "labelClassBridge", "桥段"},
+        {"intro", "labelClassIntro", "前奏"},
+        {"interlude", "labelClassInterlude", "间奏"},
+        {"outro", "labelClassOutro", "尾声"},
+        {"rap", "labelClassRap", "说唱"},
+        {"solo", "labelClassSolo", "独唱"},
+        {"other", "labelBg", "其他标签背景色"},
+    };
+    int idx = 0;
+    for (const auto& cls : kClasses) {
+      const QString classId = QString::fromUtf8(cls.id);
+      const QString base = QString::fromUtf8(cls.obj);
+      auto* cell = new QHBoxLayout();
+      auto* l = new QLabel(QString::fromUtf8(cls.zh), page);
+      l->setObjectName(base + QStringLiteral("SwatchLabel"));
+      cell->addWidget(l);
+      auto* b = new QPushButton(page);
+      b->setObjectName(base + QStringLiteral("Swatch"));
+      b->setFixedSize(36, 28);
+      b->setToolTip(QString::fromUtf8(cls.zh) +
+                    QStringLiteral("（点选色块选色）"));
+      b->setStyleSheet(swatchStyle(labelClassHexFor(classId)));
+      auto* hex = new QLineEdit(page);
+      hex->setObjectName(base + QStringLiteral("SwatchHexEdit"));
+      hex->setText(labelClassHexFor(classId));
+      hex->setMaximumWidth(92);
+      hex->setPlaceholderText(QStringLiteral("#rrggbb"));
+      auto* palette = new QComboBox(page);
+      palette->setObjectName(base + QStringLiteral("Palette"));
+      fillPaletteCombo(palette, uiTr(QStringLiteral("qt.paletteCustom")));
+      syncPaletteCombo(palette, labelClassHexFor(classId));
+      auto applyColor = [this, classId, b, palette, refreshChip,
+                         refreshPreviewKeepPage](const QString& v) {
+        labelClassHex_[classId] = v;
+        if (classId == QStringLiteral("other")) labelBgHex_ = v;
+        b->setStyleSheet(swatchStyle(v));
+        syncPaletteCombo(palette, v);
+        refreshChip();
+        refreshPreviewKeepPage();
+        scheduleAutoSave();
+      };
+      connect(palette, &QComboBox::currentIndexChanged, this,
+              [this, classId, palette, hex, applyColor](int i) {
+                QString v = palette->itemData(i).toString();
+                if (v.isEmpty()) {  // 自定义取色
+                  const QColor picked = QColorDialog::getColor(
+                      QColor(labelClassHexFor(classId)), this);
+                  if (!picked.isValid()) {
+                    syncPaletteCombo(palette, labelClassHexFor(classId));
+                    return;
+                  }
+                  v = picked.name();
+                }
+                QSignalBlocker block(hex);
+                hex->setText(v);
+                hex->setStyleSheet(QString());
+                applyColor(v);
+              });
+      connect(b, &QPushButton::clicked, this,
+              [this, classId, hex, applyColor] {
+                const QColor picked =
+                    QColorDialog::getColor(QColor(labelClassHexFor(classId)),
+                                           this);
+                if (!picked.isValid()) return;
+                QSignalBlocker block(hex);
+                hex->setText(picked.name());
+                hex->setStyleSheet(QString());
+                applyColor(picked.name());
+              });
+      connect(hex, &QLineEdit::textChanged, this,
+              [hex, applyColor](const QString& t) {
+                const QColor c(t.trimmed());
+                hex->setStyleSheet(
+                    c.isValid()
+                        ? QString()
+                        : QStringLiteral("border:1px solid #c0392b;"
+                                         "border-radius:4px"));
+                if (!c.isValid()) return;
+                applyColor(c.name());
+              });
+      cell->addWidget(b);
+      cell->addWidget(palette);
+      cell->addWidget(hex);
+      cell->addStretch();
+      grid->addLayout(cell, idx / 2, idx % 2);
+      ++idx;
+    }
+    labelLayout->addLayout(grid);
+    // 分组快捷键下拉（beta.7）：每类可选默认/无/A–Z，不再只能在
+    // 高级设置手填「段落名=A」。按类存键（verse/chorus/…/other），
+    // 导出时段落名无论中英都命中；高级设置文本表仍可改逐段名键。
+    auto* hkLabel = new QLabel(QStringLiteral("分组快捷键"), page);
+    hkLabel->setObjectName(QStringLiteral("labelHotKeysLabel"));
+    labelLayout->addWidget(hkLabel);
+    auto* hkGrid = new QGridLayout();
+    hkGrid->setSpacing(5);
+    static const struct { const char* id; const char* obj; const char* zh;
+                          const char* def; } kHotKeys[] = {
+        {"verse", "labelClassVerse", "主歌", "A"},
+        {"prechorus", "labelClassPrechorus", "预副歌", "P"},
+        {"chorus", "labelClassChorus", "副歌", "C"},
+        {"postchorus", "labelClassPostchorus", "后副歌", "T"},
+        {"bridge", "labelClassBridge", "桥段", "B"},
+        {"intro", "labelClassIntro", "前奏", "I"},
+        {"interlude", "labelClassInterlude", "间奏", "N"},
+        {"outro", "labelClassOutro", "尾声", "O"},
+        {"rap", "labelClassRap", "说唱", "R"},
+        {"solo", "labelClassSolo", "独唱", "L"},
+        {"other", "labelBg", "其他", ""},
+    };
+    int hi = 0;
+    for (const auto& hk : kHotKeys) {
+      const QString classId = QString::fromUtf8(hk.id);
+      auto* cell = new QHBoxLayout();
+      auto* l = new QLabel(QString::fromUtf8(hk.zh), page);
+      l->setObjectName(QString::fromUtf8(hk.obj) +
+                       QStringLiteral("HotKeyLabel"));
+      cell->addWidget(l);
+      auto* combo = new QComboBox(page);
+      combo->setObjectName(QString::fromUtf8(hk.obj) +
+                           QStringLiteral("HotKey"));
+      combo->addItem(
+          hk.def[0] ? uiTr(QStringLiteral("qt.hotKeyDefault"))
+                          .arg(QString::fromUtf8(hk.def))
+                    : uiTr(QStringLiteral("qt.hotKeyDefaultNone")),
+          QString());
+      combo->addItem(uiTr(QStringLiteral("qt.hotKeyNone")),
+                     QStringLiteral("none"));
+      for (char c = 'A'; c <= 'Z'; ++c)
+        combo->addItem(QString(QChar(c)), QString(QChar(c)));
+      combo->setMaximumWidth(150);
+      if (auto* v = adv_.labelHotKeys.find(hk.id);
+          v && v->isString()) {
+        const int i = combo->findData(
+            QString::fromUtf8(v->stringValue).toUpper() ==
+                    QStringLiteral("NONE")
+                ? QStringLiteral("none")
+                : QString::fromUtf8(v->stringValue).toUpper());
+        if (i >= 0) combo->setCurrentIndex(i);
+      }
+      connect(combo, &QComboBox::currentIndexChanged, this,
+              [this, classId, combo](int i) {
+                const QString v = combo->itemData(i).toString();
+                auto& obj = adv_.labelHotKeys.objectValue;
+                obj.erase(std::remove_if(
+                              obj.begin(), obj.end(),
+                              [&](const auto& kv) {
+                                return kv.first ==
+                                       classId.toStdString();
+                              }),
+                          obj.end());
+                if (!v.isEmpty())
+                  adv_.labelHotKeys.set(
+                      classId.toStdString(),
+                      lyriccore::JsonValue(v.toStdString()));
+                scheduleAutoSave();
+              });
+      cell->addWidget(combo);
+      cell->addStretch();
+      hkGrid->addLayout(cell, hi / 3, hi % 3);
+      ++hi;
+    }
+    labelLayout->addLayout(hkGrid);
+  }
   auto* chipRow = new QHBoxLayout();
   auto* chipLabel = new QLabel(QStringLiteral("标签预览"), page);
   chipLabel->setObjectName("labelPreviewLabel");
@@ -514,8 +750,9 @@ if (auto* chip = findChild<QLabel*>(QStringLiteral("labelPreviewChip"))) {
       (r >= 0 && r < (int)song_.sections.size())
           ? song_.sections[(size_t)r].name
           : std::string();
-  updateLabelChip(chip, name, effectiveLabelLang(), labelBgHex_,
-                  labelTextHex_);
+  const auto colors = labelColorsFor(name);
+  updateLabelChip(chip, name, effectiveLabelLang(), colors.first,
+                  colors.second);
 }
 // 导入管线只调 refreshSectionList 不调拆页刷新：此处顺带刷新拆页
 // 实时预览，避免导入后拆页页仍显示「尚未导入歌词」空状态。

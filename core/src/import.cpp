@@ -2677,7 +2677,15 @@ std::string decodePdfString(const std::string& bytes, PdfStringState* st) {
   }
   std::string out;
   for (unsigned char c : bytes) {
-    if (c < 0x80) out += static_cast<char>(c);
+    if (c == '\t') out += '\t';
+    else if (c < 0x20 || c == 0x7F) {
+      // 子集字体无 ToUnicode 时字形码常落在控制区（Illustrator
+      // 歌谱实证：中文 CID 双字节、英文 gid 单字节全是小码）：
+      // 这不是文本，绝不原样输出成方框；记未映射，质量门据此
+      // 判定整份文本层不可用并转 OCR。
+      st->unmapped = true;
+      out += '\x01';  // 内部乱码标记，extract 质量门统计后拦截
+    } else if (c < 0x80) out += static_cast<char>(c);
     else {
       out += encodeUtf8(c);  // Latin-1 近似
       st->unmapped = true;
@@ -3372,6 +3380,47 @@ PdfTextResult BuiltinPdfTextExtractor::extract(
     r.error = pdfUnavailableNotice();
     return r;
   }
+  {
+    // 文本层质量门（2026-12-29《Let's Praise》实证）：Illustrator
+    // 导出的歌谱字体只嵌入子集字形、无 ToUnicode，中文是 Adobe-CNS1
+    // CID、英文是 gid 码，硬解全是控制字/方框。此前 ok=true 把
+    // 乱码填进输入框且不转 OCR。乱码标记占比过高即判文本层
+    // 不可用，ok=false 走既有渲染+OCR 串联（pdfShouldFallbackToOcr）。
+    size_t nonSpace = 0, garbled = 0;
+    for (size_t i = 0; i < text.size();) {
+      unsigned char c = static_cast<unsigned char>(text[i]);
+      size_t len = c < 0x80 ? 1 : (c & 0xE0) == 0xC0 ? 2
+                             : (c & 0xF0) == 0xE0 ? 3 : 4;
+      if (i + len > text.size()) len = 1;
+      char32_t cp = c;
+      if (len > 1) {
+        cp = c & (len == 2 ? 0x1F : len == 3 ? 0x0F : 0x07);
+        for (size_t k = 1; k < len; ++k)
+          cp = (cp << 6) |
+               (static_cast<unsigned char>(text[i + k]) & 0x3F);
+      }
+      if (cp != ' ' && cp != '\n' && cp != '\r' && cp != '\t') {
+        ++nonSpace;
+        if (cp < 0x20 || (cp >= 0x7F && cp <= 0x9F) || cp == 0xFFFD ||
+            (cp >= 0xE000 && cp <= 0xF8FF))
+          ++garbled;
+      }
+      i += len;
+    }
+    if (garbled >= 20 && nonSpace > 0 && garbled * 100 >= nonSpace * 15) {
+      r.error =
+          "PDF 字体没有 ToUnicode 映射（只嵌入子集字形），文本层"
+          "提取为乱码，已自动转 OCR 识别。";
+      return r;
+    }
+    // 少量未映射字形：去掉内部标记，不把方框留给用户。
+    text.erase(std::remove(text.begin(), text.end(), '\x01'),
+               text.end());
+    if (trim(text).empty()) {
+      r.error = pdfUnavailableNotice();
+      return r;
+    }
+  }
   r.ok = true;
   r.text = text;
   if (st.unmapped)
@@ -3602,16 +3651,28 @@ PdfRendererResolution resolvePdfRenderer(const std::string& appDir,
   PdfRendererResolution r;
   for (const std::string& ocr :
        ocrRoots(normalizeSlashes(appDir), platform)) {
-    const std::string exe = platform == OcrPlatform::Windows
-                                ? joinPath(ocr, "pdftoppm.exe")
-                                : joinPath(ocr, "bin/pdftoppm");
-    if (!fileExecutable(exe)) continue;
-    r.found = r.usable = true;
-    r.source = OcrEngineSource::Bundled;
-    r.exePath = exe;
-    r.libraryDir =
-        platform == OcrPlatform::Windows ? ocr : joinPath(ocr, "lib");
-    return r;
+    // Win 新布局 ocr/poppler/bin/pdftoppm.exe + ocr/share/poppler
+    // 数据：Poppler 按 (exe 目录去 bin)/../share/poppler 找
+    // Adobe-CNS1 等语言包，旧布局 exe 在 ocr/ 根会去应用根
+    // share/ 找而丢中文（2026-12-29 Wine 实证三布局）。
+    // 旧布局保留兜底（开发机/旧包）。
+    const std::vector<std::string> candidates =
+        platform == OcrPlatform::Windows
+            ? std::vector<std::string>{
+                  joinPath(ocr, "poppler/bin/pdftoppm.exe"),
+                  joinPath(ocr, "bin/pdftoppm.exe"),
+                  joinPath(ocr, "pdftoppm.exe")}
+            : std::vector<std::string>{joinPath(ocr, "bin/pdftoppm")};
+    for (const std::string& exe : candidates) {
+      if (!fileExecutable(exe)) continue;
+      r.found = r.usable = true;
+      r.source = OcrEngineSource::Bundled;
+      r.exePath = exe;
+      r.libraryDir = platform == OcrPlatform::Windows
+                         ? exe.substr(0, exe.find_last_of('/'))
+                         : joinPath(ocr, "lib");
+      return r;
+    }
   }
   const std::string sysExe = findInPathEnvNames(
       normalizeSlashes(pathEnv), platform,

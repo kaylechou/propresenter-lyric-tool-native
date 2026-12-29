@@ -871,7 +871,7 @@ void PreviewCanvas::paintContent(QPainter& p) {
   if (!opt_.nextLine.isEmpty() && !page_.isTitlePage) {
     const auto nxPlace0 = lyriccore::nextLinePlacement(
         opt_.nextLinePos.toStdString(), cw, ch, opt_.marginL, opt_.marginT,
-        opt_.marginR, opt_.marginB);
+        opt_.marginR, opt_.marginB, opt_.nextLineSize);
     const auto nxFit = lyriccore::fitNextLine(
         lyriccore::nextLineDisplayText(opt_.nextLine.toStdString()), opt_.nextLineSize * s, nxPlace0.w);
     QFont f(family);
@@ -883,13 +883,14 @@ void PreviewCanvas::paintContent(QPainter& p) {
     p.setPen(nc);
     const auto place = lyriccore::nextLinePlacement(
         opt_.nextLinePos.toStdString(), cw, ch, opt_.marginL, opt_.marginT,
-        opt_.marginR, opt_.marginB);
-    p.drawText(QRectF(X(place.x), Y(place.y), S(place.w), S(50 * s)),
-               place.align == lyriccore::TextAlign::Left
-                   ? Qt::AlignLeft
-                   : place.align == lyriccore::TextAlign::Right
-                         ? Qt::AlignRight
-                         : Qt::AlignCenter,
+        opt_.marginR, opt_.marginB, opt_.nextLineSize);
+    p.drawText(QRectF(X(place.x), Y(place.y), S(place.w), S(place.h)),
+               (place.align == lyriccore::TextAlign::Left
+                    ? Qt::AlignLeft
+                    : place.align == lyriccore::TextAlign::Right
+                          ? Qt::AlignRight
+                          : Qt::AlignCenter) |
+                   Qt::AlignVCenter,
                QString::fromStdString(nxFit.text));
   }
 }

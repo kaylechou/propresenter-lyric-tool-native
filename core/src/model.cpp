@@ -1,6 +1,7 @@
 #include "lyriccore/model.hpp"
 #include "lyriccore/utf8.hpp"
 #include <algorithm>
+#include <cmath>
 #include <unordered_map>
 #include <utility>
 namespace lyriccore {
@@ -999,6 +1000,69 @@ if (r) *r = info.r;
 if (g) *g = info.g;
 if (b) *b = info.b;
 return true;
+}
+std::vector<SectionLabelClassColor> sectionLabelClassDefaults() {
+  // 界面 11 类：前 10 类取单表类色，other 为旧单一背景默认 #335577。
+  static const char* kIds[] = {"verse", "prechorus", "chorus",
+                               "postchorus", "bridge", "intro",
+                               "interlude", "outro", "rap", "solo"};
+  std::vector<SectionLabelClassColor> out;
+  for (const char* id : kIds) {
+    SectionLabelClassColor c;
+    c.classId = id;
+    for (const auto& cls : kSectionClasses)
+      if (std::string(cls.id) == id) { c.r = cls.r; c.g = cls.g; c.b = cls.b; }
+    out.push_back(c);
+  }
+  out.push_back({"other", 0x33 / 255.0, 0x55 / 255.0, 0x77 / 255.0});
+  return out;
+}
+bool resolveSectionLabelColor(
+    const std::string& label,
+    const std::map<std::string, std::array<double, 3>>& classOverrides,
+    double* r, double* g, double* b) {
+  SectionLabelInfo info = classifySectionLabel(label);
+  if (!info.found) info = classifySectionMarker(label);
+  std::array<double, 3> c;
+  if (info.found) {
+    auto it = classOverrides.find(info.classId);
+    c = it != classOverrides.end()
+            ? it->second
+            : std::array<double, 3>{info.r, info.g, info.b};
+    if (info.classId == "verse" && info.number >= 2) {
+      const double f = info.number == 2 ? 0.74 : info.number == 3 ? 0.51 : 0.45;
+      c = {c[0] * f, c[1] * f, c[2] * f};
+    }
+  } else {
+    auto it = classOverrides.find("other");
+    c = it != classOverrides.end()
+            ? it->second
+            : std::array<double, 3>{0x33 / 255.0, 0x55 / 255.0, 0x77 / 255.0};
+  }
+  if (r) *r = c[0];
+  if (g) *g = c[1];
+  if (b) *b = c[2];
+  return true;
+}
+std::array<double, 3> readableLabelTextColor(
+    const std::array<double, 3>& bg,
+    const std::array<double, 3>& preferred) {
+  auto lum = [](const std::array<double, 3>& c) {
+    auto lin = [](double v) {
+      v = v < 0 ? 0 : v > 1 ? 1 : v;
+      return v <= 0.03928 ? v / 12.92 : std::pow((v + 0.055) / 1.055, 2.4);
+    };
+    return 0.2126 * lin(c[0]) + 0.7152 * lin(c[1]) + 0.0722 * lin(c[2]);
+  };
+  const double lb = lum(bg);
+  auto contrast = [&](const std::array<double, 3>& c) {
+    const double lc = lum(c);
+    const double hi = lb > lc ? lb : lc, lo = lb > lc ? lc : lb;
+    return (hi + 0.05) / (lo + 0.05);
+  };
+  if (contrast(preferred) >= 3.0) return preferred;
+  const std::array<double, 3> black{0, 0, 0}, white{1, 1, 1};
+  return contrast(black) >= contrast(white) ? black : white;
 }
 std::string sectionCanonicalLabel(const std::string& classId,
 const std::string& lang) {

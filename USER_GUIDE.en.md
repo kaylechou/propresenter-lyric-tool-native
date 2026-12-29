@@ -1,6 +1,7 @@
 # User Guide — Lyric Conversion Tool, Qt edition (English)
 
-> Status: 1.2.0-beta.5 acceptance build (pre-release) is out, including 1.1.1 and the UI rebuild (batches 1-4); real-device acceptance is still pending. This guide covers implemented features only.
+> Status: 1.2.0-beta.7 acceptance build (pre-release) is out, including 1.1.1 and the UI rebuild (batches 1-4); real-device acceptance is still pending. This guide covers implemented features only.
+> New in beta.7: section labels are color-coded by type (per-type palette dropdown / custom color on the Sections page; group hotkeys via dropdown); next-line bottom clipping fixed; all text boxes expand with font size without clipping, and preview/export explicitly warn when auto-shrinking hurts readability (repaginate / split long lines); PDFs with subset fonts lacking ToUnicode fall back to OCR instead of garbled text; Google captcha can be solved in the system browser, then retry or skip.
 > Proofreading note: the five language versions were proofread for consistent terminology, not by native speakers. The tool connects to nine AI providers, but no usable credentials were available on this machine, so no AI proofreading was used this time.
 > Items marked "real-device verification pending" are verified locally and in CI,
 > not yet on real hardware; real-device behaviour is not guaranteed.

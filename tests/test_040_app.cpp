@@ -4,6 +4,9 @@
 #include <QDialog>
 #include <QFile>
 #include <QPushButton>
+#include <QComboBox>
+#include <QLabel>
+#include <QLineEdit>
 #include <QTimer>
 #include <QTemporaryDir>
 #include <cstdio>
@@ -173,6 +176,42 @@ int main(int argc, char** argv) {
     // 对齐样件后 slide action 无段落 label，逐段色只进 CueGroup 分组色
     CHECK(countColor(labelPro, 0xff, 0x00, 0x00) >= 1);
     CHECK(countColor(labelPro, 0x00, 0xff, 0x00) >= 1);
+
+    // beta.7 差异化配色 UI：色板下拉点选 + 快捷键下拉 + 预览 chip
+    {
+      auto* versePalette = win4.findChild<QComboBox*>(
+          QStringLiteral("labelClassVersePalette"));
+      auto* chorusPalette = win4.findChild<QComboBox*>(
+          QStringLiteral("labelClassChorusPalette"));
+      auto* verseHex = win4.findChild<QLineEdit*>(
+          QStringLiteral("labelClassVerseSwatchHexEdit"));
+      auto* chorusHex = win4.findChild<QLineEdit*>(
+          QStringLiteral("labelClassChorusSwatchHexEdit"));
+      CHECK(versePalette && chorusPalette && verseHex && chorusHex);
+      // 默认主歌/副歌色不同
+      CHECK(verseHex->text() != chorusHex->text());
+      // 色板选预设红 -> 色值框同步
+      const int redIdx = versePalette->findData(QStringLiteral("#c62828"));
+      CHECK(redIdx > 0);
+      versePalette->setCurrentIndex(redIdx);
+      CHECK(verseHex->text() == QStringLiteral("#c62828"));
+      // 预览 chip（当前段落主歌）底色 = 解析色
+      auto* chip = win4.findChild<QLabel*>(
+          QStringLiteral("labelPreviewChip"));
+      CHECK(chip && chip->styleSheet().contains(QStringLiteral("#c62828")));
+      // 快捷键下拉：副歌选 V -> adv 按类存键，导出 .pro 生效
+      auto* chorusKey = win4.findChild<QComboBox*>(
+          QStringLiteral("labelClassChorusHotKey"));
+      CHECK(chorusKey != nullptr);
+      chorusKey->setCurrentIndex(chorusKey->findData(QStringLiteral("V")));
+      auto* kv = adv4.labelHotKeys.find("chorus");
+      CHECK(kv && kv->isString() && kv->stringValue == "V");
+      CHECK(win4.exportProTo(tmp.path() + "/hotkey.pro"));
+      // 还原，避免影响后续断言
+      chorusKey->setCurrentIndex(0);
+      versePalette->setCurrentIndex(
+          versePalette->findData(QStringLiteral("#0078cc")));
+    }
 
     // G36 改歌词不重跑管线直接导出：须导出新歌词而非旧分页
     win4.setInputText(QStringLiteral(

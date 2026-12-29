@@ -503,7 +503,8 @@ class PdfTextExtractor {
   virtual PdfTextResult extract(const std::vector<uint8_t>& pdfBytes) = 0;
 };
 // 内置最小提取器：文本型 PDF（FlateDecode 内容流、Tj/TJ、ToUnicode）。
-// 加密、扫描图片型、无文本层 -> ok=false 明确降级，不返回乱码。
+// 加密、扫描图片型、无文本层、子集字体无 ToUnicode 乱码 ->
+// ok=false 明确降级转 OCR，不返回乱码方框。
 class BuiltinPdfTextExtractor : public PdfTextExtractor {
  public:
   std::string name() const override { return "builtin-minimal"; }
@@ -523,8 +524,11 @@ FileImportResult importPdfFile(const std::string& path,
 // ---- 扫描 PDF 渲染工具（pdftoppm 随包优先、系统 PATH 兜底）----
 // 本机 Qt 6.8.3 与 CI install-qt（modules 仅 qtmultimedia）均无 QtPdf，
 // 故不链接 QtPdf；务实方案是随包 Poppler pdftoppm 类工具：
-//   Win: ocr/pdftoppm.exe + 同目录 *.dll
-//   Mac: Contents/Resources/ocr/bin/pdftoppm + ocr/lib/*.dylib
+//   Win: ocr/poppler/bin/pdftoppm.exe + 同目录 *.dll +
+//        ocr/share/poppler 数据（Poppler 按 (exe 目录去 bin)/
+//        ../share/poppler 找 Adobe-CNS1 等语言包，缺了渲染丢
+//        中文；旧 ocr/pdftoppm.exe 布局兜底）
+//   Mac: Contents/Resources/ocr/bin/pdftoppm + ocr/share/poppler 数据
 //   Linux/开发: ocr/bin/pdftoppm
 // 打包落点复用 ocr/ 整目录 install（app/CMakeLists.txt），暂存脚本
 // tools/ci/stage_pdf_renderer.py；工具未随包时用系统 PATH 的 pdftoppm，

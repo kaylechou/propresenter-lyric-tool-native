@@ -2,18 +2,21 @@
 """Fetch + stage the bundled pdftoppm (Poppler) for Windows CI.
 
 Source: oschwartz10612/poppler-windows prebuilt release (the de-facto
-Windows Poppler build), pinned version + sha256. Only pdftoppm.exe +
-its DLL closure land in ocr/ (flat, beside tesseract.exe, where
-lyriccore::resolvePdfRenderer looks on Windows); other poppler utils
-and share/ data are left out. COPYING becomes ocr/LICENSE-poppler.txt
-(GPL; pdftoppm is a separate process, not linked into the app).
-
-Verified locally 2026-12-17 under Wine: flat layout renders a smoke
-PDF to PNG (fontconfig display-font warnings only; scanned/image PDFs
-do not need display fonts). VC runtime DLLs are added by
-build_paddle_windows.ps1 (ocr/ root copies) since pdftoppm.exe and
-poppler.dll import MSVCP140/VCRUNTIME140 and the loader does not
-search the app root from ocr/.
+Windows Poppler build), pinned version + sha256. Layout: ocr/poppler/bin/pdftoppm.exe + its DLL
+closure, plus ocr/share/poppler/ data (cMap/cidToUnicode/
+nameToUnicode/unicodeMap). Poppler looks for its language packs in
+(<exe-dir> minus trailing bin)/../share/poppler; the old flat
+ocr/pdftoppm.exe layout looked in <app>/share/poppler, found
+nothing, and silently dropped all Chinese glyphs when rendering
+Illustrator subset-font sheets (no ToUnicode) -- verified
+2026-12-29 under Wine with Let's Praise.pdf: flat and ocr/bin
+layouts = Chinese missing, ocr/poppler/bin + ocr/share = full
+page.
+Other poppler utils are left out. COPYING* become
+ocr/LICENSE-poppler*.txt (GPL/BSD; pdftoppm is a separate process,
+not linked into the app). VC runtime DLLs are copied from ocr/
+root (build_paddle_windows.ps1 put them there) into ocr/bin/,
+since the loader does not search ocr/ from ocr/poppler/bin/.
 
 macOS does not use this script: build_pdf_renderer_macos.sh builds
 the same Poppler version from pinned source, statically, universal.
@@ -83,19 +86,35 @@ def main():
             print("fetch_pdf_renderer: pdftoppm.exe not in package",
                   file=sys.stderr)
             return 1
+        bin_dir = dest / "poppler" / "bin"
+        bin_dir.mkdir(parents=True, exist_ok=True)
         for name in bin_members:
-            out = dest / Path(name).name
-            # ocr/ root is shared with tesseract: never overwrite a DLL
-            # already staged for it (same-name libpng/zlib/...); the
-            # post-staging smoke runs BOTH engines, so an incompatible
-            # shared DLL fails CI loudly instead of shipping broken.
-            if out.exists() and out.name != "pdftoppm.exe":
-                print(f"pdf-renderer keep existing {out} "
-                      f"({out.stat().st_size} B, not overwritten)")
-                staged.append(out)
-                continue
+            out = bin_dir / Path(name).name
             out.write_bytes(zf.read(name))
             staged.append(out)
+        # Language-pack data: <pkg>/share/poppler/{cMap,cidToUnicode,
+        # nameToUnicode,unicodeMap} -> ocr/share/poppler/... (see
+        # header: without it rendering drops Chinese glyphs).
+        data_members = [
+            n for n in names
+            if "/share/poppler/" in n and not n.endswith("/")
+            and any(f"/share/poppler/{d}/" in n for d in
+                    ("cMap", "cidToUnicode", "nameToUnicode",
+                     "unicodeMap"))]
+        if not any(n.endswith("/cidToUnicode/Adobe-CNS1")
+                   for n in data_members):
+            print("fetch_pdf_renderer: poppler language-pack data "
+                  "(cidToUnicode/Adobe-CNS1) not in package; refusing "
+                  "to bundle a renderer that drops Chinese",
+                  file=sys.stderr)
+            return 1
+        for name in data_members:
+            rel = name.split("/share/poppler/", 1)[1]
+            out = dest / "share" / "poppler" / rel
+            out.parent.mkdir(parents=True, exist_ok=True)
+            out.write_bytes(zf.read(name))
+        print(f"pdf-renderer staged {len(data_members)} data files "
+              f"under {dest / 'share' / 'poppler'}")
         copying = [n for n in names if n.endswith("/share/poppler/COPYING")]
         if not copying:
             print("fetch_pdf_renderer: COPYING license not in package; "
@@ -105,23 +124,41 @@ def main():
         lic = dest / "LICENSE-poppler.txt"
         lic.write_bytes(zf.read(copying[0]))
         staged.append(lic)
+        for extra in ("COPYING.adobe", "COPYING.gpl2"):
+            hits = [n for n in names
+                    if n.endswith(f"/share/poppler/{extra}")]
+            if hits:
+                out = dest / f"LICENSE-poppler-{extra.split('.', 1)[1]}.txt"
+                out.write_bytes(zf.read(hits[0]))
+                staged.append(out)
+        # VC runtime beside pdftoppm.exe (loader does not search ocr/).
+        for dll in ("msvcp140.dll", "vcruntime140.dll",
+                    "vcruntime140_1.dll"):
+            src_dll = dest / dll
+            if src_dll.is_file():
+                shutil.copy2(src_dll, bin_dir / dll)
+                staged.append(bin_dir / dll)
     for path in sorted(staged):
         print(f"pdf-renderer staged {path}: {path.stat().st_size} B "
               f"sha256={hashlib.sha256(path.read_bytes()).hexdigest()}")
-    # Prune DLLs to the import closure of BOTH ocr-root exes so the
-    # tesseract DLLs staged earlier are kept and poppler-only extras
-    # (cairo/glib/cpp wrappers etc.) are dropped.
+    # Prune ocr/poppler/bin DLLs to pdftoppm's import closure (poppler-only
+    # extras cairo/glib/cpp wrappers dropped). Tesseract DLLs in
+    # ocr/ root were pruned by their own staging step.
     pe_deps = Path(__file__).with_name("pe_deps.py")
-    roots = [r for r in ("tesseract.exe", "pdftoppm.exe")
-             if (dest / r).is_file()]
     import subprocess
-    rc = subprocess.call([sys.executable, str(pe_deps), str(dest),
-                          "--roots", ",".join(roots)])
+    rc = subprocess.call([sys.executable, str(pe_deps),
+                          str(dest / "poppler" / "bin"),
+                          "--roots", "pdftoppm.exe"])
     if rc != 0:
         print("fetch_pdf_renderer: pe_deps prune failed", file=sys.stderr)
         return rc
-    if not (dest / "pdftoppm.exe").is_file():
+    if not (dest / "poppler" / "bin" / "pdftoppm.exe").is_file():
         print("fetch_pdf_renderer: pdftoppm.exe lost in prune",
+              file=sys.stderr)
+        return 1
+    if not (dest / "share" / "poppler" / "cidToUnicode"
+            / "Adobe-CNS1").is_file():
+        print("fetch_pdf_renderer: Adobe-CNS1 data lost in staging",
               file=sys.stderr)
         return 1
     return 0

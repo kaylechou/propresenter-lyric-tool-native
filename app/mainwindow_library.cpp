@@ -694,6 +694,9 @@ bool MainWindow::exportLibraryFolderTo(const QString& dirPath,
                 lyriccore::hexToRgb(snap.labelBgHex.toStdString());
             opt.labelTextColor =
                 lyriccore::hexToRgb(snap.labelTextHex.toStdString());
+            for (const auto& [k, v] : snap.labelClassHex)
+              opt.labelClassColors[k.toStdString()] =
+                  lyriccore::hexToRgb(v.toStdString());
             opt.setCanvas(canvasCopy);
             opt.fontName = fontFamilyCopy.toUtf8().toStdString();
             opt.fontFamily = opt.fontName;
@@ -724,6 +727,9 @@ bool MainWindow::exportLibraryFolderTo(const QString& dirPath,
                 lyriccore::hexToRgb(snap.labelBgHex.toStdString());
             opt.labelTextColor =
                 lyriccore::hexToRgb(snap.labelTextHex.toStdString());
+            for (const auto& [k, v] : snap.labelClassHex)
+              opt.labelClassColors[k.toStdString()] =
+                  lyriccore::hexToRgb(v.toStdString());
             opt.setCanvas(canvasCopy);
             opt.fontName = fontFamilyCopy.toUtf8().toStdString();
             opt.baseZhSizeAt720 = zhBaseCopy;

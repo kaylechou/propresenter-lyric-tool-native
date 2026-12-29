@@ -1031,7 +1031,14 @@ const int wr = *wrBox == 0 ? mwdetail::renameExportPart(path) : *wrBox;
 if (wr == 1) { QFile::remove(partPath); setErrorKey(QStringLiteral("qt.cannotWrite"), {path}); endOpFrame(token, OpOutcome::Fail, statusText()); return false; }
 if (wr == 2) { QFile::remove(partPath); setErrorKey(QStringLiteral("qt.writeFailed"), {path}); endOpFrame(token, OpOutcome::Fail, statusText()); return false; }
 recordRecentFile(path);
-showStatusKey(QStringLiteral("qt.exported"), {path});
+{
+  const QString fitWarn = textFitWarning();
+  if (fitWarn.isEmpty())
+    showStatusKey(QStringLiteral("qt.exported"), {path});
+  else
+    showStatus(uiTr(QStringLiteral("qt.exported")).arg(path) +
+               QStringLiteral(" ") + fitWarn);
+}
 endOpFrame(token, OpOutcome::Ok, statusText());
 return true;
 }
@@ -1104,7 +1111,14 @@ const int wr = *wrBox == 0 ? mwdetail::renameExportPart(path) : *wrBox;
 if (wr == 1) { QFile::remove(partPath); setErrorKey(QStringLiteral("qt.cannotWrite"), {path}); endOpFrame(token, OpOutcome::Fail, statusText()); return false; }
 if (wr == 2) { QFile::remove(partPath); setErrorKey(QStringLiteral("qt.writeFailed"), {path}); endOpFrame(token, OpOutcome::Fail, statusText()); return false; }
 recordRecentFile(path);
-showStatusKey(QStringLiteral("qt.exported"), {path});
+{
+  const QString fitWarn = textFitWarning();
+  if (fitWarn.isEmpty())
+    showStatusKey(QStringLiteral("qt.exported"), {path});
+  else
+    showStatus(uiTr(QStringLiteral("qt.exported")).arg(path) +
+               QStringLiteral(" ") + fitWarn);
+}
 endOpFrame(token, OpOutcome::Ok, statusText());
 return true;
 }
@@ -1180,7 +1194,8 @@ bool MainWindow::importFile(const QString& path) {
     endOpFrame(token, OpOutcome::Cancelled, statusText());
     return false;
   }
-  // 扫描型 PDF 自动转 OCR：无文本层时用随包优先的 pdftoppm 渲染
+  // PDF 自动转 OCR：无文本层（扫描型）或文本层乱码（子集字体无
+  // ToUnicode，core 质量门判定）时用随包优先的 pdftoppm 渲染
   // 页图逐页识别；加密 PDF 不转。渲染工具/OCR 引擎/渲染失败三类
   // 原因分别报错，不假装已识别。
   if (!r.ok && ext == QStringLiteral("pdf")) {
@@ -1325,7 +1340,11 @@ bool MainWindow::importFile(const QString& path) {
               r.text = texts.join(QStringLiteral("\n\n"))
                            .toUtf8()
                            .toStdString();
-              r.notice = "扫描型 PDF 已自动转 OCR 识别，请人工校对。";
+              r.notice =
+                  pdf.error.find("ToUnicode") != std::string::npos
+                      ? "PDF 字体没有 ToUnicode 映射，文本层是乱码，"
+                        "已自动转 OCR 识别，请人工校对。"
+                      : "扫描型 PDF 已自动转 OCR 识别，请人工校对。";
               if (!pageNotice.isEmpty())
                 r.notice += " " + pageNotice.toUtf8().toStdString();
               r.error.clear();
@@ -1424,7 +1443,14 @@ const int wr = *wrBox == 0 ? mwdetail::renameExportPart(path) : *wrBox;
 if (wr == 1) { QFile::remove(partPath); setErrorKey(QStringLiteral("qt.cannotWrite"), {path}); endOpFrame(token, OpOutcome::Fail, statusText()); return false; }
 if (wr == 2) { QFile::remove(partPath); setErrorKey(QStringLiteral("qt.writeFailed"), {path}); endOpFrame(token, OpOutcome::Fail, statusText()); return false; }
 recordRecentFile(path);
-showStatusKey(QStringLiteral("qt.exported"), {path});
+{
+  const QString fitWarn = textFitWarning();
+  if (fitWarn.isEmpty())
+    showStatusKey(QStringLiteral("qt.exported"), {path});
+  else
+    showStatus(uiTr(QStringLiteral("qt.exported")).arg(path) +
+               QStringLiteral(" ") + fitWarn);
+}
 endOpFrame(token, OpOutcome::Ok, statusText());
 return true;
 }
@@ -1553,6 +1579,9 @@ bool MainWindow::runSearch(const QString& title, const QString& artist) {
   else
     endOpProgress(outcome.state == lyriccore::SearchState::Completed,
                   searchHint_);
+  if (finished && !cancelled &&
+      maybePromptGoogleCaptcha(outcome, title, artist))
+    return runSearch(title, artist);  // 验证后重试（只一次，见下）
   return outcome.state == lyriccore::SearchState::Completed ||
          !outcome.candidates.empty();
 }
@@ -1645,6 +1674,13 @@ bool MainWindow::resumeSearch() {
   else
     endOpProgress(outcome.state == lyriccore::SearchState::Completed,
                   searchHint_);
+  if (!cancelled &&
+      outcome.state != lyriccore::SearchState::Paused &&
+      maybePromptGoogleCaptcha(
+          outcome, QString::fromUtf8(q.title),
+          QString::fromUtf8(q.artist)))
+    return runSearch(QString::fromUtf8(q.title),
+                     QString::fromUtf8(q.artist));
   return outcome.state == lyriccore::SearchState::Completed ||
          !outcome.candidates.empty();
 }
@@ -2045,6 +2081,76 @@ QString MainWindow::searchStatusText() const {
 }
 
 
+QDialog* MainWindow::createGoogleCaptchaDialog(const QString& title,
+                                               const QString& artist) {
+  auto* dialog = new QDialog(this);
+  dialog->setObjectName(QStringLiteral("googleCaptchaDialog"));
+  dialog->setWindowTitle(uiTr(QStringLiteral("qt.googleCaptchaTitle")));
+  dialog->setModal(true);
+  auto* layout = new QVBoxLayout(dialog);
+  auto* note = new QLabel(uiTr(QStringLiteral("qt.googleCaptchaNote")),
+                          dialog);
+  note->setWordWrap(true);
+  note->setObjectName(QStringLiteral("googleCaptchaNote"));
+  layout->addWidget(note);
+  auto* openBtn = new QPushButton(
+      uiTr(QStringLiteral("qt.googleCaptchaOpen")), dialog);
+  openBtn->setObjectName(QStringLiteral("googleCaptchaOpenBtn"));
+  lyriccore::SearchQuery q;
+  q.title = title.toUtf8().toStdString();
+  q.artist = artist.toUtf8().toStdString();
+  const QString url = SearchNetClient::buildUrl(
+      SearchNetClient::directUrlTemplate(lyriccore::SearchEngineKind::Google), q,
+      lyriccore::SearchEngineKind::Google);
+  connect(openBtn, &QPushButton::clicked, dialog, [url] {
+    if (!url.isEmpty()) QDesktopServices::openUrl(QUrl(url));
+  });
+  layout->addWidget(openBtn);
+  auto* buttons = new QDialogButtonBox(dialog);
+  auto* retryBtn = buttons->addButton(
+      uiTr(QStringLiteral("qt.googleCaptchaRetry")),
+      QDialogButtonBox::AcceptRole);
+  retryBtn->setObjectName(QStringLiteral("googleCaptchaRetryBtn"));
+  auto* skipBtn = buttons->addButton(
+      uiTr(QStringLiteral("qt.googleCaptchaSkip")),
+      QDialogButtonBox::RejectRole);
+  skipBtn->setObjectName(QStringLiteral("googleCaptchaSkipBtn"));
+  layout->addWidget(buttons);
+  connect(buttons, &QDialogButtonBox::accepted, dialog,
+          &QDialog::accept);
+  connect(buttons, &QDialogButtonBox::rejected, dialog,
+          &QDialog::reject);
+  dialog->resize(540, 320);
+  return dialog;
+}
+bool MainWindow::maybePromptGoogleCaptcha(
+    const lyriccore::SearchOutcome& outcome, const QString& title,
+    const QString& artist) {
+  bool googleCaptcha = false;
+  for (const auto& er : outcome.engineResults) {
+    if (er.engine == "Google" && er.restricted &&
+        er.error.find("验证码") != std::string::npos)
+      googleCaptcha = true;
+  }
+  if (!googleCaptcha) {
+    setProperty("tqGoogleCaptchaRetried", false);
+    return false;
+  }
+  // 只弹一次：验证后重试仍受限不再弹，避免循环打扰；用户下次
+  // 手动搜索若 Google 恢复，上面会清掉标记。
+  if (property("tqGoogleCaptchaRetried").toBool()) {
+    setProperty("tqGoogleCaptchaRetried", false);
+    return false;
+  }
+  // offscreen/无显示环境（CI 测试）不弹模态框防挂死。
+  if (QGuiApplication::platformName() == QStringLiteral("offscreen"))
+    return false;
+  QDialog* dialog = createGoogleCaptchaDialog(title, artist);
+  const bool retry = dialog->exec() == QDialog::Accepted;
+  dialog->deleteLater();
+  if (retry) setProperty("tqGoogleCaptchaRetried", true);
+  return retry;
+}
 QDialog* MainWindow::createLoginFetchDialog(int idx) {
   auto* dialog = new QDialog(this);
   dialog->setObjectName(QStringLiteral("loginFetchDialog"));

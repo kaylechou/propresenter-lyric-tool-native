@@ -107,7 +107,7 @@ struct PageStyleOverride {
 // 预览/.pro/.pptx 共用此几何，边距均为 720 基准画布单位，避免三处
 // 各算一份导致位置/对齐不一致。框高由各导出格式按自身行高口径决定。
 struct NextLinePlacement {
-  double x = 0, y = 0, w = 0;
+  double x = 0, y = 0, w = 0, h = 0;
   TextAlign align = TextAlign::Center;
   bool top = false;
 };
@@ -122,7 +122,7 @@ inline std::string normalizeNextLinePos(const std::string& pos) {
 inline NextLinePlacement nextLinePlacement(
     const std::string& pos, double canvasW, double canvasH,
     double marginL = 0, double marginT = 0, double marginR = 0,
-    double marginB = 0) {
+    double marginB = 0, double fontSizeAt720 = 36.0) {
   const std::string p = normalizeNextLinePos(pos);
   const double s = canvasH / kCanvasBaseH;
   NextLinePlacement out;
@@ -130,10 +130,16 @@ inline NextLinePlacement nextLinePlacement(
   out.w = std::max(40.0 * s, std::min(canvasW - out.x,
                    canvasW - 140.0 * s - (marginL + marginR) * s));
   out.top = p.rfind("top", 0) == 0;
-  // 框高 50*s：y 钳进画布，边距再大下一句也不溢出画布（beta.6）
+  // 防底部裁切（beta.7 真机）：框高随字号走——至少 50、且 >=1.45 倍
+  // 字号（descender p/g/y + 行高余量；旧固定 50 在字号 >36 时裁字，
+  // 默认 36 时 50 仅 1.39 倍也贴边）。底边距画布底 34，整框钳进
+  // 画布：y+h <= canvasH，边距/字号再大也不溢出。预览/.pro/.pptx
+  // 共用此 h，禁止各处再写死框高。
+  out.h = std::min(canvasH,
+                   std::max(50.0, fontSizeAt720 * 1.45) * s);
   out.y = std::clamp(out.top ? 34.0 * s + marginT * s
-                             : canvasH - 84.0 * s - marginB * s,
-                     0.0, std::max(0.0, canvasH - 50.0 * s));
+                             : canvasH - 34.0 * s - out.h - marginB * s,
+                     0.0, std::max(0.0, canvasH - out.h));
   out.align = p.size() >= 5 && p.compare(p.size() - 5, 5, "-left") == 0
                   ? TextAlign::Left
               : p.size() >= 6 && p.compare(p.size() - 6, 6, "-right") == 0
@@ -288,6 +294,9 @@ struct ProOptions {
   // 输出段落标签（1.1.1）：语言（空=原文）+ 背景色/文字色覆盖。
   // .pro 分组色=背景色（样件 Group color）；文字色预览/pptx 用。
   std::string labelLang;
+  // 差异化配色（beta.7）：按段落类覆盖背景色（键=classId/other），
+  // 未设类用单表类色；labelBgColor 降为未知段落回退（旧单一色迁移）。
+  std::map<std::string, Rgb> labelClassColors;
   std::optional<Rgb> labelBgColor;
   std::optional<Rgb> labelTextColor;
   std::map<int, PageStyleOverride> pageStyles;  // 页序(0基,含歌名页)->覆盖
@@ -361,6 +370,7 @@ struct PptxOptions {
   std::optional<Rgb> nextLineColor;
   std::string nextLinePos = "bottom";  // 同 ProOptions 六位置
   std::string labelLang;
+  std::map<std::string, Rgb> labelClassColors;  // 同 ProOptions 差异化
   std::optional<Rgb> labelBgColor;
   std::optional<Rgb> labelTextColor;
   std::map<int, PageStyleOverride> pageStyles;

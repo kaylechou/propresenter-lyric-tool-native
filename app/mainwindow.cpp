@@ -758,6 +758,17 @@ topBar->setSpacing(8);
 exportBar->setSpacing(8);
 for (auto* l : findChildren<QLayout*>()) {
   const QString name = l->objectName();
+  // Qt 内部布局绝不打磨（2026-12-29 真机：字体下拉无拖动条）。
+  // QComboBox 弹出容器与 QAbstractScrollArea 的
+  // qt_scrollarea_v/hcontainer 布局被设上 12/10 边距后，20px 宽
+  // 的滚动条容器被左右边距吃光，滚动条宽度变 0、常显也看不见。
+  if (auto* pw = qobject_cast<QWidget*>(l->parent())) {
+    const QString pn = pw->objectName();
+    const QString pc = QString::fromLatin1(pw->metaObject()->className());
+    if (pn.startsWith(QStringLiteral("qt_scrollarea_")) ||
+        pc == QStringLiteral("QComboBoxPrivateContainer"))
+      continue;
+  }
   if (name == QStringLiteral("shellLayout") ||
       name == QStringLiteral("topBarLayout") ||
       name == QStringLiteral("navLayout") ||

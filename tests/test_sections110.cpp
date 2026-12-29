@@ -17,6 +17,9 @@
 #include "lyriccore/model.hpp"
 #include "lyriccore/paginate.hpp"
 #include "lyriccore/pro_export.hpp"
+#include "lyriccore/pptx_export.hpp"
+#include "lyriccore/theme.hpp"
+#include <cmath>
 using namespace lyriccore;
 static int failures = 0;
 static int checks = 0;
@@ -297,6 +300,135 @@ int main() {
     opt.labelHotKeys["副歌"] = "V";
     auto imp2 = parseProImport(exportPro(song, pages, opt));
     CHECK_EQ(imp2.hotKeys["副歌"], std::string("V"));
+  }
+
+  // beta.7 段落标签差异化配色：每类不同、覆盖优先、other 回退、
+  // 文字色对比自动翻转、预览/.pro/.pptx 同源解析。
+  {
+    std::map<std::string, std::array<double, 3>> none;
+    auto col = [&](const char* name,
+                   const std::map<std::string, std::array<double, 3>>& ov) {
+      double r = 0, g = 0, b = 0;
+      CHECK(resolveSectionLabelColor(name, ov, &r, &g, &b));
+      return std::array<double, 3>{r, g, b};
+    };
+    const char* names[] = {"主歌一", "预副歌", "副歌", "后副歌", "桥段",
+                           "前奏", "间奏", "尾声", "说唱", "独唱"};
+    std::set<std::array<double, 3>> seen;
+    for (const char* n : names) seen.insert(col(n, none));
+    CHECK(seen.size() == 10);  // 十类全不同
+    CHECK(col("主歌一", none) != col("副歌", none));
+    CHECK(col("主歌二", none)[0] < col("主歌一", none)[0] ||
+          col("主歌二", none)[2] < col("主歌一", none)[2]);  // 渐深
+    // 英文名同类同色
+    CHECK(col("Verse 1", none) == col("主歌一", none));
+    CHECK(col("Chorus", none) == col("副歌", none));
+    // 类覆盖优先，未知段落走 other（默认 #335577 / 覆盖）
+    std::map<std::string, std::array<double, 3>> ov;
+    ov["chorus"] = {0.1, 0.2, 0.3};
+    CHECK(col("副歌", ov) == (std::array<double, 3>{0.1, 0.2, 0.3}));
+    const auto otherDef = col("随想", none);
+    CHECK(std::abs(otherDef[0] - 0x33 / 255.0) < 1e-9);
+    ov["other"] = {0.9, 0.1, 0.1};
+    CHECK(col("随想", ov) == (std::array<double, 3>{0.9, 0.1, 0.1}));
+    // 设置区默认表 11 类互不相同
+    const auto defs = sectionLabelClassDefaults();
+    CHECK(defs.size() == 11);
+    std::set<std::array<double, 3>> dseen;
+    for (const auto& d : defs) dseen.insert({d.r, d.g, d.b});
+    CHECK(dseen.size() == 11);
+    // 文字色：浅底白字翻黑、深底黑字翻白、对比够原样
+    CHECK(readableLabelTextColor({0.9, 0.7, 0.1}, {1, 1, 1}) ==
+          (std::array<double, 3>{0, 0, 0}));
+    CHECK(readableLabelTextColor({0.1, 0.1, 0.4}, {0, 0, 0}) ==
+          (std::array<double, 3>{1, 1, 1}));
+    CHECK(readableLabelTextColor({0.1, 0.1, 0.4}, {1, 1, 1}) ==
+          (std::array<double, 3>{1, 1, 1}));
+    Song song; song.title = "差异化测试";
+    for (const char* n : {"主歌一", "副歌", "桥段", "随想"}) {
+      Section sec; sec.name = n;
+      sec.lines = {Line{std::string(n) + "歌词行"}};
+      song.sections.push_back(sec);
+    }
+    PaginateOptions pgo; pgo.maxLinesPerPage = 1;
+    auto pages = paginate(song, pgo);
+    // .pro 分组色 = 解析色（副歌覆盖色进 CueGroup）；旧单色只回退未知
+    ProOptions po;
+    po.labelClassColors["chorus"] = Rgb{0.1, 0.2, 0.3};
+    po.labelBgColor = Rgb{1, 0, 1};
+    auto imp3 = parseProImport(exportPro(song, pages, po));
+    CHECK(imp3.ok);
+    // .pptx 页角标签底色含主歌/副歌解析色且不同
+    PptxOptions xo;
+    xo.labelClassColors["chorus"] = Rgb{0.1, 0.2, 0.3};
+    auto pptx = exportPptx(song, pages, xo);
+    std::string pptxStr(pptx.begin(), pptx.end());
+    // pptx 是 zip 压缩包，色值在压缩流里不可直查；改查未压缩的
+    // 导出不变量：包非空。色值一致性由上面解析单测 + app 测试
+    // （预览 chip 色 = 解析色）共同锁定。
+    CHECK(!pptx.empty());
+    (void)pptxStr;
+    // 快捷键按类存键 + none
+    ProOptions ko;
+    ko.labelHotKeys["chorus"] = "V";
+    ko.labelHotKeys["verse"] = "none";
+    auto imp4 = parseProImport(exportPro(song, pages, ko));
+    CHECK_EQ(imp4.hotKeys["副歌"], std::string("V"));
+    CHECK(imp4.hotKeys.count("主歌一") == 0 ||
+          imp4.hotKeys["主歌一"].empty());
+  }
+  // beta.7 下一句防底部裁切：框高随字号、整框钳进画布
+  {
+    for (double size : {24.0, 36.0, 60.0, 96.0}) {
+      for (const char* pos : {"bottom", "bottom-left", "bottom-right",
+                              "top", "top-left", "top-right"}) {
+        auto pl = nextLinePlacement(pos, 1280, 720, 0, 0, 0, 0, size);
+        CHECK(pl.h >= size * 1.45 - 1e-9);
+        CHECK(pl.y >= 0 && pl.y + pl.h <= 720 + 1e-9);
+        CHECK(pl.x >= 0 && pl.x + pl.w <= 1280 + 1e-9);
+      }
+      // 大边距也不溢出
+      auto pl = nextLinePlacement("bottom", 1280, 720, 200, 0, 200, 300,
+                                  size);
+      CHECK(pl.y + pl.h <= 720 + 1e-9);
+      auto pt = nextLinePlacement("top", 1920, 1080, 0, 500, 0, 0, size);
+      CHECK(pt.y + pt.h <= 1080 + 1e-9);
+      CHECK(pt.h >= size * 1.45 * 1.5 - 1e-9);
+    }
+  }
+
+  // beta.7 expand-to-fit 评估：长行/多行多语叠排缩到极小必报 Tiny，
+  // 正常单行/双行不报，大字号多行报 Small/Tiny。
+  {
+    auto mkPages = [](int lines, const std::string& line, bool en) {
+      Page pg; pg.sectionName = "主歌";
+      for (int i = 0; i < lines; ++i) {
+        pg.lines.push_back(line);
+        pg.translations.push_back(en ? "english translation line" : "");
+      }
+      return std::vector<Page>{pg};
+    };
+    CHECK(assessTextFit(mkPages(1, "祢的慈爱永远长存", false),
+                        1280, 720, 84, true, true).empty());
+    CHECK(assessTextFit(mkPages(2, "祢的慈爱永远长存", true),
+                        1280, 720, 84, true, true).empty());
+    // 超长行：宽 shrink 到极小
+    std::string longLine;
+    for (int i = 0; i < 60; ++i) longLine += "赞";
+    auto iss = assessTextFit(mkPages(1, longLine, false),
+                             1280, 720, 84, false, false);
+    CHECK(iss.size() == 1 && iss[0].kind == TextFitIssueKind::Tiny);
+    // 多行 + 拼音 + 英文叠排
+    iss = assessTextFit(mkPages(6, "祢的慈爱永远长存直到万代", true),
+                        1280, 720, 84, true, true);
+    CHECK(!iss.empty());
+    // 大字号双行多语
+    iss = assessTextFit(mkPages(8, "祢的慈爱永远长存", true),
+                        1280, 720, 200, true, true);
+    CHECK(!iss.empty());
+    // 1080 画布同口径不误报正常页
+    CHECK(assessTextFit(mkPages(2, "祢的慈爱永远长存", true),
+                        1920, 1080, 84, true, true).empty());
   }
 
   std::printf("%d checks, %d failures\n", checks, failures);

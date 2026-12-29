@@ -248,6 +248,53 @@ refreshPreviewCanvas();
 return page;
 }
 
+QString MainWindow::textFitWarning() const {
+  const auto issues = lyriccore::assessTextFit(
+      pages_, canvas_.width, canvas_.height, zhBaseSize_,
+      pinyinCheck_ && pinyinCheck_->isChecked(),
+      !englishCheck_ || englishCheck_->isChecked());
+  QString warn;
+  if (!issues.empty()) {
+    const auto& worst = *std::min_element(
+        issues.begin(), issues.end(),
+        [](const lyriccore::TextFitIssue& a,
+           const lyriccore::TextFitIssue& b) {
+          return a.zhSizeAt720 < b.zhSizeAt720;
+        });
+    warn = uiTr(worst.kind == lyriccore::TextFitIssueKind::Tiny
+                    ? QStringLiteral("qt.previewFitTiny")
+                    : QStringLiteral("qt.previewFitSmall"))
+               .arg(worst.page + 1)
+               .arg(QString::number(worst.zhSizeAt720, 'f', 0));
+  }
+  // 下一句截断不静默：任一页下一句缩到下限仍放不下被省略时提示。
+  bool nxOn = false;
+  if (auto* v = adv_.extra.find("tqQtNextLine"); v && v->isBool())
+    nxOn = v->boolValue;
+  if (nxOn) {
+    double nxSize = 36;
+    if (auto* v = adv_.extra.find("tqQtNextLineSize");
+        v && v->isNumber() && v->numberValue > 0)
+      nxSize = v->numberValue;
+    const auto place = lyriccore::nextLinePlacement(
+        "bottom", canvas_.width, canvas_.height, 0, 0, 0, 0, nxSize);
+    for (size_t i = 0; i + 1 < pages_.size(); ++i) {
+      if (pages_[i].isTitlePage || pages_[i + 1].blank() ||
+          pages_[i + 1].lines.empty())
+        continue;
+      const std::string text = lyriccore::nextLineDisplayText(
+          pages_[i + 1].lines[0]);
+      const auto fit = lyriccore::fitNextLine(
+          text, nxSize * lyriccore::canvasScaleH(canvas_.height), place.w);
+      if (fit.text != text) {
+        if (!warn.isEmpty()) warn += QStringLiteral(" ");
+        warn += uiTr(QStringLiteral("qt.nextLineTruncatedWarn"));
+        break;
+      }
+    }
+  }
+  return warn;
+}
 void MainWindow::renderPreviewFit() {
   if (!previewFit_ || previewFitKey_.isEmpty()) return;
   QString out = uiTr(previewFitKey_);
@@ -292,8 +339,9 @@ auto* item = new QListWidgetItem(lines.join('\n'), preview_);
 // 整项刷标签底色，整列深底与「只标一次」视觉矛盾、歌词可读性差；
 // 后续页保持幻灯纯色（QSS pagePreview），标签色只出现在首标页。
 if (sectionHead) {
-  item->setBackground(QColor(labelBgHex_));
-  item->setForeground(QColor(labelTextHex_));
+  const auto colors = labelColorsFor(page.sectionName);
+  item->setBackground(QColor(colors.first));
+  item->setForeground(QColor(colors.second));
 }
 }
 }
@@ -326,15 +374,17 @@ if (previewDetail_) {
     QStringList html;
     if (!page.sectionName.empty() && !page.isTitlePage &&
         (idx == 0 || pages_[idx - 1].isTitlePage ||
-         pages_[idx - 1].sectionName != page.sectionName))
+         pages_[idx - 1].sectionName != page.sectionName)) {
+      const auto colors = labelColorsFor(page.sectionName);
       html << QStringLiteral(
                   "<span style=\"background:%1;color:%2\">【%3】</span>")
-                  .arg(labelBgHex_, labelTextHex_,
+                  .arg(colors.first, colors.second,
                        QString::fromUtf8(lyriccore::localizedSectionLabel(
                                              page.sectionName,
                                              effectiveLabelLang()
                                                  .toStdString()))
                            .toHtmlEscaped());
+    }
     lyriccore::PinyinOptions popt{toneCheck_->isChecked()};
     for (size_t i = 0; i < page.lines.size(); ++i) {
       if (pinyinCheck_->isChecked())  // 歌名页同列拼音（审计 C②.4）
@@ -443,15 +493,23 @@ decoArgs_ = decoration_ == lyriccore::DecorationKind::None
     : QStringList{QString::number(deco.arm, 'f', 0),
                   QString::number(deco.thickness, 'f', 1),
                   QString::number(deco.gapV, 'f', 0)};
-if (m.fitsCanvas && !widthShrunk && !decoFit.shrunk) {
+const QString fitWarn = textFitWarning();
+if (!fitWarn.isEmpty()) {
+  // 超限明确提示优先于「入画布/已缩字号」常规文案，不静默。
+  previewFitKey_.clear();
+  previewFit_->setText(fitWarn);
+  previewFit_->setStyleSheet(QStringLiteral("color:#e65100;font-weight:bold"));
+} else if (m.fitsCanvas && !widthShrunk && !decoFit.shrunk) {
+  previewFit_->setStyleSheet(QString());
   previewFitKey_ = QStringLiteral("qt.previewFitOk");
   previewFitArgs_ = {QString::number(m.totalHeight, 'f', 0),
                      QString::number(canvasH * 0.92, 'f', 0)};
 } else {
+  previewFit_->setStyleSheet(QString());
   previewFitKey_ = QStringLiteral("qt.previewFitShrink");
   previewFitArgs_ = {QString::number(m.zhSize, 'f', 0)};
 }
-renderPreviewFit();
+if (fitWarn.isEmpty()) renderPreviewFit();
 }
 refreshPreviewCanvas();
 }

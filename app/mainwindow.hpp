@@ -153,6 +153,10 @@ class MainWindow : public QMainWindow {
   void setSearchConfig(lyriccore::SearchClient::Config cfg);
   void setSearchTransport(lyriccore::SearchTransport transport);
   bool runSearch(const QString& title, const QString& artist);
+  // Google 验证码手动过：搜索收尾若 Google 受限弹对话框，用户在
+  // 系统浏览器完成人机验证后可重试一次（同 IP 解封，不保证）。
+  QDialog* createGoogleCaptchaDialog(const QString& title,
+                                     const QString& artist);
   void applySearchOutcome(const lyriccore::SearchOutcome& outcome);
   QString searchHintText() const { return searchHint_; }
   // 实时进度（1.1.1）：阶段/百分比/用时/每来源状态，测试可读
@@ -308,6 +312,9 @@ class MainWindow : public QMainWindow {
   // 手动粘贴 Cookie（仅内存、不落盘），无 QWebEngine 时的务实方案。
   bool searchNeedsLogin() const { return pendingLoginIdx_ >= 0; }
   QDialog* createLoginFetchDialog(int idx);
+  bool maybePromptGoogleCaptcha(const lyriccore::SearchOutcome& outcome,
+                                const QString& title,
+                                const QString& artist);
   bool submitLoginCookieAndFetch(int idx, const QString& cookieHeader);
   int crossLanguagePairCount() const {
     return lastSearchOutcome_.comparison
@@ -646,12 +653,60 @@ class MainWindow : public QMainWindow {
   QCheckBox* toneCheck_ = nullptr;
   QCheckBox* titleFollowCheck_ = nullptr;
   bool titleFollows_ = true;
-  // 输出段落标签（1.1.1）：语言 follow/zh-CN/zh-TW/en/ja/ko + 背景/文字色
+  // 输出段落标签（1.1.1 语言；beta.7 差异化配色）：每段落类不同
+  // 背景色（主歌/副歌/桥段/预副歌/前奏/间奏/尾声…），labelClassHex_
+  // 只存用户按类改过的覆盖（键=classId/other），未改类用 core 单表
+  // 类色；labelBgHex_ 保留为 other（未知段落）回退色，旧单一背景色
+  // 设置迁移到此。文字色单设，对比不足时自动黑/白保可读。
   QString labelLang_ = QStringLiteral("follow");
   QString labelBgHex_ = QStringLiteral("#335577");
   QString labelTextHex_ = QStringLiteral("#ffffff");
+  std::map<QString, QString> labelClassHex_;
   QString effectiveLabelLang() const {
     return labelLang_ == QStringLiteral("follow") ? uiLang_ : labelLang_;
+  }
+  std::map<std::string, std::array<double, 3>> labelClassOverrides() const {
+    std::map<std::string, std::array<double, 3>> out;
+    for (const auto& [k, v] : labelClassHex_) {
+      const lyriccore::Rgb c = lyriccore::hexToRgb(v.toStdString());
+      out[k.toStdString()] = {c.r, c.g, c.b};
+    }
+    if (!out.count("other")) {
+      const lyriccore::Rgb c = lyriccore::hexToRgb(labelBgHex_.toStdString());
+      out["other"] = {c.r, c.g, c.b};
+    }
+    return out;
+  }
+  // 某段落名的标签背景/文字色（预览色块/列表/详情与导出同源解析）。
+  std::pair<QString, QString> labelColorsFor(
+      const std::string& sectionName) const {
+    double r = 0, g = 0, b = 0;
+    lyriccore::resolveSectionLabelColor(
+        sectionName.empty() ? std::string("主歌一") : sectionName,
+        labelClassOverrides(), &r, &g, &b);
+    const lyriccore::Rgb pref =
+        lyriccore::hexToRgb(labelTextHex_.toStdString());
+    const auto fg = lyriccore::readableLabelTextColor(
+        {r, g, b}, {pref.r, pref.g, pref.b});
+    auto hex = [](double x, double y, double z) {
+      return QStringLiteral("#") +
+             QString::fromUtf8(lyriccore::rgbToHex(lyriccore::Rgb{x, y, z}))
+                 .toLower();
+    };
+    return {hex(r, g, b), hex(fg[0], fg[1], fg[2])};
+  }
+  // 某类的当前色（覆盖优先，否则 core 默认），设置区色块回填用。
+  QString labelClassHexFor(const QString& classId) const {
+    auto it = labelClassHex_.find(classId);
+    if (it != labelClassHex_.end()) return it->second;
+    if (classId == QStringLiteral("other")) return labelBgHex_;
+    for (const auto& d : lyriccore::sectionLabelClassDefaults())
+      if (QString::fromUtf8(d.classId) == classId)
+        return QStringLiteral("#") +
+               QString::fromUtf8(
+                   lyriccore::rgbToHex(lyriccore::Rgb{d.r, d.g, d.b}))
+                   .toLower();
+    return labelBgHex_;
   }
   template <typename Opt> void applyLabelOptions(Opt& opt) const {
     opt.labelLang = effectiveLabelLang().toStdString();
@@ -659,6 +714,8 @@ class MainWindow : public QMainWindow {
         lyriccore::hexToRgb(labelBgHex_.toStdString());
     opt.labelTextColor =
         lyriccore::hexToRgb(labelTextHex_.toStdString());
+    for (const auto& [k, v] : labelClassOverrides())
+      opt.labelClassColors[k] = lyriccore::Rgb{v[0], v[1], v[2]};
   }
   lyriccore::SearchClient searchClient_;
   SearchNetClient* searchNet_ = nullptr;  // 真实 transport（默认直连四引擎）
@@ -746,6 +803,8 @@ class MainWindow : public QMainWindow {
   QStringList decoArgs_;
   void refreshPreview();
   void renderPreviewFit();
+  // expand-to-fit 超限提示（beta.7）：全歌评估，空串=无问题。
+  QString textFitWarning() const;
   // ---- 歌库模块 ----
   lyriccore::Library library_;
   QListWidget* libraryList_ = nullptr;
@@ -887,6 +946,7 @@ class MainWindow : public QMainWindow {
     QString labelLang;       // effectiveLabelLang() 入口值
     QString labelBgHex;
     QString labelTextHex;
+    std::map<QString, QString> labelClassHex;  // 差异化类色覆盖
     QString previewBgPath;        // pptx 背景图
     QString previewBgVideoPath;   // pro 背景视频引用
     std::vector<lyriccore::ThemeStyle> importedThemes;

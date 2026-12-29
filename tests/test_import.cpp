@@ -291,6 +291,23 @@ int main() {
     CHECK(raw.ok);
     CHECK_CONTAINS(raw.text, "奇异恩典");
   }
+  // ---- PDF：子集字体无 ToUnicode（Illustrator 歌谱）乱码转 OCR ----
+  {
+    // 中文 CID 双字节 + 英文 gid 单字节小码，形如《Let's Praise》
+    // AdobeMingStd/Minion 子集无 ToUnicode：不得 ok 把方框填给用户，
+    // 须 ok=false 且 pdfShouldFallbackToOcr 走渲染 OCR。
+    std::string content =
+        "BT /C0_0 21 Tf 72 720 Td <0253039D0538175407D5> Tj "
+        "0 -30 Td <0D5A03DC006A0891036D1345> Tj "
+        "0 -30 Td (\037\037\036\037\035\034\033\032) Tj "
+        "0 -30 Td <0065077311431634006507EA08121180> Tj ET";
+    auto pdf = makePdf({{"/Type /Page", content}});
+    auto raw = extractPdfText(pdf);
+    CHECK(!raw.ok);
+    CHECK_CONTAINS(raw.error, "ToUnicode");
+    CHECK(pdfShouldFallbackToOcr(raw));
+    CHECK(!importPdfBytes(pdf).ok);
+  }
   // ---- PDF 降级：无文本层 / 加密 / 非 PDF ----
   {
     auto noText = makePdf({{"/Type /Page", "q 1 0 0 1 0 0 cm /Im1 Do Q"}});

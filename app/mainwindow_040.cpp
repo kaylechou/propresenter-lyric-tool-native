@@ -83,42 +83,10 @@ void applyNextLineExtra(const lyriccore::Settings& a, Opt& opt) {
         opt.nextLineCustom[k] = val.stringValue;
 }
 
-// ---- 标签背景色优先级（审计 C③）----
-// labelBgHex_ 无"未设置"态：默认值 #335577 会被持久化原样写回，
-// applyLabelOptions（mainwindow.hpp）恒把该色塞进导出选项，core
-// .pro 又在单表分组色与用户 labelColors 之后用它覆盖——所有分组
-// 被刷成同一深蓝。app 层在 applyAdvToProOptions 里纠正：
-// 未自定义（仍是默认值）时清掉 labelBgColor，恢复分组分色；
-// 已自定义且用户另设了逐段 labelColors 时，把自定义色展开到
-// 没有逐段色的分组再清掉 labelBgColor，使逐段色优先于统一背景。
-// 代价：用户恰好把背景色选成 #335577 时按未自定义处理（分组色
-// 保留），与"未改过"不可区分，属可接受取舍。
-bool isDefaultLabelBg(const QString& hex) {
-  QString h = hex.trimmed().toLower();
-  if (h.startsWith(QLatin1Char('#'))) h.remove(0, 1);
-  return h == QStringLiteral("335577");
-}
-void applyLabelBgPriority(lyriccore::ProOptions& opt, const QString& hex,
-                          const std::vector<lyriccore::Page>& pages) {
-  if (!opt.labelBgColor) return;
-  if (isDefaultLabelBg(hex)) {
-    opt.labelBgColor.reset();
-    return;
-  }
-  if (opt.labelColors.empty()) return;  // 自定义统一覆盖，保持原行为
-  const lyriccore::Rgb bg = *opt.labelBgColor;
-  for (const auto& page : pages) {
-    const std::string group =
-        page.isTitlePage
-            ? "歌名"
-            : (page.sectionName.empty()
-                   ? "歌词"
-                   : lyriccore::localizedSectionLabel(page.sectionName,
-                                                      opt.labelLang));
-    opt.labelColors.try_emplace(group, bg);
-  }
-  opt.labelBgColor.reset();
-}
+// ---- 标签差异化配色（beta.7）----
+// 旧单一背景色优先级纠正（审计 C③）已退役：core 解析本身即
+// 类覆盖>单表类色>other 回退，旧单色只作未知段落回退（设置载入时
+// 迁移到 other），不再刷掉各段落类差异色；逐段 labelColors 仍最高。
 
 // ---- 过期分页导出防护（审计 G36）----
 // 输入框/歌名/歌手改动后不重跑管线直接导出，此前导出的是旧分页
@@ -451,6 +419,7 @@ MainWindow::AdvExportSnapshot MainWindow::advExportSnapshot() const {
   snap.labelLang = effectiveLabelLang();
   snap.labelBgHex = labelBgHex_;
   snap.labelTextHex = labelTextHex_;
+  snap.labelClassHex = labelClassHex_;
   snap.previewBgPath = previewBgPath_;
   snap.previewBgVideoPath = previewBgVideoPath_;
   snap.importedThemes = importedThemes_;
@@ -542,8 +511,11 @@ void MainWindow::applyAdvToProOptionsFor(
     if (v.isString()) opt.labelColors[k] = rgbOf(v.stringValue);
   for (const auto& [k, v] : a.labelHotKeys.objectValue)
     if (v.isString()) opt.labelHotKeys[k] = v.stringValue;
-  // 标签背景色未自定义时不覆盖分组色；逐段色优先于统一背景。
-  applyLabelBgPriority(opt, snap.labelBgHex, labelPages);
+  // 差异化类色进导出选项（与预览同源）；逐段色在 core 内最高优先。
+  for (const auto& [k, v] : snap.labelClassHex)
+    opt.labelClassColors[k.toStdString()] =
+        lyriccore::hexToRgb(v.toStdString());
+  (void)labelPages;
   // 转场/滚动（extra）
   const int tr = (int)extraNum(a, "tqQtTransition", 0);
   opt.transition = tr == 1 ? lyriccore::TransitionKind::Door
@@ -706,6 +678,9 @@ void MainWindow::applyAdvToPptxOptionsFor(
     const AdvExportSnapshot& snap, bool applyManual) {
   const auto& a = snap.adv;
   opt.charSpacing = a.charSpacing;
+  for (const auto& [k, v] : snap.labelClassHex)
+    opt.labelClassColors[k.toStdString()] =
+        lyriccore::hexToRgb(v.toStdString());
   opt.paraSpacing = a.paraSpacing;
   opt.marginL = a.marginL; opt.marginT = a.marginT;
   opt.marginR = a.marginR; opt.marginB = a.marginB;

@@ -647,13 +647,43 @@ PageLayout layoutLyricPage(const Ctx& ctx, const Song& song, const Page& page,
     if (i + 1 < n) y += lineGapForZh(zh) + ctx.opt.paraSpacing * s;
   }
   if (!page.sectionName.empty() && firstOfSection) {
-    Shape lab{"SectionLabel",
-              localizedSectionLabel(page.sectionName, ctx.opt.labelLang),
-              ctx.opt.labelTextColor ? rgbToHex(*ctx.opt.labelTextColor)
-                                     : "9A9A9A",
-              "", W - 330 * s, H - 40 * s, 260 * s, 30 * s, 16 * s,
+    // 差异化配色（beta.7）：页角标签底色按段落类解析（与预览/.pro
+    // 分组色同源），文字色对比不足自动黑/白保可读。
+    std::map<std::string, std::array<double, 3>> overrides;
+    for (const auto& [k, v] : ctx.opt.labelClassColors)
+      overrides[k] = {v.r, v.g, v.b};
+    if (ctx.opt.labelBgColor &&
+        overrides.find("other") == overrides.end() &&
+        !classifySectionLabel(page.sectionName).found &&
+        !classifySectionMarker(page.sectionName).found)
+      overrides["other"] = {ctx.opt.labelBgColor->r,
+                            ctx.opt.labelBgColor->g,
+                            ctx.opt.labelBgColor->b};
+    double br = 0, bgc = 0, bb = 0;
+    resolveSectionLabelColor(page.sectionName, overrides, &br, &bgc, &bb);
+    const Rgb labBg{br, bgc, bb};
+    const Rgb pref = ctx.opt.labelTextColor ? *ctx.opt.labelTextColor
+                                            : Rgb{1, 1, 1};
+    const auto fg = readableLabelTextColor(
+        {labBg.r, labBg.g, labBg.b}, {pref.r, pref.g, pref.b});
+    // 标签框 expand-to-fit：长段落名框向左展开（右缘锚定），展开到
+    // 可用宽仍放不下才缩字号，绝不裁字/溢出画布；框高 >=1.45 倍
+    // 字号留 descender，整框钳进画布。
+    const std::string labText =
+        localizedSectionLabel(page.sectionName, ctx.opt.labelLang);
+    const double labNeed =
+        nextLineTextUnits(labText) * 16 * s * 1.06 + 24 * s;
+    const double labW =
+        std::min(std::max(260 * s, labNeed), std::max(60 * s, W - 140 * s));
+    const auto labFit = fitNextLine(labText, 16 * s, labW - 24 * s);
+    const double labH = std::max(30 * s, labFit.fontSize * 1.45);
+    Shape lab{"SectionLabel", labFit.text,
+              rgbToHex(Rgb{fg[0], fg[1], fg[2]}),
+              "", W - 70 * s - labW,
+              std::max(0.0, H - 10 * s - labH), labW, labH,
+              labFit.fontSize,
               false, "r", 0, false, 1.0, std::nullopt, false, {}};
-    if (ctx.opt.labelBgColor) lab.bgColor = rgbToHex(*ctx.opt.labelBgColor);
+    lab.bgColor = rgbToHex(labBg);
     out.shapes.push_back(lab);
   }
   out.notes = "段落：" + (page.sectionName.empty() ? std::string("（无）") : page.sectionName);
@@ -950,13 +980,13 @@ std::vector<uint8_t> exportPptx(const Song& song, const std::vector<Page>& pages
         nx.color = rgbToHex(dim); nx.stroke = rgbToHex(pctx.opt.strokeColor);
         const auto nxPlace = nextLinePlacement(
             opt.nextLinePos, opt.canvasW, opt.canvasH, opt.marginL,
-            opt.marginT, opt.marginR, opt.marginB);
+            opt.marginT, opt.marginR, opt.marginB, opt.nextLineSize);
         nx.x = nxPlace.x;
         nx.y = nxPlace.y;
         nx.w = nxPlace.w;
         const auto nxFit = fitNextLine(nextLineDisplayText(nxText), opt.nextLineSize * ctx.s, nxPlace.w);
         nx.text = nxFit.text;
-        nx.h = boxH(nxFit.fontSize, 1.16);
+        nx.h = nxPlace.h;  // 与预览/.pro 同框高，防底部裁切
         nx.size = nxFit.fontSize; nx.bold = false;
         nx.align = alignCode(nxPlace.align); nx.strokePt = 0.75;
         lay.shapes.push_back(nx);

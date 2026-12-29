@@ -1,4 +1,6 @@
 #pragma once
+#include <array>
+#include <map>
 #include <optional>
 #include <string>
 #include <vector>
@@ -137,6 +139,29 @@ SectionLabelInfo classifySectionMarker(const std::string& text);
 // .pro 分组名 -> 默认快捷键/颜色（同源单表）；未知分组 hotKey=0。
 int sectionHotKeyForLabel(const std::string& label);
 bool sectionColorForLabel(const std::string& label, double* r, double* g, double* b);
+// 段落标签差异化配色（1.2.0-beta.7，用户定）：主歌/副歌/桥段/预副歌/
+// 前奏/间奏/尾声等每类不同背景色，预览/.pro 分组色/.pptx 页角标签
+// 共用同一解析。默认色取单表 kSectionClasses 类色（与 .pro 分组色
+// 历史口径一致），用户可按类覆盖（overrides 键=classId，含 "other"
+// 未知段落回退，默认 #335577，旧单一标签背景色迁移到此键）。
+// 主歌二/三按真实样件口径在类色上渐深（覆盖色同样渐深）。
+struct SectionLabelClassColor {
+  std::string classId;
+  double r = 0.5, g = 0.5, b = 0.5;
+};
+// 设置区展示的 11 类（顺序即界面顺序，末位 other）。
+std::vector<SectionLabelClassColor> sectionLabelClassDefaults();
+// 解析某段落名的标签背景色：类覆盖 > 单表类色 > other 覆盖/默认。
+// 恒返回 true（未知段落也有 other 回退色，不再无色）。
+bool resolveSectionLabelColor(
+    const std::string& label,
+    const std::map<std::string, std::array<double, 3>>& classOverrides,
+    double* r, double* g, double* b);
+// 标签文字色可读性：首选色与背景对比度 >=3 时原样用，否则在黑/白中
+// 取对比度高者（浅色类背景上白字看不清时自动转黑字，反之亦然）。
+std::array<double, 3> readableLabelTextColor(
+    const std::array<double, 3>& bg,
+    const std::array<double, 3>& preferred);
 // inferLabel 规范名：单表中 flags bit1 且 lang+class 命中者；
 // 无则回退 en 规范名，再无返回空串。verse 编号拼法由 clean 处理。
 std::string sectionCanonicalLabel(const std::string& classId, const std::string& lang);

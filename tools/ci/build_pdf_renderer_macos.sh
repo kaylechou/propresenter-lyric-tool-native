@@ -7,8 +7,15 @@
 #
 # Layout produced (core resolvePdfRenderer, macOS):
 #   ocr/bin/pdftoppm        (universal, static, system libs only)
+#   ocr/share/poppler/      (poppler-data language packs; without
+#                            them rendering drops Chinese glyphs of
+#                            subset-font sheets -- 2026-12-29)
 #   ocr/LICENSE-poppler.txt (GPL COPYING; separate process, not linked)
+#   ocr/LICENSE-poppler-adobe.txt / -gpl2.txt (data licenses)
 #   ocr/LICENSE-freetype.txt
+# Upstream poppler hardcodes its datadir to the build prefix, which
+# does not exist on user machines; we patch GlobalParams.cc so the
+# datadir is <exe-dir>/../share/poppler (ocr/share/poppler).
 #
 # Feature cuts (scanned-PDF page rendering is the only job):
 # fontconfig off (FONT_CONFIGURATION=generic; display-font substitution
@@ -21,6 +28,8 @@ set -euo pipefail
 
 POPPLER_VERSION="${PDF_RENDERER_VERSION:-24.08.0}"
 POPPLER_SHA256="${PDF_RENDERER_SRC_SHA256:-97453fbddf0c9a9eafa0ea45ac710d3d49bcf23a62e864585385d3c0b4403174}"
+POPPLER_DATA_VERSION="${PDF_RENDERER_DATA_VERSION:-0.4.12}"
+POPPLER_DATA_SHA256="${PDF_RENDERER_DATA_SHA256:-c835b640a40ce357e1b83666aabd95edffa24ddddd49b8daff63adb851cdab74}"
 FREETYPE_VERSION="${FREETYPE_VERSION:-2.13.3}"
 FREETYPE_SHA256="${FREETYPE_SHA256:-0550350666d427c74daeb85d5ac7bb353acba5f76956395995311a9c6f063289}"
 LIBPNG_VERSION="${OCR_LIBPNG_VERSION:-1.6.44}"
@@ -56,6 +65,47 @@ fetch libpng "https://github.com/pnggroup/libpng/archive/refs/tags/v${LIBPNG_VER
 fetch libjpeg-turbo "https://github.com/libjpeg-turbo/libjpeg-turbo/releases/download/${LIBJPEG_TURBO_VERSION}/libjpeg-turbo-${LIBJPEG_TURBO_VERSION}.tar.gz"
 fetch freetype "https://download.savannah.gnu.org/releases/freetype/freetype-${FREETYPE_VERSION}.tar.xz" "$FREETYPE_SHA256"
 fetch poppler "https://poppler.freedesktop.org/poppler-${POPPLER_VERSION}.tar.xz" "$POPPLER_SHA256"
+fetch poppler-data "https://poppler.freedesktop.org/poppler-data-${POPPLER_DATA_VERSION}.tar.gz" "$POPPLER_DATA_SHA256"
+
+# Relocatable datadir patch (see header): upstream only does this on
+# Windows (ENABLE_RELOCATABLE); on macOS POPPLER_DATADIR is the CI
+# build prefix. Insert an __APPLE__ branch computing
+# <exe-dir>/../share/poppler via _NSGetExecutablePath.
+python3 - "$WORK/src/poppler-$POPPLER_VERSION/poppler/GlobalParams.cc" <<'PYEOF'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+anchor = "#else\n#    define POPPLER_FONTSDIR nullptr"
+assert anchor in s, "GlobalParams.cc anchor not found; re-check patch"
+patch = """#elif defined(__APPLE__)
+#    include <mach-o/dyld.h>
+#    include <limits.h>
+static const char *get_poppler_datadir_apple(void)
+{
+    static std::string retval;
+    static bool beenhere = false;
+    if (!beenhere) {
+        char buf[PATH_MAX];
+        uint32_t size = sizeof(buf);
+        if (_NSGetExecutablePath(buf, &size) == 0) {
+            retval = buf;
+            const std::string::size_type slash = retval.rfind('/');
+            if (slash != std::string::npos) retval.erase(slash);
+            retval += "/../share/poppler";
+        } else {
+            retval = POPPLER_DATADIR;
+        }
+        beenhere = true;
+    }
+    return retval.c_str();
+}
+#    undef POPPLER_DATADIR
+#    define POPPLER_DATADIR get_poppler_datadir_apple()
+#    define POPPLER_FONTSDIR nullptr
+"""
+s = s.replace(anchor, patch + anchor, 1)
+p.write_text(s)
+print("patched GlobalParams.cc relocatable datadir (apple)")
+PYEOF
 
 REAL_PKG_CONFIG="$(command -v pkg-config || true)"
 if [ -n "$REAL_PKG_CONFIG" ]; then
@@ -147,6 +197,14 @@ codesign --force --sign - "$DEST/bin/pdftoppm"
 codesign --verify --verbose "$DEST/bin/pdftoppm"
 
 cp "$WORK/src/poppler-$POPPLER_VERSION/COPYING" "$DEST/LICENSE-poppler.txt"
+# Language-pack data beside bin/ (patched datadir = ../share/poppler).
+mkdir -p "$DEST/share/poppler"
+for d in cMap cidToUnicode nameToUnicode unicodeMap; do
+  cp -R "$WORK/src/poppler-data-$POPPLER_DATA_VERSION/$d" "$DEST/share/poppler/"
+done
+test -f "$DEST/share/poppler/cidToUnicode/Adobe-CNS1"
+cp "$WORK/src/poppler-data-$POPPLER_DATA_VERSION/COPYING.adobe" "$DEST/LICENSE-poppler-adobe.txt"
+cp "$WORK/src/poppler-data-$POPPLER_DATA_VERSION/COPYING.gpl2" "$DEST/LICENSE-poppler-gpl2.txt"
 # Freetype license (FTL/GPL dual; ship the FTL text).
 if [ -f "$WORK/src/freetype-$FREETYPE_VERSION/docs/FTL.TXT" ]; then
   cp "$WORK/src/freetype-$FREETYPE_VERSION/docs/FTL.TXT" "$DEST/LICENSE-freetype.txt"

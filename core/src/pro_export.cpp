@@ -992,12 +992,12 @@ std::vector<uint8_t> exportPro(const Song& song, const std::vector<Page>& pages,
         nx.strokeColor = eff.strokeColor; nx.strokeW = 1.5 * s;
         const auto nxPlace = nextLinePlacement(
             opt.nextLinePos, opt.canvasW, opt.canvasH, opt.marginL,
-            opt.marginT, opt.marginR, opt.marginB);
+            opt.marginT, opt.marginR, opt.marginB, opt.nextLineSize);
         nx.align = nxPlace.align; nx.shadowOff = true;
         const auto nxFit = fitNextLine(nextLineDisplayText(nxText), nx.fontSize, nxPlace.w);
         nx.fontSize = nxFit.fontSize; nxText = nxFit.text;
         elements.push_back(textElement(ids, "NextLine", nxText, nxPlace.x,
-                                       nxPlace.y, nxPlace.w, 50.0 * s, nx));
+                                       nxPlace.y, nxPlace.w, nxPlace.h, nx));
       }
     }
     // Slide {1 elements, 5 background_color, 6 size, 7 uuid}
@@ -1071,16 +1071,14 @@ std::vector<uint8_t> exportPro(const Song& song, const std::vector<Page>& pages,
     if (gname == "歌名") {
       st.color = Rgb{0.3, 0.3, 0.3};
     } else {
+      // 差异化配色（beta.7）：与预览/.pptx 共用 resolveSectionLabelColor
+      // （类覆盖>单表类色>other 回退，主歌二/三渐深在解析内）。
+      std::map<std::string, std::array<double, 3>> overrides;
+      for (const auto& [k, v] : opt.labelClassColors)
+        overrides[k] = {v.r, v.g, v.b};
       double r = 0.5, g = 0.5, bcol = 0.5;
-      if (sectionColorForLabel(gname, &r, &g, &bcol)) {
-        // 主歌二/三颜色渐深（真实样件口径），其余类用单表原色
-        SectionLabelInfo info = classifySectionLabel(gname);
-        if (info.found && info.classId == "verse" && info.number >= 2) {
-          double f = info.number == 2 ? 0.74 : info.number == 3 ? 0.51 : 0.45;
-          r *= f; g *= f; bcol *= f;
-        }
-        st.color = Rgb{r, g, bcol};
-      }
+      resolveSectionLabelColor(gname, overrides, &r, &g, &bcol);
+      st.color = Rgb{r, g, bcol};
       st.preferredKey = sectionHotKeyForLabel(gname);
     }
     // 审计 F02/C③：原文名双查；逐段用户色优先于全局标签背景色
@@ -1091,15 +1089,37 @@ std::vector<uint8_t> exportPro(const Song& song, const std::vector<Page>& pages,
     auto lc = opt.labelColors.find(origName);
     if (lc == opt.labelColors.end()) lc = opt.labelColors.find(gname);
     if (lc != opt.labelColors.end())
-      st.color = lc->second;
-    else if (opt.labelBgColor)
-      st.color = *opt.labelBgColor;  // 全局标签背景色（无逐段色时）
+      st.color = lc->second;  // 逐段用户色最高优先
+    else if (opt.labelBgColor && gname != "歌名" &&
+             !classifySectionLabel(origName).found &&
+             !classifySectionMarker(origName).found &&
+             !classifySectionLabel(gname).found &&
+             !classifySectionMarker(gname).found &&
+             opt.labelClassColors.find("other") ==
+                 opt.labelClassColors.end())
+      // 旧单一标签背景色只作未知段落回退，不再刷掉各段落类差异色。
+      st.color = *opt.labelBgColor;
     auto hk = opt.labelHotKeys.find(origName);
     if (hk == opt.labelHotKeys.end()) hk = opt.labelHotKeys.find(gname);
-    if (hk != opt.labelHotKeys.end() && hk->second.size() == 1) {
-      char c = hk->second[0];
-      if (c >= 'a' && c <= 'z') c = char(c - 'a' + 'A');
-      if (c >= 'A' && c <= 'Z') { st.preferredKey = c - 'A' + 1; st.userKey = true; }
+    if (hk == opt.labelHotKeys.end()) {
+      // beta.7 下拉可选：按段落类存键（verse/chorus/…/other），
+      // 段落名叫 Verse 1/主歌一都命中同一类设置。
+      SectionLabelInfo info = classifySectionLabel(origName);
+      if (!info.found) info = classifySectionMarker(origName);
+      if (!info.found) info = classifySectionLabel(gname);
+      if (!info.found) info = classifySectionMarker(gname);
+      hk = opt.labelHotKeys.find(info.found ? info.classId
+                                            : std::string("other"));
+    }
+    if (hk != opt.labelHotKeys.end()) {
+      if (hk->second == "none" || hk->second == "-") {
+        st.preferredKey = 0;  // 下拉选「无」：明确不要快捷键
+        st.userKey = true;
+      } else if (hk->second.size() == 1) {
+        char c = hk->second[0];
+        if (c >= 'a' && c <= 'z') c = char(c - 'a' + 'A');
+        if (c >= 'A' && c <= 'Z') { st.preferredKey = c - 'A' + 1; st.userKey = true; }
+      }
     }
     groupStyles.push_back(st);
   }

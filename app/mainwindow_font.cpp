@@ -25,6 +25,7 @@
 #include <QAbstractItemView>
 #include <QTimer>
 #include <memory>
+#include <QHash>
 
 namespace {
 // 字体下拉 delegate（批4集成性能）：此前每项 setItemData(FontRole)
@@ -40,11 +41,38 @@ class FontItemDelegate : public QStyledItemDelegate {
     QStyleOptionViewItem opt = option;
     const QString fam = index.data(Qt::UserRole).toString();
     if (!fam.isEmpty()) {
-      opt.font.setFamily(fam);
-      opt.font.setPixelSize(15);
+      opt.font = cachedFont(fam);
+      // beta.7：每项以该字体本身渲染，字体名后附中文样字+字母数字，
+      // 一眼看中文字形（无中文字形的字体样字会回退显示，本身即提示）。
+      // 样字只在绘制时拼，不改 item 文本（搜索/选中口径不变）。
+      if (!opt.text.contains(QStringLiteral("歌词赞美")))
+        opt.text += QStringLiteral(" · 歌词赞美 Aa 123");
     }
     QStyledItemDelegate::paint(painter, opt, index);
   }
+  QSize sizeHint(const QStyleOptionViewItem& option,
+                 const QModelIndex& index) const override {
+    // 固定行高：不逐项按各族字体量宽（数百字体 sizeHint 全表扫描
+    // 是构造热点），宽度由下拉 min/max 与弹出层钳定。
+    QSize s = QStyledItemDelegate::sizeHint(option, index);
+    s.setHeight(26);
+    return s;
+  }
+
+ private:
+  // 懒渲染+缓存：delegate 只画可见行（maxVisibleItems 18），字体
+  // 对象按族缓存、上限 256 族清表重建，滚动数百字体不卡顿。
+  QFont cachedFont(const QString& fam) const {
+    auto it = cache_.find(fam);
+    if (it != cache_.end()) return it.value();
+    if (cache_.size() >= 256) cache_.clear();
+    QFont f;
+    f.setFamily(fam);
+    f.setPixelSize(15);
+    cache_.insert(fam, f);
+    return f;
+  }
+  mutable QHash<QString, QFont> cache_;
 };
 }  // namespace
 
@@ -64,7 +92,6 @@ fontCombo_->setEditable(false);
 fontCombo_->setSizeAdjustPolicy(
     QComboBox::AdjustToMinimumContentsLengthWithIcon);
 fontCombo_->setMinimumContentsLength(24);
-fontCombo_->setItemDelegate(new FontItemDelegate(fontCombo_));
 fontCombo_->setMinimumWidth(420);
 fontCombo_->setMaximumWidth(560);
 fontCombo_->setMaxVisibleItems(18);
@@ -82,6 +109,9 @@ fontView->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOn);
 fontView->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
 fontView->setVerticalScrollMode(QAbstractItemView::ScrollPerItem);
 fontView->setUniformItemSizes(true);
+// delegate 必须在 setView 之后装：setView 会重置为默认 delegate
+// （此前装在 setView 前，字体自身渲染实际未生效，beta.7 回归测试实证）。
+fontCombo_->setItemDelegate(new FontItemDelegate(fontCombo_));
 // beta.6 启动提速：真实启动时字体全量枚举（Win 数百族）延到主窗口
 // 显示后空闲填充，构造期下拉只有当前字体占位；搜索/展开前若先触发
 // fillFonts 会同步补齐（懒枚举只跑一次）。测试无钩子走同步旧路。

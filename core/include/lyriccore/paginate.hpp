@@ -57,4 +57,23 @@ BlockMetrics fitBlock(double canvasH, int lineCount, double baseZhSize,
                       bool withPinyin, bool withEnglish, double minZhSize = 26.0,
                       double basePinSize = 0.0, double baseEnSize = 0.0,
                       double maxCharScale = 1.0);
+
+// 全文本 expand-to-fit 评估（beta.7 用户定）：所有文本元素框随字号
+// 展开、不溢出不裁字（.pro scale_behavior=1 / .pptx spAutoFit /
+// 预览同几何）；放不下自动缩字号，但缩到影响观感时必须明确提示
+// 用户、不静默。assessTextFit 全歌逐页算实际字号（整块高 shrink +
+// 长行宽 shrink 同口径），返回需提示的问题（无问题返回空）。
+enum class TextFitIssueKind {
+  Small = 1,  // 自动缩后字号偏小（<44@720），观感受影响
+  Tiny = 2,   // 缩到极小（<32@720），建议重分页/减行/拆行
+};
+struct TextFitIssue {
+  int page = 0;              // 页序（0 基，含歌名页）
+  TextFitIssueKind kind = TextFitIssueKind::Small;
+  double zhSizeAt720 = 0;    // 该页实际中文基准字号（720 口径）
+};
+std::vector<TextFitIssue> assessTextFit(const std::vector<Page>& pages,
+                                        double canvasW, double canvasH,
+                                        double baseZhSizeAt720,
+                                        bool withPinyin, bool withEnglish);
 }

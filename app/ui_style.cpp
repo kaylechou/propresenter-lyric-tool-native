@@ -844,6 +844,20 @@ void repairControlSizing(QWidget* root) {
   // 嵌套布局的打磨边距清零（按钮行/表单行不再层层内缩吃宽度）。
   for (auto* layout : root->findChildren<QLayout*>())
     if (hasPolishMargins(layout)) layout->setContentsMargins(0, 0, 0, 0);
+  // Qt 内部布局兜底清零（2026-12-29 字体下拉无拖动条）：整窗
+  // 打磨曾给下拉弹出容器/滚动区容器布局设 12/10 边距，滚动条
+  // 容器被边距吃光致宽度 0。后建对话框的 combo 同样在此修复。
+  for (auto* layout : root->findChildren<QLayout*>()) {
+    auto* pw = qobject_cast<QWidget*>(layout->parent());
+    if (!pw) continue;
+    const QString pn = pw->objectName();
+    const QString pc = QString::fromLatin1(pw->metaObject()->className());
+    if (pn.startsWith(QStringLiteral("qt_scrollarea_")) ||
+        pc == QStringLiteral("QComboBoxPrivateContainer")) {
+      layout->setContentsMargins(0, 0, 0, 0);
+      layout->setSpacing(0);
+    }
+  }
 }
 
 QStringList controlSizingViolations(const QWidget* root) {

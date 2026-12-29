@@ -1,5 +1,17 @@
 # CHANGELOG
 
+## 1.2.0-beta.7（2026-12-29，验收版 pre-release；标签差异化+防裁切+PDF/Google/下拉修复）
+- [app/段落标签差异化] 主歌/预副歌/副歌/后副歌/桥段/前奏/间奏/尾声/说唱/独唱/其他每类不同背景色（core 单表类色为默认，主歌二/三渐深），段落页逐类可改：预设色板下拉点选+自定义取色+色值框；文字色对比不足自动黑/白保可读。预览色块/预览列表/详情、.pro 分组色、.pptx 页角标签共用同一解析（resolveSectionLabelColor），逐段 labelColors 仍最高优先。旧单一标签背景色迁移为「其他」（未知段落）回退，旧设置原样载入不丢色；类色覆盖持久化 tqQtLabelClassColors。
+- [app/分组快捷键下拉] 每类快捷键改下拉可选（默认/无/A–Z），按类存键（verse/chorus/…/other），段落名中英都命中；高级设置文本表仍可改逐段名键。core 支持 none 明确无键。
+- [core/app/下一句防裁切] 「下一句 → XXXXX」框高随字号走（>=1.45 倍字号留 descender，旧固定 50 在大字号/默认贴边裁字），整框钳进画布（y+h<=画布高），预览/.pro/.pptx 共用 nextLinePlacement.h；.pptx 段落标签框长名向左展开+缩字号兜底不裁字。
+- [core/app/expand-to-fit+超限提示] 全部文本元素框随字号展开不裁字（.pro scale_behavior=1、.pptx spAutoFit、预览同几何；原文/拼音/英文/下一句/标签）；新增 assessTextFit 全歌评估（整块高+长行宽 shrink 后实际字号），缩到偏小（<44@720）/极小（<32）时预览校验行与导出状态明确五语提示（建议重分页/拆长行/减小基准字号），下一句截断同样提示，不静默。
+- [core/PDF乱码转OCR] Illustrator 子集字体无 ToUnicode 的歌谱 PDF 文本层是乱码方框：文本层质量门判定不可用自动转 OCR，随包 poppler-data（cMap/cidToUnicode），CI 冒烟覆盖。
+- [app/Google验证码] 搜索遇 Google 验证码弹对话框：打开系统浏览器手动验证/验证后重试/跳过，五语文案+❓注册；浏览器验证状态不回传工具、重试靠同网络地址解封的说明明示。
+- [app/字体下拉预览] 每项以该字体本身渲染并附「歌词赞美 Aa 123」样字看中文字形；delegate 只画可见行+字体缓存上限 256 族+固定行高，数百字体滚动不卡。
+- [app/字体下拉滚动条] 整窗布局打磨误伤 Qt 内部布局致下拉滚动条宽 0、无拖动条：跳过 qt_scrollarea_* 等内部布局+兜底清零，回归测试锁定。
+- [版本] LYRICTOOL_DISPLAY_VERSION 1.2.0-beta.7，产物 ProPagesTool-1.2.0-beta.7-*，pre-release。❓注册 321->364。
+- [未验] Win/Mac 真机（标签色板/快捷键下拉/下一句底部/字体下拉拖动/Google 验证码对话框）、ProPresenter/PowerPoint 渲染、真实网络/云 OCR、ja/ko 母语。
+
 ## 1.2.0-beta.6（2026-12-28，验收版 pre-release；启动动画反馈+启动提速）
 - [app/启动屏] beta.5 真机「安装完打不开、桌面无图标」后确认程序能启动只是慢且零反馈。新增 StartupSplash（app/startup_splash.*）：main 构造主窗口前立即显示图标+转圈动画（30fps 圆点尾迹）+阶段文案+进度条，MainWindow 构造各段（shell/9 页/菜单/语言）经进度钩子回报并泵帧，主窗口 show 后关闭；LYRICTOOL_NO_SPLASH=1 可关。
 - [app/启动提速] 真实启动（钩子在场）时字体全量枚举+下拉填充延到主窗口显示后空闲（构造期仅当前字体占位，搜索先触发同步懒补齐只跑一次）；34 主题缩略图+大预览渲染延后空闲（themeCardsDeferred_ 挡构造期 retranslate 偷跑）；NetworkWatch 改 show 后空闲启动不挡首屏。测试无钩子走同步旧路，断言不变。

@@ -7,6 +7,7 @@
 #include <QIcon>
 #include <QListWidget>
 #include <QAbstractItemView>
+#include <QScrollBar>
 #include <QMenuBar>
 #include <QMenu>
 #include <QDialog>
@@ -22,6 +23,9 @@
 #include <QTcpSocket>
 #include <QDir>
 #include <QColor>
+#include <QPainter>
+#include <QPixmap>
+#include <QStyleOptionViewItem>
 #include <cmath>
 #include <QTest>
 #include <QTemporaryDir>
@@ -680,7 +684,7 @@ CHECK(win.findChild<QListWidget*>("themeList") != nullptr);
 {
   // [services] 帮助菜单接线：版本单一来源、动作 objectName、反馈对话框
   // 只构造不断言打开浏览器（离线，不真提交）。
-  CHECK(win.appVersion() == QStringLiteral("1.2.0-beta.6"));
+  CHECK(win.appVersion() == QStringLiteral("1.2.0-beta.7"));
     // beta.6 任务栏通用图标回归：图标资源须可载入（非空、多尺寸）
     Q_INIT_RESOURCE(app_icon);
     QIcon appIcon;
@@ -720,6 +724,34 @@ CHECK(win.findChild<QListWidget*>("themeList") != nullptr);
     CHECK(fontPreview != nullptr && !fontPreview->text().isEmpty());
     auto* fontCombo = win.findChild<QComboBox*>("fontCombo");
     CHECK(fontCombo != nullptr && fontCombo->count() > 1);
+    // beta.7 字体下拉每项以该字体渲染+中文样字：delegate 绘制不崩、
+    // 行高固定、item 文本不被样字污染（搜索/选中口径不变）。
+    if (fontCombo && fontCombo->count() > 0) {
+      auto* delegate = fontCombo->itemDelegate();
+      CHECK(delegate != nullptr);
+      const QString itemText = fontCombo->itemText(0);
+      QPixmap pm(520, 26);
+      pm.fill(Qt::white);
+      QPainter painter(&pm);
+      QStyleOptionViewItem opt;
+      opt.rect = QRect(0, 0, 520, 26);
+      opt.font = fontCombo->font();
+      const QModelIndex idx = fontCombo->model()->index(0, 0);
+      delegate->paint(&painter, opt, idx);
+      painter.end();
+      CHECK(delegate->sizeHint(opt, idx).height() == 26);
+      CHECK(fontCombo->itemText(0) == itemText);
+      CHECK(!itemText.contains(QStringLiteral("歌词赞美")));
+      const QImage img = pm.toImage();
+      bool hasInk = false;
+      for (int y = 0; y < img.height() && !hasInk; ++y)
+        for (int x = 0; x < img.width(); ++x)
+          if (img.pixelColor(x, y) != QColor(Qt::white)) {
+            hasInk = true;
+            break;
+          }
+      CHECK(hasInk);
+    }
     // 真机 2026-12-21：字体下拉须有可见可拖垂直滚动条
     CHECK(fontCombo != nullptr && fontCombo->view() != nullptr);
     if (fontCombo && fontCombo->view()) {
@@ -728,6 +760,26 @@ CHECK(win.findChild<QListWidget*>("themeList") != nullptr);
       CHECK(fontCombo->view()->horizontalScrollBarPolicy() ==
             Qt::ScrollBarAlwaysOff);
       CHECK(fontCombo->maxVisibleItems() == 18);
+      // 2026-12-29 真机复报无拖动条：整窗布局打磨曾给 Qt 内部
+      // 滚动容器设 12/10 边距，滚动条宽度被吃成 0（策略常显也
+      // 看不见）。弹出后实测可见、宽度足够、鼠标拖动能滚动。
+      fontCombo->showPopup();
+      QTest::qWait(50);
+      auto* fsb = fontCombo->view()->verticalScrollBar();
+      CHECK(fsb != nullptr && fsb->isVisible());
+      CHECK(fsb != nullptr && fsb->width() >= 16);
+      CHECK(fsb != nullptr && fsb->maximum() > 0);
+      if (fsb && fsb->maximum() > 0) {
+        fsb->setValue(0);
+        const QPoint grab(fsb->width() / 2, 12);
+        QTest::mousePress(fsb, Qt::LeftButton, Qt::NoModifier, grab);
+        QTest::mouseMove(fsb, QPoint(grab.x(), fsb->height() / 2));
+        QTest::mouseRelease(fsb, Qt::LeftButton, Qt::NoModifier,
+                            QPoint(grab.x(), fsb->height() / 2));
+        QTest::qWait(30);
+        CHECK(fsb->value() > 0);
+      }
+      fontCombo->hidePopup();
     }
     // 真机 2026-12-21 beta.2：装饰下拉弹出项全是「...」——弹出层
     // 跟随被挤窄的本体宽省略文本。实测弹出：本体压到 90px 后打开，

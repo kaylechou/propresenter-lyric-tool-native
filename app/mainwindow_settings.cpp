@@ -354,6 +354,12 @@ bool MainWindow::saveSettingsNow() {
   st.setValue(QStringLiteral("tqQtLabelLang"), labelLang_);
   st.setValue(QStringLiteral("tqQtLabelBg"), labelBgHex_);
   st.setValue(QStringLiteral("tqQtLabelText"), labelTextHex_);
+  {
+    QStringList cls;
+    for (const auto& [k, v] : labelClassHex_)
+      cls << k + QLatin1Char('=') + v;
+    st.setValue(QStringLiteral("tqQtLabelClassColors"), cls.join(';'));
+  }
   st.setValue(QStringLiteral("tqQtDecoration"), decorationKind());
   st.setValue(QStringLiteral("tqQtMaxChars"), maxChars_);
   st.setValue(QStringLiteral("tqQtMaxLines"), maxLines_);
@@ -530,6 +536,24 @@ bool MainWindow::loadSettingsNow() {
   labelBgHex_ = st.value(QStringLiteral("tqQtLabelBg"), labelBgHex_).toString();
   labelTextHex_ =
       st.value(QStringLiteral("tqQtLabelText"), labelTextHex_).toString();
+  labelClassHex_.clear();
+  for (const QString& part :
+       st.value(QStringLiteral("tqQtLabelClassColors")).toString().split(
+           ';', Qt::SkipEmptyParts)) {
+    const int eq = part.indexOf('=');
+    if (eq > 0 && QColor(part.mid(eq + 1)).isValid())
+      labelClassHex_[part.left(eq)] = QColor(part.mid(eq + 1)).name();
+  }
+  // 旧设置迁移（beta.7）：无类色记录且旧单一背景色被改过（非默认
+  // #335577）时，把它留作 other（未知段落）回退，各段落类走差异化
+  // 默认色；旧设置原样载入不丢色。
+  if (labelClassHex_.empty() &&
+      labelBgHex_.trimmed().toLower() != QStringLiteral("#335577") &&
+      QColor(labelBgHex_).isValid())
+    labelClassHex_[QStringLiteral("other")] = QColor(labelBgHex_).name();
+  if (auto it = labelClassHex_.find(QStringLiteral("other"));
+      it != labelClassHex_.end())
+    labelBgHex_ = it->second;
   setDecorationKind(st.value(QStringLiteral("tqQtDecoration"),
                              decorationKind()).toInt());
   if (st.contains(QStringLiteral("tqQtAiProvider")))
@@ -809,11 +833,27 @@ bool MainWindow::loadSettingsNow() {
       combo->setCurrentIndex(idx);
     }
   }
-  for (const auto& [swatchName, hexName, value] :
-       {std::tuple{QStringLiteral("labelBgSwatch"),
-                   QStringLiteral("labelBgSwatchHexEdit"), labelBgHex_},
-        std::tuple{QStringLiteral("labelTextSwatch"),
-                   QStringLiteral("labelTextSwatchHexEdit"), labelTextHex_}}) {
+  std::vector<std::tuple<QString, QString, QString>> labelSwatches = {
+      {QStringLiteral("labelBgSwatch"),
+       QStringLiteral("labelBgSwatchHexEdit"), labelBgHex_},
+      {QStringLiteral("labelTextSwatch"),
+       QStringLiteral("labelTextSwatchHexEdit"), labelTextHex_}};
+  for (const auto& [clsId, base] :
+       {std::pair{QStringLiteral("verse"), QStringLiteral("labelClassVerse")},
+        {QStringLiteral("prechorus"), QStringLiteral("labelClassPrechorus")},
+        {QStringLiteral("chorus"), QStringLiteral("labelClassChorus")},
+        {QStringLiteral("postchorus"),
+         QStringLiteral("labelClassPostchorus")},
+        {QStringLiteral("bridge"), QStringLiteral("labelClassBridge")},
+        {QStringLiteral("intro"), QStringLiteral("labelClassIntro")},
+        {QStringLiteral("interlude"), QStringLiteral("labelClassInterlude")},
+        {QStringLiteral("outro"), QStringLiteral("labelClassOutro")},
+        {QStringLiteral("rap"), QStringLiteral("labelClassRap")},
+        {QStringLiteral("solo"), QStringLiteral("labelClassSolo")}})
+    labelSwatches.emplace_back(base + QStringLiteral("Swatch"),
+                               base + QStringLiteral("SwatchHexEdit"),
+                               labelClassHexFor(clsId));
+  for (const auto& [swatchName, hexName, value] : labelSwatches) {
     if (auto* hex = findChild<QLineEdit*>(hexName)) {
       QSignalBlocker block(hex);
       hex->setText(value);
@@ -827,6 +867,43 @@ bool MainWindow::loadSettingsNow() {
                          "min-height:28px;max-height:28px")
               .arg(c.isValid() ? c.name() : QStringLiteral("#ffffff")));
     }
+  }
+  // 色板下拉与恢复色同步（预设命中选预设，否则停在「自定义…」）
+  for (const auto& [swatchName, hexName, value] : labelSwatches) {
+    QString paletteName = swatchName;
+    paletteName.replace(QStringLiteral("Swatch"), QStringLiteral("Palette"));
+    if (auto* combo = findChild<QComboBox*>(paletteName)) {
+      QSignalBlocker block(combo);
+      const int i = combo->findData(QColor(value).name());
+      combo->setCurrentIndex(i >= 0 ? i : 0);
+    }
+  }
+  // 快捷键下拉按 adv_ 恢复值回填
+  for (const auto& [clsId, base] :
+       {std::pair{QStringLiteral("verse"), QStringLiteral("labelClassVerse")},
+        {QStringLiteral("prechorus"), QStringLiteral("labelClassPrechorus")},
+        {QStringLiteral("chorus"), QStringLiteral("labelClassChorus")},
+        {QStringLiteral("postchorus"),
+         QStringLiteral("labelClassPostchorus")},
+        {QStringLiteral("bridge"), QStringLiteral("labelClassBridge")},
+        {QStringLiteral("intro"), QStringLiteral("labelClassIntro")},
+        {QStringLiteral("interlude"), QStringLiteral("labelClassInterlude")},
+        {QStringLiteral("outro"), QStringLiteral("labelClassOutro")},
+        {QStringLiteral("rap"), QStringLiteral("labelClassRap")},
+        {QStringLiteral("solo"), QStringLiteral("labelClassSolo")},
+        {QStringLiteral("other"), QStringLiteral("labelBg")}}) {
+    auto* combo = findChild<QComboBox*>(base + QStringLiteral("HotKey"));
+    if (!combo) continue;
+    QSignalBlocker block(combo);
+    int idx = 0;
+    if (auto* v = adv_.labelHotKeys.find(clsId.toStdString());
+        v && v->isString()) {
+      const QString up = QString::fromUtf8(v->stringValue).toUpper();
+      const int i = combo->findData(
+          up == QStringLiteral("NONE") ? QStringLiteral("none") : up);
+      if (i >= 0) idx = i;
+    }
+    combo->setCurrentIndex(idx);
   }
   refreshSectionList();  // 标签预览色块按恢复值刷新
   refreshFontPreview();

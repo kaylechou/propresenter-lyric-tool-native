@@ -129,8 +129,11 @@ jobs:
           # pdftoppm 随包冒烟：渲染烟雾 PDF 出 PNG
           python tools/ci/make_pdf_smoke.py "$env:RUNNER_TEMP\smoke.pdf"
           if ($LASTEXITCODE -ne 0) { throw "make_pdf_smoke failed" }
-          & .\ocr\pdftoppm.exe -png -r 100 "$env:RUNNER_TEMP\smoke.pdf" "$env:RUNNER_TEMP\smoke-page"
+          $pdfErr = & .\ocr\poppler\bin\pdftoppm.exe -png -r 100 "$env:RUNNER_TEMP\smoke.pdf" "$env:RUNNER_TEMP\smoke-page" 2>&1 | Out-String
+          Write-Host $pdfErr
           if ($LASTEXITCODE -ne 0) { throw "pdftoppm render failed" }
+          if ($pdfErr -match "Missing language pack") { throw "poppler language-pack data not found (Chinese would vanish)" }
+          if (-not (Test-Path "ocr\share\poppler\cidToUnicode\Adobe-CNS1")) { throw "Adobe-CNS1 data not staged" }
           if (-not (Test-Path "$env:RUNNER_TEMP\smoke-page-1.png")) {
             throw "pdftoppm produced no PNG"
           }
@@ -226,9 +229,11 @@ jobs:
               print("::warning::no ocr/*.dll in zip (static tesseract build?)")
           # pdftoppm 随包硬断言（1.1.0 起必须随包+许可证）
           pdf_hits = [i for i in infos
-                      if i.filename.endswith("/ocr/pdftoppm.exe")]
+                      if i.filename.endswith("/ocr/poppler/bin/pdftoppm.exe")]
           assert pdf_hits, "pdftoppm not bundled in zip"
-          assert pdf_hits[0].file_size > 0, "empty ocr/pdftoppm.exe"
+          assert pdf_hits[0].file_size > 0, "empty ocr/poppler/bin/pdftoppm.exe"
+          assert any(n.endswith("/ocr/share/poppler/cidToUnicode/Adobe-CNS1")
+                     for n in names), "poppler Adobe-CNS1 data not bundled"
           assert any(n.endswith("/ocr/LICENSE-poppler.txt")
                      for n in names), "pdftoppm bundled without license"
           print(f"pdf renderer ok {pdf_hits[0].filename}: "
@@ -292,8 +297,10 @@ jobs:
           if (($pout -replace '\s', '').ToUpper() -notmatch 'HELLO') {
             throw "packaged paddle OCR smoke did not read HELLO"
           }
-          & (Join-Path $ocrDir "pdftoppm.exe") -png -r 100 "$env:RUNNER_TEMP\smoke.pdf" "$env:RUNNER_TEMP\pkg-page"
+          $pdfErr = & (Join-Path $ocrDir "poppler\bin\pdftoppm.exe") -png -r 100 "$env:RUNNER_TEMP\smoke.pdf" "$env:RUNNER_TEMP\pkg-page" 2>&1 | Out-String
+          Write-Host $pdfErr
           if ($LASTEXITCODE -ne 0) { throw "packaged pdftoppm failed" }
+          if ($pdfErr -match "Missing language pack") { throw "packaged poppler language-pack data not found" }
           if (-not (Test-Path "$env:RUNNER_TEMP\pkg-page-1.png")) {
             throw "packaged pdftoppm produced no PNG"
           }
@@ -419,7 +426,10 @@ jobs:
           case "$darch" in *arm64*) ;; *) echo "pdftoppm missing arm64"; exit 1;; esac
           case "$darch" in *x86_64*) ;; *) echo "pdftoppm missing x86_64"; exit 1;; esac
           python3 tools/ci/make_pdf_smoke.py "$RUNNER_TEMP/smoke.pdf"
-          ocr/bin/pdftoppm -png -r 100 "$RUNNER_TEMP/smoke.pdf" "$RUNNER_TEMP/smoke-page"
+          test -f ocr/share/poppler/cidToUnicode/Adobe-CNS1
+          ocr/bin/pdftoppm -png -r 100 "$RUNNER_TEMP/smoke.pdf" "$RUNNER_TEMP/smoke-page" 2>"$RUNNER_TEMP/smoke.err" || true
+          cat "$RUNNER_TEMP/smoke.err"
+          if grep -q "Missing language pack" "$RUNNER_TEMP/smoke.err"; then echo "poppler language-pack data not found (Chinese would vanish)"; exit 1; fi
           test -f "$RUNNER_TEMP/smoke-page-1.png"
           du -sh ocr
           find ocr -type f -exec ls -lh {} +
@@ -510,6 +520,9 @@ jobs:
           assert any(n.endswith(
               "/Contents/Resources/ocr/LICENSE-poppler.txt")
               for n in names), "pdftoppm bundled without license"
+          assert any(n.endswith(
+              "/Contents/Resources/ocr/share/poppler/cidToUnicode/Adobe-CNS1")
+              for n in names), "poppler Adobe-CNS1 data not bundled"
           print(f"pdf renderer ok {pdf_hits[0].filename}: "
                 f"{pdf_hits[0].file_size} B")
           # Paddle 随包硬断言：exe 执行位 + ORT dylib + 三模型件 + 许可证
@@ -599,7 +612,9 @@ jobs:
           case "$darch" in *arm64*) ;; *) echo "packaged pdftoppm missing arm64"; exit 1;; esac
           case "$darch" in *x86_64*) ;; *) echo "packaged pdftoppm missing x86_64"; exit 1;; esac
           codesign --verify --verbose "$pdftoppm"
-          "$pdftoppm" -png -r 100 "$RUNNER_TEMP/smoke.pdf" "$RUNNER_TEMP/pkg-page"
+          "$pdftoppm" -png -r 100 "$RUNNER_TEMP/smoke.pdf" "$RUNNER_TEMP/pkg-page" 2>"$RUNNER_TEMP/pkg.err" || true
+          cat "$RUNNER_TEMP/pkg.err"
+          if grep -q "Missing language pack" "$RUNNER_TEMP/pkg.err"; then echo "packaged poppler language-pack data not found"; exit 1; fi
           test -f "$RUNNER_TEMP/pkg-page-1.png"
           du -sh "$app/Contents/Resources/ocr" "$app"
 

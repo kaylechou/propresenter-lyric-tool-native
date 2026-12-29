@@ -125,7 +125,7 @@ int main(int argc, char** argv) {
   const QStringList keys = helptip::registeredKeys();
   const QSet<QString> reg(keys.begin(), keys.end());
   std::printf("help registered=%d\n", (int)keys.size());
-  CHECK(keys.size() == 318);  // 292 + beta.2 预览编辑 26
+  CHECK(keys.size() == 364);  // 321 + 标签差异化色块20 + 色板/快捷键下拉23
   CHECK(keys.size() == reg.size());
   for (const QString& k : keys)
     for (const char* lang : {"zh-CN", "zh-TW", "en", "ja", "ko"}) {
@@ -134,12 +134,15 @@ int main(int argc, char** argv) {
     }
   // 本批补齐项在册。
   for (const char* k : {"labelBgSwatchHexEdit", "labelTextSwatchHexEdit",
+                        "labelClassVerseSwatch", "labelClassChorusPalette",
+                        "labelClassBridgeHotKey", "labelBgPalette",
+                        "labelBgHotKey", "labelTextSwatchPalette",
                         "canvasPreset0", "canvasPreset1", "canvasPreset2",
                         "canvasPreset3", "canvasPreset4",
                         "enzonicUsageCloseBtn", "presentCancel"})
     CHECK(reg.contains(QString::fromUtf8(k)));
 
-  // 逐控件扫描：主窗 + 19 对话框（全局监听 show 时自动安装 ❓）。
+  // 逐控件扫描：主窗 + 20 对话框（全局监听 show 时自动安装 ❓）。
   scan(&win, "mainwindow", reg);
   struct Dlg { const char* name; std::function<QDialog*()> make; };
   const std::vector<Dlg> dlgs = {
@@ -153,6 +156,8 @@ int main(int argc, char** argv) {
       {"about", [&] { return win.createAboutDialog(); }},
       {"previewZoom", [&] { return win.createPreviewZoomDialog(0); }},
       {"loginFetch", [&] { return win.createLoginFetchDialog(-1); }},
+      {"googleCaptcha",
+       [&] { return win.createGoogleCaptchaDialog("t", "a"); }},
       {"githubSync", [&] { return win.createGithubSyncDialog(); }},
       {"central", [&] { return win.createCentralLibraryDialogFixed(); }},
       {"enzonicUsage", [&] { return win.createEnzonicUsageDialog(); }},
