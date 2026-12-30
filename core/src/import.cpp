@@ -3407,7 +3407,14 @@ PdfTextResult BuiltinPdfTextExtractor::extract(
       }
       i += len;
     }
-    if (garbled >= 20 && nonSpace > 0 && garbled * 100 >= nonSpace * 15) {
+    // 质量门收紧（beta.8）：短歌谱/中文乱码占比低也转 OCR；
+    // 正常少量符号（garbled<4）不误转。
+    const bool badLayer =
+        nonSpace > 0 &&
+        ((garbled >= 8 && garbled * 100 >= nonSpace * 10) ||
+         (garbled >= 4 && garbled * 100 >= nonSpace * 25) ||
+         (garbled >= 20 && garbled * 100 >= nonSpace * 5));
+    if (badLayer) {
       r.error =
           "PDF 字体没有 ToUnicode 映射（只嵌入子集字形），文本层"
           "提取为乱码，已自动转 OCR 识别。";

@@ -39,6 +39,13 @@ struct TextGradient {
 enum class ScrollDirection { Left = 0, Right = 1, Up = 2, Down = 3 };
 struct TextScrollerSettings {
   bool enabled = false;
+  // 可选对象（beta.8 用户定）：歌词/歌名/下一句/段落标签/自定义提示
+  // 各自可选启用；默认歌词+歌名（旧行为：主文本同步滚动）。
+  bool onLyrics = true;
+  bool onTitle = true;
+  bool onNextLine = false;
+  bool onLabel = false;
+  bool onCustom = false;
   double rate = 0.5;
   ScrollDirection direction = ScrollDirection::Left;
   bool repeat = true;
@@ -301,6 +308,8 @@ struct ProOptions {
   double nextLineSize = 36.0;       // 720 基准
   std::optional<Rgb> nextLineColor;
   std::string nextLinePos = "bottom";  // bottom/top/bottom-left/bottom-right/top-left/top-right
+  bool nextLineStrokeFollow = true;  // 下一句描边跟随主描边开关（beta.8）
+  std::string customNoticeText;      // 自定义提示（滚动对象可选，.pro 底部元素）
   std::map<std::string, Rgb> labelColors;
   std::map<std::string, std::string> labelHotKeys;
   // 输出段落标签（1.1.1）：语言（空=原文）+ 背景色/文字色覆盖。
@@ -382,6 +391,7 @@ struct PptxOptions {
   double nextLineSize = 36.0;
   std::optional<Rgb> nextLineColor;
   std::string nextLinePos = "bottom";  // 同 ProOptions 六位置
+  bool nextLineStrokeFollow = true;  // 同 ProOptions（beta.8）
   std::string labelLang;
   std::map<std::string, Rgb> labelClassColors;  // 同 ProOptions 差异化
   std::optional<Rgb> labelBgColor;

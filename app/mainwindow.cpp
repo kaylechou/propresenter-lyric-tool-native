@@ -8,6 +8,7 @@
 #include <QFileDialog>
 #include <QFontMetrics>
 #include <QHBoxLayout>
+#include <QGridLayout>
 #include <QLabel>
 #include <QListWidget>
 #include <QMenu>
@@ -760,11 +761,12 @@ tqMark("menus");
     const bool verticalHost = box->direction() == QBoxLayout::TopToBottom;
     auto* bar = new QWidget(host);
     bar->setObjectName(QStringLiteral("moduleEntryBar%1").arg(m));
-    QBoxLayout* barLayout = verticalHost
-        ? static_cast<QBoxLayout*>(new QHBoxLayout(bar))
-        : static_cast<QBoxLayout*>(new QVBoxLayout(bar));
+    // 入口换行（beta.8 P0）：预览页 14 入口单行溢出，改网格
+    // 每行最多 7 个（预览 2 行），其余模块同样防长文案溢出。
+    auto* barLayout = new QGridLayout(bar);
     barLayout->setContentsMargins(0, 0, 0, 0);
     barLayout->setSpacing(6);
+    int entryIdx = 0;
     for (int j = 0; j < 16 && kModuleEntries[m][j]; ++j) {
       const QString actionName = QLatin1String(kModuleEntries[m][j]);
       QAction* act = nullptr;
@@ -775,6 +777,7 @@ tqMark("menus");
       btn->setObjectName(QStringLiteral("modEntry%1_").arg(m) + actionName);
       btn->setText(act->text());
       btn->setToolTip(act->toolTip());
+      btn->setEnabled(act->isEnabled());  // 就近按钮 enabled 同步
       if (act->isCheckable()) {
         btn->setCheckable(true);
         btn->setChecked(act->isChecked());
@@ -787,10 +790,17 @@ tqMark("menus");
       connect(act, &QAction::changed, btn, [btn, act] {
         btn->setText(act->text());
         btn->setToolTip(act->toolTip());
+        btn->setEnabled(act->isEnabled());
+        if (act->isCheckable()) {
+          QSignalBlocker block(btn);
+          btn->setChecked(act->isChecked());
+        }
       });
-      barLayout->addWidget(btn);
+      const int cols = verticalHost ? 7 : 1;
+      barLayout->addWidget(btn, entryIdx / cols, entryIdx % cols);
+      ++entryIdx;
     }
-    barLayout->addStretch();
+    barLayout->setColumnStretch(verticalHost ? 7 : 1, 1);
     box->insertWidget(0, bar);
   }
 }
@@ -1019,6 +1029,9 @@ void MainWindow::ensureOpFeedbackDialog() {
   opDialog_ = new QDialog(this);
   opDialog_->setObjectName(QStringLiteral("opFeedbackDialog"));
   opDialog_->setModal(false);
+  // 弹窗不抢焦点（beta.8 P1）：显示不激活、按钮不抢键盘焦点
+  opDialog_->setAttribute(Qt::WA_ShowWithoutActivating, true);
+  opDialog_->setFocusPolicy(Qt::NoFocus);
   opDialog_->setMinimumWidth(420);
   auto* layout = new QVBoxLayout(opDialog_);
   opDialogStage_ = new QLabel(opDialog_);
@@ -1033,11 +1046,13 @@ void MainWindow::ensureOpFeedbackDialog() {
   row->addStretch();
   opDialogCancel_ = new QPushButton(opDialog_);
   opDialogCancel_->setObjectName(QStringLiteral("opFeedbackCancel"));
+  opDialogCancel_->setFocusPolicy(Qt::ClickFocus);
   connect(opDialogCancel_, &QPushButton::clicked, this,
           [this] { requestOpCancel(); });
   row->addWidget(opDialogCancel_);
   opDialogClose_ = new QPushButton(opDialog_);
   opDialogClose_->setObjectName(QStringLiteral("opFeedbackClose"));
+  opDialogClose_->setFocusPolicy(Qt::ClickFocus);
   connect(opDialogClose_, &QPushButton::clicked, opDialog_,
           &QDialog::close);
   row->addWidget(opDialogClose_);
@@ -1068,7 +1083,7 @@ void MainWindow::syncOpFeedbackDialog() {
   opDialogClose_->setText(uiTr(QStringLiteral("button.close")));
   opDialogClose_->setEnabled(false);
   if (!opDialog_->isVisible()) opDialog_->show();
-  opDialog_->raise();
+  // 不 raise/activate：进度更新不抢焦点（beta.8）
 }
 void MainWindow::refreshOpProgressLabel() {
   if (opStack_.empty()) return;
@@ -1208,7 +1223,7 @@ void MainWindow::endOpFrame(const OpToken& token, OpOutcome outcome,
   opDialogClose_->setText(uiTr(QStringLiteral("button.close")));
   opDialogClose_->setEnabled(true);
   if (!opDialog_->isVisible()) opDialog_->show();
-  opDialog_->raise();
+  // 不 raise/activate：进度更新不抢焦点（beta.8）
   if (outcome == OpOutcome::Ok && opDialogAutoClose_)
     opDialogAutoClose_->start(1500);
 }

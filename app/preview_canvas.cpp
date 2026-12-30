@@ -136,6 +136,8 @@ void PreviewCanvas::paintEvent(QPaintEvent*) {
                   QString::number(opt_.shapeStrokeOn) +
                   QString::number(opt_.shapeStrokeW, 'f', 3) +
                   QString::number(opt_.nextLineSize, 'f', 3) +
+                  QString::number(opt_.paraSpacing, 'f', 3) +
+                  QString::number(opt_.nextLineStrokeFollow) +
                   QString::number(opt_.songTextW, 'f', 2) +
                   QString::number(opt_.songBlockH, 'f', 2) +
                   QString::number(opt_.titleFollowsSongRule) +
@@ -346,7 +348,8 @@ void PreviewCanvas::paintContent(QPainter& p) {
       page_.isTitlePage
           ? lyriccore::kTitleEnSizeAt720 * s * opt_.zhBaseSizeAt720 / 84.0
           : 0.0,
-      lyriccore::maxCharSizeScale(page_));
+      lyriccore::maxCharSizeScale(page_), opt_.marginT, opt_.marginB,
+      opt_.paraSpacing);
   // 文本实际宽（逐字倍率计入），装饰按整块包住（与预览校验同一口径）
   double textW = 0;
   for (size_t i = 0; i < page_.lines.size(); ++i) {
@@ -844,7 +847,7 @@ void PreviewCanvas::paintContent(QPainter& p) {
     if (withEn) {
       y += m.gapAfterLyrics;
       const double enBoxH = m.enSize * lyriccore::kEnBoxRatio;
-      if (!hasEn) { y += enBoxH; if (i + 1 < page_.lines.size()) y += m.lineGap; continue; }
+      if (!hasEn) { y += enBoxH; if (i + 1 < page_.lines.size()) y += m.lineGap + opt_.paraSpacing * s; continue; }
       QFont f(family);
       f.setPixelSize(std::max(8, int(std::round(S(m.enSize)))));
       f.setBold(true);
@@ -872,7 +875,7 @@ void PreviewCanvas::paintContent(QPainter& p) {
       p.drawText(QPointF(x, baseline), t);
       y += enBoxH;
     }
-    if (i + 1 < page_.lines.size()) y += m.lineGap;
+    if (i + 1 < page_.lines.size()) y += m.lineGap + opt_.paraSpacing * s;
   }
   if (!opt_.nextLine.isEmpty() && !page_.isTitlePage) {
     const auto nxPlace0 = lyriccore::nextLinePlacement(
@@ -890,13 +893,39 @@ void PreviewCanvas::paintContent(QPainter& p) {
     const auto place = lyriccore::nextLinePlacement(
         opt_.nextLinePos.toStdString(), cw, ch, opt_.marginL, opt_.marginT,
         opt_.marginR, opt_.marginB, opt_.nextLineSize);
-    p.drawText(QRectF(X(place.x), Y(place.y), S(place.w), S(place.h)),
-               (place.align == lyriccore::TextAlign::Left
-                    ? Qt::AlignLeft
-                    : place.align == lyriccore::TextAlign::Right
-                          ? Qt::AlignRight
-                          : Qt::AlignCenter) |
-                   Qt::AlignVCenter,
-               QString::fromStdString(nxFit.text));
+    const QRectF nxRect(X(place.x), Y(place.y), S(place.w), S(place.h));
+    const auto nxAlign = (place.align == lyriccore::TextAlign::Left
+                              ? Qt::AlignLeft
+                              : place.align == lyriccore::TextAlign::Right
+                                    ? Qt::AlignRight
+                                    : Qt::AlignCenter) |
+                         Qt::AlignVCenter;
+    // 下一句描边跟随（beta.8）：跟随且主描边开才画描边；不跟随
+    // 画旧固定细描边；跟随且关不画。与 .pro/.pptx 同口径。
+    const double nxStrokeW = !opt_.nextLineStrokeFollow
+        ? 1.5 * s
+        : (opt_.strokeOn && opt_.strokeWidth > 0
+               ? opt_.strokeWidth * nxFit.fontSize / 100.0
+               : 0.0);
+    if (nxStrokeW > 0) {
+      QPainterPath path;
+      const QFontMetricsF fm(f);
+      const QString nxText = QString::fromStdString(nxFit.text);
+      const double tw = fm.horizontalAdvance(nxText);
+      const double tx = (nxAlign & Qt::AlignLeft)
+          ? nxRect.left()
+          : (nxAlign & Qt::AlignRight) ? nxRect.right() - tw
+                                       : nxRect.center().x() - tw / 2;
+      const double ty = nxRect.center().y() +
+                        (fm.ascent() - fm.descent()) / 2;
+      path.addText(tx, ty, f, nxText);
+      QColor sc(opt_.strokeColor);
+      if (!sc.isValid()) sc = Qt::black;
+      p.setPen(QPen(sc, std::max(1.0, S(nxStrokeW))));
+      p.setBrush(nc);
+      p.drawPath(path);
+    } else {
+      p.drawText(nxRect, nxAlign, QString::fromStdString(nxFit.text));
+    }
   }
 }

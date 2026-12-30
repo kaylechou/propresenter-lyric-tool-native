@@ -56,7 +56,9 @@ double maxCharSizeScale(const Page& page);
 BlockMetrics fitBlock(double canvasH, int lineCount, double baseZhSize,
                       bool withPinyin, bool withEnglish, double minZhSize = 26.0,
                       double basePinSize = 0.0, double baseEnSize = 0.0,
-                      double maxCharScale = 1.0);
+                      double maxCharScale = 1.0,
+                      double marginTop720 = 0.0, double marginBottom720 = 0.0,
+                      double paraSpacing720 = 0.0);
 
 // 全文本 expand-to-fit 评估（beta.7 用户定）：所有文本元素框随字号
 // 展开、不溢出不裁字（.pro scale_behavior=1 / .pptx spAutoFit /
@@ -75,5 +77,8 @@ struct TextFitIssue {
 std::vector<TextFitIssue> assessTextFit(const std::vector<Page>& pages,
                                         double canvasW, double canvasH,
                                         double baseZhSizeAt720,
-                                        bool withPinyin, bool withEnglish);
+                                        bool withPinyin, bool withEnglish,
+                                        double marginTop720 = 0.0,
+                                        double marginBottom720 = 0.0,
+                                        double paraSpacing720 = 0.0);
 }

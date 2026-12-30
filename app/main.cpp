@@ -14,7 +14,7 @@
 #include <shobjidl.h>
 #endif
 #ifndef LYRICTOOL_VERSION
-#define LYRICTOOL_VERSION "1.2.0-beta.7"
+#define LYRICTOOL_VERSION "1.2.0-beta.8"
 #endif
 
 // macOS 双击文件打开走 QFileOpenEvent（文件关联见 Info.plist）。

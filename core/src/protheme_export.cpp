@@ -2,6 +2,8 @@
 #include "lyriccore/utf8.hpp"
 #include "lyriccore/zip.hpp"
 #include "proto_wire.hpp"
+#include "export_sanitize.hpp"
+#include <cmath>
 #include <algorithm>
 namespace lyriccore {
 namespace {
@@ -51,7 +53,9 @@ Bytes fontMsg(const LayerStyle& st) {
   const char* face = st.bold && st.italic ? "Bold Italic"
                    : st.bold ? "Bold" : st.italic ? "Italic" : "Regular";
   Bytes font; strField(font, 1, nm); dblField(font, 2, st.size);
-  strField(font, 9, nm); strField(font, 10, face);
+  if (st.italic) varField(font, 4, 1);
+  varField(font, 8, st.bold ? 1 : 0);  // 显式0/1（21.4.2 样件口径）
+  strField(font, 9, sanitizeUtf8(st.fontFamily)); strField(font, 10, face);
   return font;
 }
 // Attributes {1 font, 3 text_solid_fill, 4 underline_style（空）,
@@ -69,10 +73,8 @@ Bytes attrsMsg(const LayerStyle& base, const LayerStyle& eff,
   lenField(attr, 4, Bytes{});
   lenField(attr, 6, para);
   lenField(attr, 9, Bytes{});
-  if (base.strokeWidth > 0) {
-    dblField(attr, 11, base.strokeWidth);
-    lenField(attr, 12, colorMsg(base.strokeColor));
-  }
+  dblField(attr, 11, base.strokeWidth);  // 显式0（21.4.2）
+  lenField(attr, 12, colorMsg(base.strokeColor));
   if (!text.empty()) {
     Bytes range; varField(range, 1, 0); varField(range, 2, charCount(text));
     Bytes custom; lenField(custom, 1, range);
@@ -126,6 +128,8 @@ Bytes textElement(UuidSource& ids, const LayerStyle& base,
   lenField(txt, 5, Bytes(rtf.begin(), rtf.end()));
   varField(txt, 6, 1); varField(txt, 7, 1);
   lenField(txt, 8, Bytes{}); varField(txt, 9, 1);
+  strField(txt, 11, " \xe2\x80\xa2 ");
+  { Bytes chord; varField(chord, 1, 2); lenField(txt, 12, chord); }
 
   Bytes el; lenField(el, 1, uuidMsg(ids.next()));
   lenField(el, 3, boundsMsg(x, y, w, h)); dblField(el, 5, 1.0);
@@ -136,6 +140,7 @@ Bytes textElement(UuidSource& ids, const LayerStyle& base,
   }
   if (fxTheme && fxTheme->hasShadow) lenField(el, 11, shadowMsg(*fxTheme));
   lenField(el, 13, txt);
+  lenField(el, 14, Bytes{});  // text_line_mask 空壳
   return el;
 }
 // Template.Slide {1 base_slide, 2 name}；
@@ -156,16 +161,16 @@ Bytes templateSlide(UuidSource& ids, const std::string& name,
   Bytes out; lenField(out, 1, slide); strField(out, 2, name);
   return out;
 }
-// ApplicationInfo 样本值（Electron PROTHEME_HEADER_BYTES 解码）：
-// {1 platform=1 macOS, 2 platform_version{1:12, 2:3},
-//  3 application=1 ProPresenter,
-//  4 application_version{1:7, 2:11, 4:"111816149"}}
+// ApplicationInfo 对齐 ProPresenter 21.4.2（beta.8，不考虑 7.16）：
+// platform=2 Windows / 10 build 19041 / application 21.4.2 build
+// 352584193（与 .pro 同口径；旧 Electron 7.11 macOS 样本已弃）。
 Bytes applicationInfoMsg() {
-  Bytes platformVersion; varField(platformVersion, 1, 12);
-  varField(platformVersion, 2, 3);
-  Bytes appVersion; varField(appVersion, 1, 7); varField(appVersion, 2, 11);
-  strField(appVersion, 4, "111816149");
-  Bytes info; varField(info, 1, 1); lenField(info, 2, platformVersion);
+  Bytes platformVersion; varField(platformVersion, 1, 10);
+  strField(platformVersion, 4, "19041");
+  Bytes appVersion; varField(appVersion, 1, 21);
+  varField(appVersion, 2, 4); varField(appVersion, 3, 2);
+  strField(appVersion, 4, "352584193");
+  Bytes info; varField(info, 1, 2); lenField(info, 2, platformVersion);
   varField(info, 3, 1); lenField(info, 4, appVersion);
   return info;
 }
@@ -201,7 +206,7 @@ ExampleSlide exampleSlide(const std::string& name, const ThemeStyle& theme) {
   const Rgb bridge{0.2, 0.7, 0.3}, rap{0.9, 0.3, 0.1};
   const Rgb interlude{0.3, 0.6, 0.9}, outro{0.6, 0.2, 0.7};
   auto clampSize = [](double v, double lo, double hi) {
-    return std::max(lo, std::min(hi, v));
+    return std::isfinite(v) ? std::max(lo, std::min(hi, v)) : lo;
   };
   const double heading = clampSize(theme.size * 1.7, 56, 120);
   const double body = clampSize(theme.size * 1.2, 40, 84);
@@ -289,9 +294,45 @@ ExampleSlide exampleSlide(const std::string& name, const ThemeStyle& theme) {
 }  // namespace
 
 std::vector<uint8_t> exportProTheme(
-    const ThemeStyle& theme, double canvasW, double canvasH,
-    const std::optional<ProThemeEffectiveStyle>& effective,
+    const ThemeStyle& themeIn, double canvasW, double canvasH,
+    const std::optional<ProThemeEffectiveStyle>& effectiveIn,
     const std::vector<std::string>& uuids) {
+  ThemeStyle theme = themeIn;
+  std::optional<ProThemeEffectiveStyle> effective = effectiveIn;
+  {
+    using namespace exportsanitize;
+    clampCanvas(canvasW, canvasH);
+    theme.id = sanitizeUtf8(theme.id);
+    theme.name = sanitizeUtf8(theme.name);
+    theme.fontName = sanitizeUtf8(theme.fontName);
+    theme.fontFamily = sanitizeUtf8(theme.fontFamily);
+    if (theme.fontFamily.empty()) theme.fontFamily = theme.fontName;
+    if (theme.fontFamily.empty()) theme.fontFamily = "Microsoft YaHei";
+    theme.size = clampD(theme.size, 8, 400, 70);
+    theme.colorHex = sanitizeUtf8(theme.colorHex);
+    theme.strokeColorHex = sanitizeUtf8(theme.strokeColorHex);
+    theme.align = clampAlign(theme.align);
+    theme.lineHeight = clampD(theme.lineHeight, 0.5, 3.0, 1.0);
+    theme.strokeWidth = clampD(theme.strokeWidth, 0, 100, 0);
+    theme.shadow.angle = clampD(theme.shadow.angle, -360, 720, 315);
+    theme.shadow.offset = clampD(theme.shadow.offset, -100, 100, 0);
+    theme.shadow.radius = clampD(theme.shadow.radius, 0, 200, 0);
+    theme.shadow.opacity = clampD(theme.shadow.opacity, 0, 1, 0.75);
+    theme.shadow.colorHex = sanitizeUtf8(theme.shadow.colorHex);
+    sanitizeGradient(theme.gradient);
+    if (effective) {
+      effective->text = sanitizeUtf8(effective->text);
+      effective->nameSuffix = sanitizeUtf8(effective->nameSuffix);
+      if (effective->fontFamily)
+        effective->fontFamily = sanitizeUtf8(*effective->fontFamily);
+      if (effective->size)
+        effective->size = clampD(*effective->size, 8, 400, 70);
+      if (effective->color) effective->color = clampRgb(*effective->color);
+      if (effective->align) effective->align = clampAlign(*effective->align);
+      if (effective->lineHeight)
+        effective->lineHeight = clampD(*effective->lineHeight, 0.5, 3.0, 1.0);
+    }
+  }
   UuidSource ids{uuids};
   const double sx = canvasW / 1920.0, sy = canvasH / 1080.0;
 

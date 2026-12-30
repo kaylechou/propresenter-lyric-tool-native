@@ -5,6 +5,8 @@
 // 主题/模板应用后控件回同步（B09）。原地精修，objectName 不变。
 #include "mainwindow_internal.hpp"
 #include "lyriccore/font_names.hpp"
+#include "color_palette.hpp"
+#include <QSlider>
 #include <QCheckBox>
 #include <QDateTime>
 #include <QComboBox>
@@ -28,6 +30,7 @@
 #include <functional>
 #include <memory>
 #include <QHash>
+#include <cmath>
 
 namespace {
 // 字体下拉 delegate（批4集成性能）：此前每项 setItemData(FontRole)
@@ -132,13 +135,20 @@ fontCombo_->setItemDelegate(new FontItemDelegate(fontCombo_));
 // fillFonts 会同步补齐（懒枚举只跑一次）。测试无钩子走同步旧路。
 auto allFamsPtr = std::make_shared<QStringList>();
 auto allDispPtr = std::make_shared<QStringList>();
-auto ensureFams = [this, allFamsPtr, allDispPtr] {
-  if (!allFamsPtr->isEmpty()) return;
+auto famsAtPtr = std::make_shared<qint64>(0);
+auto ensureFams = [this, allFamsPtr, allDispPtr, famsAtPtr] {
+  // 字体重枚举（beta.8）：60 秒后重枚举，新装字体不用重启出现；
+  // systemFontFamilies 自身同口径缓存。
+  const qint64 nowMs = QDateTime::currentMSecsSinceEpoch();
+  if (!allFamsPtr->isEmpty() && nowMs - *famsAtPtr < 60000) return;
+  *famsAtPtr = nowMs;
   *allFamsPtr = systemFontFamilies();
+  allDispPtr->clear();
   allDispPtr->reserve(allFamsPtr->size());
   for (const QString& fam : *allFamsPtr)
     *allDispPtr << QString::fromUtf8(
         lyriccore::fontDisplayName(fam.toUtf8().toStdString()));
+  // 重枚举时显示名表须重建（上方 reserve 不清旧表）
 };
 if (!startupDeferHeavyWork()) ensureFams();
 const QStringList& allFams = *allFamsPtr;
@@ -212,7 +222,8 @@ if (startupDeferHeavyWork()) {
   auto* filter = new FontPopupFilter();
   filter->setParent(fontCombo_);
   filter->onShow = [this, fillFonts, fontCount] {
-    if (fontCount->property("fontTotal").toInt() <= 0) {
+    // 每次展开都走 fillFonts：ensureFams 60 秒内缓存、过期重枚举
+    if (true) {
       QString f;
       if (auto* search = findChild<QLineEdit*>(
               QStringLiteral("fontSearch")))
@@ -251,6 +262,32 @@ connect(fontCombo_, &QComboBox::currentIndexChanged, this,
         });
 connect(zhSizeSpin_, &QDoubleSpinBox::valueChanged, this,
         [this](double v){ setZhBaseSize(v); refreshFontPreview(); });
+// 字号可选下拉 + 滑杆（beta.8 用户新规）：预设档 + 自定义值保留，
+// spin/下拉/滑杆三者同步（setZhBaseSize 统一回同步）。
+auto* zhSizeCombo = new QComboBox(page);
+zhSizeCombo->setObjectName("zhSizeCombo");
+for (double preset : {36.0, 48.0, 60.0, 72.0, 84.0, 92.0, 100.0, 110.0,
+                      120.0, 140.0, 160.0, 180.0, 200.0})
+  zhSizeCombo->addItem(QString::number(preset, 'f', 0), preset);
+zhSizeCombo->setMaximumWidth(110);
+auto* zhSizeSlider = new QSlider(Qt::Horizontal, page);
+zhSizeSlider->setObjectName("zhSizeSlider");
+zhSizeSlider->setRange(20, 200);
+zhSizeSlider->setValue((int)zhBaseSize_);
+zhSizeSlider->setMinimumWidth(180);
+connect(zhSizeCombo, &QComboBox::activated, this,
+        [this, zhSizeCombo](int i) {
+          const double v = zhSizeCombo->itemData(i).toDouble();
+          if (v > 0) setZhBaseSize(v);
+          refreshFontPreview();
+          refreshPreviewCanvas();
+        });
+connect(zhSizeSlider, &QSlider::valueChanged, this,
+        [this](int v) {
+          setZhBaseSize(v);
+          refreshFontPreview();
+          refreshPreviewCanvas();
+        });
 auto* fontGroup = new QGroupBox(QStringLiteral("字体"), page);
 fontGroup->setObjectName("fontGroupFamily");
 auto* fontForm = new QFormLayout(fontGroup);
@@ -270,7 +307,12 @@ fontHintLabel->setObjectName("fontHintLabel");
 fontForm->addRow(fontHintLabel, fontHint_);
 auto* zhSizeLabel = new QLabel(QStringLiteral("歌词字号（720 高基准）"), page);
 zhSizeLabel->setObjectName("zhSizeLabel");
-fontForm->addRow(zhSizeLabel, zhSizeSpin_);
+auto* zhSizeRow = new QHBoxLayout();
+zhSizeRow->addWidget(zhSizeCombo);
+zhSizeRow->addWidget(zhSizeSlider);
+zhSizeRow->addWidget(zhSizeSpin_);
+zhSizeRow->addStretch();
+fontForm->addRow(zhSizeLabel, zhSizeRow);
 pl->addWidget(fontGroup);
 
 auto* styleGroup = new QGroupBox(QStringLiteral("文字样式"), page);
@@ -291,6 +333,9 @@ auto* colorHexLabel = new QLabel(QStringLiteral("色值"), page);
 colorHexLabel->setObjectName("textColorHexLabel");
 colorRow->addWidget(colorHexLabel);
 colorRow->addWidget(colorEdit);
+colorRow->addWidget(colorpalette::makeForHex(
+    page, QStringLiteral("textColorPalette"), colorEdit,
+    uiTr(QStringLiteral("qt.paletteCustom"))));
 colorRow->addStretch();
 connect(swatch, &QPushButton::clicked, this, [this, colorEdit] {
   const QColor picked = QColorDialog::getColor(
@@ -570,6 +615,7 @@ void MainWindow::fillManualPreviewOpt(PreviewCanvas::Options& opt) const {
   opt.manualItalic = manual_.italic;
   opt.manualAlign = manual_.align;
   opt.lineHeight = lineHeight_;
+  opt.paraSpacing = adv_.paraSpacing;
   opt.marginL = adv_.marginL; opt.marginT = adv_.marginT;
   opt.marginR = adv_.marginR; opt.marginB = adv_.marginB;
   opt.gradientOn = adv_.textGradOn;
@@ -614,10 +660,30 @@ if (fontHint_) fontHint_->setText(uiTr(isRecommendedFont(fontFamily_)
 refreshFontPreview();
 }
 void MainWindow::setZhBaseSize(double v) {
-zhBaseSize_ = v;  // 原文调字号：导出 scale_behavior=1 贯通（pro/pptx 共用基准）
+if (!std::isfinite(v)) v = 84.0;
+zhBaseSize_ = qBound(20.0, v, 200.0);
+v = zhBaseSize_;
 if (zhSizeSpin_ && zhSizeSpin_->value() != v) {
   QSignalBlocker block(zhSizeSpin_);
   zhSizeSpin_->setValue(v);
+}
+if (auto* combo = findChild<QComboBox*>(QStringLiteral("zhSizeCombo"))) {
+  int idx = -1;
+  for (int i = 0; i < combo->count(); ++i)
+    if (qFuzzyCompare(combo->itemData(i).toDouble(), v)) idx = i;
+  if (idx < 0) {
+    // 自定义值保留为首项，不静默跳档
+    if (combo->count() && combo->itemData(0).toDouble() < 0)
+      combo->removeItem(0);
+    combo->insertItem(0, QString::number(v, 'f', v == (int)v ? 0 : 1), -v);
+    idx = 0;
+  }
+  QSignalBlocker block(combo);
+  combo->setCurrentIndex(idx);
+}
+if (auto* slider = findChild<QSlider*>(QStringLiteral("zhSizeSlider"))) {
+  QSignalBlocker block(slider);
+  slider->setValue((int)std::lround(v));
 }
 refreshSplitPreview();  // 拆页页字号引用同步（单一来源）
 refreshFontPreview();

@@ -1,8 +1,12 @@
 #include "lyriccore/txt_export.hpp"
 #include "lyriccore/utf8.hpp"
+#include "export_sanitize.hpp"
 namespace lyriccore {
-std::string exportTxt(const std::vector<Page>& pages,
-                      const std::string& labelLang) {
+std::string exportTxt(const std::vector<Page>& pagesIn,
+                      const std::string& labelLangIn) {
+  std::vector<Page> pages = pagesIn;
+  exportsanitize::sanitizePages(pages);
+  const std::string labelLang = sanitizeUtf8(labelLangIn);
   // 无有效歌词页返回空串，调用方据此报错不写文件（不导出只有
   // 歌名/段落名的空壳 txt）。
   if (!hasExportableLyricPages(pages)) return "";

@@ -2128,8 +2128,10 @@ bool MainWindow::maybePromptGoogleCaptcha(
     const QString& artist) {
   bool googleCaptcha = false;
   for (const auto& er : outcome.engineResults) {
-    if (er.engine == "Google" && er.restricted &&
-        er.error.find("验证码") != std::string::npos)
+    // 不只认中文 error 文案：restricted/failureKind 任一成立即弹
+    // （beta.8 P0：200 拦截 error 曾在 core accept 丢失）。
+    if (er.engine == "Google" &&
+        (er.restricted || er.failureKind == "restricted"))
       googleCaptcha = true;
   }
   if (!googleCaptcha) {

@@ -361,3 +361,10 @@ target_link_libraries(batch_a_hardening_tests PRIVATE lyriccore)
 add_test(NAME batch_a_hardening_tests COMMAND batch_a_hardening_tests)
 set_tests_properties(batch_a_hardening_tests PROPERTIES
   LABELS "core;import;ocr;export-pro;zip")
+
+# beta.8 修补真测试（净化/钳制/Google/PDF/滚动对象/描边跟随）
+add_executable(beta8_tests test_beta8.cpp)
+target_link_libraries(beta8_tests PRIVATE lyriccore)
+add_test(NAME beta8_tests COMMAND beta8_tests)
+set_tests_properties(beta8_tests PROPERTIES
+  LABELS "core;export-pro;export-pptx;export-txt;search;import")

@@ -57,6 +57,8 @@ class PreviewCanvas : public QWidget {
     bool manualItalic = false, manualAlign = false;
     double lineHeight = 1.0;
     double marginL = 0, marginT = 0, marginR = 0, marginB = 0;
+    double paraSpacing = 0;
+    bool nextLineStrokeFollow = true;
     bool gradientOn = false;
     QString gradientFrom, gradientTo;
     double gradientAngle = 315;

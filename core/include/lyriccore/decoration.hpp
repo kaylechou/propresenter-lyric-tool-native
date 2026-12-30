@@ -1,6 +1,7 @@
 #pragma once
 #include "lyriccore/layout_const.hpp"
 #include <algorithm>
+#include <cmath>
 #include <string>
 #include <vector>
 namespace lyriccore {
@@ -40,6 +41,12 @@ inline DecoGeometry computeDecoration(DecorationKind kind, double canvasW,
                                       double textWidth) {
   DecoGeometry g;
   if (kind == DecorationKind::None) return g;
+  // 异常输入净化（beta.8 装饰最终钳制）
+  auto cl=[&](double v,double lo,double hi,double d){return std::isfinite(v)?std::clamp(v,lo,hi):d;};
+  canvasW=cl(canvasW,320,16384,1280); canvasH=cl(canvasH,240,16384,720);
+  blockTop=cl(blockTop,-canvasH,canvasH*2,0);
+  totalHeight=cl(totalHeight,0,canvasH*2,0);
+  zhSize=cl(zhSize,1,2000,84); textWidth=cl(textWidth,0,canvasW*4,0);
   const double W = canvasW, H = canvasH, s = H / kCanvasBaseH;
   const double k = std::clamp(zhSize / (kBaseZhSizeAt720 * s), 0.4, 2.5);
   g.scaleK = k;
@@ -104,6 +111,26 @@ inline DecoGeometry computeDecoration(DecorationKind kind, double canvasW,
     }
     case DecorationKind::None: break;
   }
+  // 最终钳制：所有 rect 视觉范围入画布安全区，length/thickness 非负
+  {
+    const double safe = 2.0;
+    g.arm = cl(g.arm, 0, std::max(W,H), 0);
+    g.thickness = cl(g.thickness, 0, std::min(W,H)/2, 0);
+    g.frameH = cl(g.frameH, 0, H, 0);
+    g.left = cl(g.left, safe, W-safe, safe);
+    g.right = cl(g.right, safe, W-safe, W-safe);
+    g.topRow = cl(g.topRow, safe, H-safe, safe);
+    g.bottomRow = cl(g.bottomRow, safe, H-safe, H-safe);
+    for (auto& r : g.rects) {
+      r.length = cl(r.length, 0, std::max(W,H), 0);
+      r.thickness = cl(r.thickness, 0, std::min(W,H)/2, 0);
+      const double hw = (r.rotation==90||r.isFrame)? r.length/2 : r.thickness/2;
+      const double hh = r.isFrame? g.frameH/2 : (r.rotation==90? r.thickness/2 : r.length/2);
+      r.cx = (hw*2 >= W-2*safe) ? W/2 : cl(r.cx, safe+hw, W-safe-hw, W/2);
+      r.cy = (hh*2 >= H-2*safe) ? H/2 : cl(r.cy, safe+hh, H-safe-hh, H/2);
+      if (r.isFrame) { r.length=std::min(r.length,W-2*safe); g.frameH=std::min(g.frameH,H-2*safe); g.arm=r.length; }
+    }
+  }
   return g;
 }
 
@@ -123,6 +150,12 @@ inline DecoFit fitDecoration(DecorationKind kind, double canvasW,
                              double canvasH, double blockTop,
                              double totalHeight, double zhSize,
                              double textWidth, double safeMargin = -1) {
+  if (!std::isfinite(canvasW)||canvasW<=0) canvasW=1280;
+  if (!std::isfinite(canvasH)||canvasH<=0) canvasH=720;
+  if (!std::isfinite(blockTop)) blockTop=0;
+  if (!std::isfinite(totalHeight)||totalHeight<0) totalHeight=0;
+  if (!std::isfinite(zhSize)||zhSize<=0) zhSize=84;
+  if (!std::isfinite(textWidth)||textWidth<0) textWidth=0;
   const double s = canvasH / kCanvasBaseH;
   const double safe = safeMargin >= 0 ? safeMargin : 12 * s;
   DecoFit f;
@@ -179,6 +212,9 @@ inline DecoFit fitDecorationCentered(DecorationKind kind, double canvasW,
 // 导出 fitLineSize 用此宽缩字号，保证文字不溢出括号。
 inline double decorationTextBoxWidth(DecorationKind kind, double canvasW,
                                      double canvasH, double zhSize) {
+  if (!std::isfinite(canvasW)||canvasW<=0) canvasW=1280;
+  if (!std::isfinite(canvasH)||canvasH<=0) canvasH=720;
+  if (!std::isfinite(zhSize)||zhSize<=0) zhSize=84;
   const double s = canvasH / kCanvasBaseH;
   if (kind != DecorationKind::Corners && kind != DecorationKind::VerticalLine)
     return canvasW - 140 * s;

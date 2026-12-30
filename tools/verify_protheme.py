@@ -48,12 +48,12 @@ d = template_pb2.Template.Document()
 d.ParseFromString(data)
 assert d.SerializeToString() == data, "parse->serialize 不一致"
 info = d.application_info
-assert info.platform == 1 and info.application == 1, info
+assert info.platform == 2 and info.application == 1, info
 assert (info.platform_version.major_version,
-        info.platform_version.minor_version) == (12, 3), info
+        info.platform_version.minor_version) == (10, 0), info
 assert (info.application_version.major_version,
         info.application_version.minor_version,
-        info.application_version.build) == (7, 11, "111816149"), info
+        info.application_version.build) == (21, 4, "352584193"), info
 assert [s.name for s in d.slides] == SLIDE_NAMES, [s.name for s in d.slides]
 
 

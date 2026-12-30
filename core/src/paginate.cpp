@@ -1,4 +1,5 @@
 #include "lyriccore/paginate.hpp"
+#include <cmath>
 #include "lyriccore/layout_const.hpp"
 #include "lyriccore/utf8.hpp"
 #include <algorithm>
@@ -94,7 +95,9 @@ double maxCharSizeScale(
     const std::vector<std::optional<CharFormat>>& charFormats) {
   double m = 1.0;
   for (const auto& f : charFormats)
-    if (f && f->sizeScale && *f->sizeScale > m) m = *f->sizeScale;
+    if (f && f->sizeScale && std::isfinite(*f->sizeScale) &&
+        *f->sizeScale > m)
+      m = std::min(*f->sizeScale, 3.0);  // 逐字倍率钳制防卡死/溢出
   return m;
 }
 double maxCharSizeScale(const Page& page) {
@@ -106,7 +109,22 @@ double maxCharSizeScale(const Page& page) {
 BlockMetrics fitBlock(double canvasH, int lineCount, double baseZhSize,
                       bool withPinyin, bool withEnglish, double minZhSize,
                       double basePinSize, double baseEnSize,
-                      double maxCharScale) {
+                      double maxCharScale, double marginTop720,
+                      double marginBottom720, double paraSpacing720) {
+  // 异常钳制（beta.8）：NaN/inf/极大字号曾让逐 2 递减循环卡死。
+  auto cl = [](double v, double lo, double hi, double d) {
+    return std::isfinite(v) ? std::clamp(v, lo, hi) : d;
+  };
+  canvasH = cl(canvasH, 240, 16384, 720);
+  lineCount = std::clamp(lineCount, 0, 200);
+  baseZhSize = cl(baseZhSize, 1, 2000, 84);
+  minZhSize = cl(minZhSize, 1, 500, 26);
+  basePinSize = cl(basePinSize, 0, 2000, 0);
+  baseEnSize = cl(baseEnSize, 0, 2000, 0);
+  maxCharScale = cl(maxCharScale, 1.0, 3.0, 1.0);
+  marginTop720 = cl(marginTop720, -400, 400, 0);
+  marginBottom720 = cl(marginBottom720, -400, 400, 0);
+  paraSpacing720 = cl(paraSpacing720, -100, 400, 0);
   // 数值对齐 2026-12-15 对照版（PRO_EXPORT_GAPS.md §4.2）：zh=84 时
   // 拼音 34 / 英文 42；框高中文 1.16、拼音 1.32、英文 1.38（留足
   // 下行部）；层间拼音→中文 +2、中文→英文 +4、行间隙 26。
@@ -123,6 +141,11 @@ BlockMetrics fitBlock(double canvasH, int lineCount, double baseZhSize,
   double zh = baseZhSize;
   auto limitFor = [&](double z) {
     double limit = canvasH * 0.92;
+    // 边距进 fitBlock（beta.8 路径2）：上下边距占可用高，大边距时
+    // 整块须再缩，不再只靠调用方偏移后溢出。
+    const double margins = (std::max(0.0, marginTop720) +
+                            std::max(0.0, marginBottom720)) * s;
+    if (margins > 0) limit = std::min(limit, canvasH - margins);
     if (effScale > 1.0) {
       const double k = std::clamp(z / (kBaseZhSizeAt720 * s), 0.4, 2.5);
       limit = std::min(limit, canvasH - 2.0 * (30.0 * s * k + 12.0 * s));
@@ -141,7 +164,10 @@ BlockMetrics fitBlock(double canvasH, int lineCount, double baseZhSize,
     const double zhBox = z * kZhBoxRatio * effScale;
     double block = (withPinyin ? pin * kPinBoxRatio + gapPin : 0.0) + zhBox +
                    (withEnglish ? gapEn + en * kEnBoxRatio : 0.0);
-    double total = block * lineCount + lineGap * std::max(0, lineCount - 1);
+    // 段距进 fitBlock（beta.8）：total 含 paraSpacing，调用方不再另加。
+    double total = block * lineCount +
+                   (lineGap + paraSpacing720 * s) *
+                       std::max(0, lineCount - 1);
     // 放大时另预留装饰上下间距（四角 gapV=30s*k，k 同 decoration.hpp
     // 钳制口径）+ 安全边距 12s，装饰包住整块且不出画布；未放大时
     // 保持原 0.92 口径逐值不变。
@@ -151,7 +177,25 @@ BlockMetrics fitBlock(double canvasH, int lineCount, double baseZhSize,
     return m;
   };
   BlockMetrics m = compute(zh);
-  while (!m.fitsCanvas && zh > minZhSize) { zh -= 2; m = compute(zh); }
+  // 解析缩放（beta.8）：极大 baseZh 不再逐 2 递减海量次卡死；
+  // 先按比例跳到限内附近，再小步微调保持既有字号口径。
+  if (!m.fitsCanvas && m.totalHeight > 0) {
+    const double lim = limitFor(zh);
+    if (lim > 0 && lim < m.totalHeight) {
+      // total 中段距部分不随 zh 缩，解析解：blockPart 缩放
+      const double fixed = paraSpacing720 * s * std::max(0, lineCount - 1);
+      const double scalable = m.totalHeight - fixed;
+      if (scalable > 0 && lim > fixed) {
+        zh = std::max(zh * (lim - fixed) / scalable, 0.5);
+        m = compute(zh);
+      }
+    }
+  }
+  for (int guard = 0; !m.fitsCanvas && zh > minZhSize && guard < 64;
+       ++guard) {
+    zh = std::max(minZhSize, zh - 2);
+    m = compute(zh);
+  }
   // 任务A 保入画布：到常规下限仍放不下（行数过多/逐字放大等）时
   // 继续等比缩（整块各层同比例，紧贴不重叠），直至入画布；
   // 不溢出/不裁优先于 minZhSize 下限。解析缩放兜底保证收敛。
@@ -168,7 +212,10 @@ BlockMetrics fitBlock(double canvasH, int lineCount, double baseZhSize,
 std::vector<TextFitIssue> assessTextFit(const std::vector<Page>& pages,
                                         double canvasW, double canvasH,
                                         double baseZhSizeAt720,
-                                        bool withPinyin, bool withEnglish) {
+                                        bool withPinyin, bool withEnglish,
+                                        double marginTop720,
+                                        double marginBottom720,
+                                        double paraSpacing720) {
   std::vector<TextFitIssue> issues;
   if (canvasW <= 0 || canvasH <= 0 || baseZhSizeAt720 <= 0) return issues;
   const double s = canvasH / kCanvasBaseH;
@@ -200,9 +247,11 @@ std::vector<TextFitIssue> assessTextFit(const std::vector<Page>& pages,
                    withPinyin, en, 26.0,
                    kTitlePinSizeAt720 * s * baseZhSizeAt720 / 84.0,
                    kTitleEnSizeAt720 * s * baseZhSizeAt720 / 84.0,
-                   maxCharSizeScale(page))
+                   maxCharSizeScale(page), marginTop720, marginBottom720,
+                   paraSpacing720)
         : fitBlock(canvasH, n, baseZhSizeAt720 * s, withPinyin, en, 26.0,
-                   0.0, 0.0, maxCharSizeScale(page));
+                   0.0, 0.0, maxCharSizeScale(page), marginTop720,
+                   marginBottom720, paraSpacing720);
     double zh = m.zhSize;
     // 长行宽 shrink（原文/英文译文都算，取最宽）
     double textW = 0;

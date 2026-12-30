@@ -23,6 +23,7 @@
 #include <algorithm>
 #include <QFileDialog>
 #include "preview_canvas.hpp"
+#include "color_palette.hpp"
 
 QWidget* MainWindow::buildPreviewPage(QWidget* stack) {
 // 分页预览页（0.2.0 所见即所得）：左页列表（双击放大弹层），右主预览
@@ -69,7 +70,19 @@ rightCol->addWidget(previewFit_);
     e->setObjectName(QLatin1String(name));
     auto* l = new QLabel(label, body);
     l->setObjectName(QLatin1String(name) + QStringLiteral("Label"));
-    form->addRow(l, e);
+    const QString n = QLatin1String(name);
+    if (n.contains(QStringLiteral("Color")) ||
+        n.contains(QStringLiteral("GradientFrom")) ||
+        n.contains(QStringLiteral("GradientTo"))) {
+      auto* row = new QHBoxLayout();
+      row->addWidget(e);
+      row->addWidget(colorpalette::makeForHex(
+          body, n + QStringLiteral("Palette"), e,
+          uiTr(QStringLiteral("qt.paletteCustom"))));
+      form->addRow(l, row);
+    } else {
+      form->addRow(l, e);
+    }
     return e;
   };
   auto mkSpin = [&](const char* name, const QString& label, double lo,
@@ -252,7 +265,8 @@ QString MainWindow::textFitWarning() const {
   const auto issues = lyriccore::assessTextFit(
       pages_, canvas_.width, canvas_.height, zhBaseSize_,
       pinyinCheck_ && pinyinCheck_->isChecked(),
-      !englishCheck_ || englishCheck_->isChecked());
+      !englishCheck_ || englishCheck_->isChecked(), adv_.marginT,
+      adv_.marginB, adv_.paraSpacing);
   QString warn;
   if (!issues.empty()) {
     const auto& worst = *std::min_element(
@@ -445,10 +459,12 @@ auto m = page.isTitlePage
           pinyinCheck_->isChecked(), en, 26.0,
           lyriccore::kTitlePinSizeAt720 * s * zhBaseSize_ / 84.0,
           lyriccore::kTitleEnSizeAt720 * s * zhBaseSize_ / 84.0,
-          lyriccore::maxCharSizeScale(page))
+          lyriccore::maxCharSizeScale(page), adv_.marginT, adv_.marginB,
+          adv_.paraSpacing)
     : lyriccore::fitBlock(canvasH, nLines, zhBaseSize_ * s,
           pinyinCheck_->isChecked(), en, 26.0, 0.0, 0.0,
-          lyriccore::maxCharSizeScale(page));
+          lyriccore::maxCharSizeScale(page), adv_.marginT, adv_.marginB,
+          adv_.paraSpacing);
 double textW = 0;
 for (size_t i = 0; i < page.lines.size(); ++i) {
   double w = 0;
@@ -531,10 +547,12 @@ void MainWindow::fillSongBasisPreviewOpt(
               withPin, withEn, 26.0,
               lyriccore::kTitlePinSizeAt720 * s * zhBaseSize_ / 84.0,
               lyriccore::kTitleEnSizeAt720 * s * zhBaseSize_ / 84.0,
-              lyriccore::maxCharSizeScale(pg))
+              lyriccore::maxCharSizeScale(pg), adv_.marginT, adv_.marginB,
+              adv_.paraSpacing)
         : lyriccore::fitBlock(canvas_.height, nn, zhBaseSize_ * s,
               withPin, withEn, 26.0, 0.0, 0.0,
-              lyriccore::maxCharSizeScale(pg));
+              lyriccore::maxCharSizeScale(pg), adv_.marginT, adv_.marginB,
+              adv_.paraSpacing);
     songBlockH = std::max(songBlockH, mm.totalHeight);
     for (size_t i = 0; i < pg.lines.size(); ++i) {
       double w = 0;

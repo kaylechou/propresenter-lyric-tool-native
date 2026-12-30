@@ -1882,6 +1882,7 @@ SearchEngineResult SearchClient::queryEngine(
     result.routeUsed = route;
     result.statusCode = resp.statusCode;
     result.restricted = resp.restricted || resp.statusCode == 429;
+    result.error = resp.error;  // 200 验证码页 error 须保留（beta.8 P0）
     // 相关性过滤（1.1.1）：按原查询判（变体引号/简繁不影响判定），
     // 垃圾全过滤时不硬留；已有正文候选保留。
     int filtered = 0;
@@ -1941,6 +1942,7 @@ SearchEngineResult SearchClient::queryEngine(
             result.routeUsed = SearchRoute::Fallback;
             result.statusCode = fb.statusCode;
             result.restricted = fb.restricted || fb.statusCode == 429;
+            result.error = fb.error;
             result.failureKind = result.restricted ? "restricted" : "ok";
             result.filteredCandidates += filtered;
             result.candidates = std::move(fbCandidates);

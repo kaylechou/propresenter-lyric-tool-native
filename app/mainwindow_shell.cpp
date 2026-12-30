@@ -873,6 +873,9 @@ void MainWindow::fillNextLinePreviewOpt(int pageIdx,
     opt.nextLineColor = QString::fromUtf8(v->stringValue);
   if (auto* v = adv_.extra.find("tqQtNextLinePos"); v && v->isString())
     opt.nextLinePos = QString::fromUtf8(v->stringValue);
+  if (auto* v = adv_.extra.find("tqQtNextLineStrokeFollow");
+      v && v->isBool())
+    opt.nextLineStrokeFollow = v->boolValue;
   // 段末三档与导出共用 core 解析（beta.7）：auto/none/custom。
   std::map<std::string, std::string> custom, mode;
   if (auto* v = adv_.extra.find("tqQtNextLineCustom");

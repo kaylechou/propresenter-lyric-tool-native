@@ -1,5 +1,20 @@
 # CHANGELOG
 
+## 1.2.0-beta.8（2026-12-30，验收版 pre-release；色板/字号/歌名字体可选+审计P0/P1+异常净化+21.4.2对齐）
+- [app/所有颜色色板可选] 字体页文字色、段落页逐字/逐句/歌名/歌手共用色与下一句色（新增 hex 框）、预览逐字编辑色/描边色/阴影色/渐变两端色、高级设置描边/阴影/渐变/歌名/形状填充与描边色统一预设色板下拉（24 色）+自定义取色+hex 保留三路同步（app/color_palette.hpp 共享）；段落标签逐类色沿用 beta.7 色板，高级多行标签色文本表保留逐段精确覆盖。
+- [app/字体大小下拉+滑杆] 字体页字号新增预设下拉（36/48/60/72/84/92/100/110/120/140/160/180/200）+水平滑杆（20–200），与数值框经 setZhBaseSize 三者同步；非预设自定义值首项保留不跳档。
+- [app/歌名字体下拉] 高级设置歌名字体改下拉：首项跟随歌词字体，其余全部系统字体每项自身字体预览附样字、常显拖动条（app/font_combo.hpp 共享）；旧 key 不在列表时占位保留原值。
+- [P0/Google验证码] core SearchClient accept()/fallback 未复制 resp.error，app 靠中文子串判定恒假致 200 验证码页不弹窗；core 复制 error，app 按 restricted/failureKind 判定。
+- [P0/段末自定义框] lambda 按值捕获未赋值指针致自定义输入框恒禁用；改切换时按 objectName 即时启用/禁用。
+- [P0/预览入口溢出] 模块就近入口单行改网格（每行最多 7 个），预览页 14 入口两行；就近按钮 enabled 随菜单动作同步。
+- [P1] 长操作弹窗 WA_ShowWithoutActivating 不抢焦点且不再 raise；高级保存后字体页/下一句/快捷键下拉回同步；分组快捷键重复字母五语警告明示改派口径；下一句描边跟随开关（默认跟随主描边，关保留旧固定细描边，预览/.pro/.pptx 一致）；PDF 质量门收紧（乱码>=8且>=10%/>=4且>=25%/>=20且>=5% 转 OCR）；字体下拉 60 秒重枚举保留当前字体。
+- [app/高级分组+滚动对象] 高级设置加分组标题（字体效果/段落与边距/歌名页/形状与下一句/段落标签/转场与滚动/CCLI/编排与时间线）；滚动可选对象歌词/歌名/下一句/段落标签/自定义提示，速度/方向/重复/重复距离/左右淡化/屏外开始可选，自定义提示文本可填（.pro SectionLabel/CustomNotice 元素）。
+- [core/异常净化F1-F4] 新增共享净化层 export_sanitize.hpp，.pro/.pptx/.proTheme/.txt 共用：非法 UTF-8/NUL/控制字、逐字 NaN/inf/超界、zhSizeScale 钳 0.3–3 防卡死（fitLineSize/fitWidth 解析缩放）、CCLI/alignment/lineHeight/shape 非法值钳制、画布宽高比钳 0.25–4、装饰最终钳制入画布、fontName 去空格；边距/段距进 fitBlock 整块计算（预览/.pro/.pptx 同口径）。
+- [core/21.4.2对齐] ApplicationInfo 改 Windows 10 build 19041 + ProPresenter 21.4.2 build 352584193（.pro/.proTheme 一致，弃 7.11）；文本空壳字段补齐（text_list/underline/strikethrough/margins/transformDelimiter/chord_pro/text_line_mask）；显式写描边宽 0/bold 0。不考虑 7.16。
+- [测试] 新增 beta8_tests 真测试（Google restricted 传递、坏 song 四导出净化计时、描边跟随字节差、fitBlock 边距段距、装饰钳制）；❓注册 416->447；ctest 42 套件。
+- [版本] LYRICTOOL_DISPLAY_VERSION 1.2.0-beta.8，产物 ProPagesTool-1.2.0-beta.8-*，pre-release。
+- [未验] Win/Mac 真机（色板/字号滑杆/歌名字体下拉/高级分组/滚动对象/Google 验证码弹窗/预览布局/弹窗焦点）、ProPresenter/PowerPoint 渲染与 ApplicationInfo/空壳真机接受度、真实网络/云 OCR、ja/ko 母语。
+
 ## 1.2.0-beta.7（2026-12-29，验收版 pre-release；标签差异化+防裁切+PDF/Google/下拉修复）
 - [app/段落标签差异化] 主歌/预副歌/副歌/后副歌/桥段/前奏/间奏/尾声/说唱/独唱/其他每类不同背景色（core 单表类色为默认，主歌二/三渐深），段落页逐类可改：预设色板下拉点选+自定义取色+色值框；文字色对比不足自动黑/白保可读。预览色块/预览列表/详情、.pro 分组色、.pptx 页角标签共用同一解析（resolveSectionLabelColor），逐段 labelColors 仍最高优先。旧单一标签背景色迁移为「其他」（未知段落）回退，旧设置原样载入不丢色；类色覆盖持久化 tqQtLabelClassColors。
 - [app/分组快捷键下拉] 每类快捷键改下拉可选（默认/无/A–Z），按类存键（verse/chorus/…/other），段落名中英都命中；高级设置文本表仍可改逐段名键。core 支持 none 明确无键。

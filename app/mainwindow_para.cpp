@@ -24,6 +24,8 @@
 #include <QSpinBox>
 #include <QVBoxLayout>
 #include <algorithm>
+#include "color_palette.hpp"
+#include <QMap>
 
 namespace {
 // 标签预览色块：按输出语言本地化段落名 + 背景/文字色实时呈现，
@@ -189,6 +191,9 @@ connect(afBtn, &QPushButton::clicked, this, [this, cfStart, cfEnd, cfColor]{
   mkLab("charFormatStartLabel", QStringLiteral("起字"), cfStart);
   mkLab("charFormatEndLabel", QStringLiteral("止字"), cfEnd);
   mkLab("charFormatColorLabel", QStringLiteral("颜色"), cfColor);
+  cfRow->addWidget(colorpalette::makeForHex(
+      page, QStringLiteral("charFormatColorPalette"), cfColor,
+      uiTr(QStringLiteral("qt.paletteCustom"))));
 }
 cfRow->addWidget(cfBtn); cfRow->addWidget(lfBtn);
 cfRow->addWidget(tfBtn); cfRow->addWidget(afBtn);
@@ -556,6 +561,59 @@ auto refreshChip = [this, chip] {
       ++hi;
     }
     labelLayout->addLayout(hkGrid);
+    // 快捷键冲突明示（beta.8 P1）：重复字母点名类别，说明导出改派
+    auto* hkConflict = new QLabel(page);
+    hkConflict->setObjectName(QStringLiteral("labelHotKeyConflict"));
+    hkConflict->setWordWrap(true);
+    hkConflict->setStyleSheet(QStringLiteral("color:#e65100;font-weight:bold"));
+    labelLayout->addWidget(hkConflict);
+    auto refreshHkConflict = [this, hkConflict] {
+      static const struct { const char* id; const char* key; const char* def; }
+          kCls[] = {{"verse","qt.labelClassVerse","A"},
+                    {"prechorus","qt.labelClassPrechorus","P"},
+                    {"chorus","qt.labelClassChorus","C"},
+                    {"postchorus","qt.labelClassPostchorus","T"},
+                    {"bridge","qt.labelClassBridge","B"},
+                    {"intro","qt.labelClassIntro","I"},
+                    {"interlude","qt.labelClassInterlude","N"},
+                    {"outro","qt.labelClassOutro","O"},
+                    {"rap","qt.labelClassRap","R"},
+                    {"solo","qt.labelClassSolo","L"},
+                    {"other","qt.labelBgLabel",""}};
+      QMap<QString, QStringList> byKey;
+      for (const auto& c : kCls) {
+        QString key = QString::fromUtf8(c.def);
+        if (auto* v = adv_.labelHotKeys.find(c.id); v && v->isString()) {
+          const QString s = QString::fromUtf8(v->stringValue).toUpper();
+          key = (s == QStringLiteral("NONE") || s == QStringLiteral("-"))
+                    ? QString() : s.left(1);
+        }
+        if (!key.isEmpty())
+          byKey[key] << uiTr(QLatin1String(c.key));
+      }
+      QStringList parts;
+      for (auto it = byKey.begin(); it != byKey.end(); ++it)
+        if (it.value().size() > 1)
+          parts << uiTr(QStringLiteral("qt.hotKeyConflictItem"))
+                       .arg(it.key(), it.value().join(QStringLiteral("/")));
+      hkConflict->setText(
+          parts.isEmpty()
+              ? QString()
+              : uiTr(QStringLiteral("qt.hotKeyConflict"))
+                    .arg(parts.join(QStringLiteral("；"))));
+      hkConflict->setVisible(!parts.isEmpty());
+    };
+    // 任一下拉变化后刷新（连接在下方统一补挂）
+    for (const char* obj : {"labelClassVerseHotKey","labelClassPrechorusHotKey",
+                            "labelClassChorusHotKey","labelClassPostchorusHotKey",
+                            "labelClassBridgeHotKey","labelClassIntroHotKey",
+                            "labelClassInterludeHotKey","labelClassOutroHotKey",
+                            "labelClassRapHotKey","labelClassSoloHotKey",
+                            "labelBgHotKey"})
+      if (auto* combo = page->findChild<QComboBox*>(QLatin1String(obj)))
+        connect(combo, &QComboBox::currentIndexChanged, hkConflict,
+                [refreshHkConflict](int) { refreshHkConflict(); });
+    refreshHkConflict();
   }
   auto* chipRow = new QHBoxLayout();
   auto* chipLabel = new QLabel(QStringLiteral("标签预览"), page);
@@ -602,7 +660,7 @@ QComboBox* nxModePtr = nullptr;
   nxMode->addItem(QStringLiteral("自定义文本"), QStringLiteral("custom"));
   nxMode->setMaximumWidth(190);
   connect(nxMode, &QComboBox::currentIndexChanged, this,
-          [this, nxMode, nxEditPtr](int i) {
+          [this, nxMode](int i) {
             const int row = sectionList_ ? sectionList_->currentRow() : -1;
             if (row < 0 || row >= (int)song_.sections.size()) return;
             auto* obj = adv_.extra.find("tqQtNextLineMode");
@@ -614,10 +672,12 @@ QComboBox* nxModePtr = nullptr;
             obj->set(song_.sections[(size_t)row].name,
                      lyriccore::JsonValue(
                          nxMode->itemData(i).toString().toStdString()));
-            if (nxEditPtr)
-              nxEditPtr->setEnabled(
-                  nxMode->itemData(i).toString() ==
-                  QStringLiteral("custom"));
+            // beta.8 P0：此前 lambda 按值捕获尚未赋值的 nxEditPtr
+            // (nullptr)，切自定义输入框永远禁用；改按名查找。
+            if (auto* edit = findChild<QLineEdit*>(
+                    QStringLiteral("nextLineEdit")))
+              edit->setEnabled(nxMode->itemData(i).toString() ==
+                               QStringLiteral("custom"));
             refreshPreview();
             scheduleAutoSave();
           });
@@ -685,10 +745,54 @@ QComboBox* nxModePtr = nullptr;
     adv_.extra.set("tqQtNextLineColor",
                    lyriccore::JsonValue(picked.name().toStdString()));
     nxColor->setStyleSheet(swatchStyle(picked.name()));
+    if (auto* hex = findChild<QLineEdit*>(
+            QStringLiteral("nextLineColorHexEdit"))) {
+      QSignalBlocker block(hex);
+      hex->setText(picked.name());
+    }
+    if (auto* pal = findChild<QComboBox*>(
+            QStringLiteral("nextLineColorPalette")))
+      colorpalette::sync(pal, picked.name());
     refreshPreview();
     scheduleAutoSave();
   });
   nxRow->addWidget(nxColor);
+  auto* nxColorHex = new QLineEdit(page);
+  nxColorHex->setObjectName("nextLineColorHexEdit");
+  nxColorHex->setText(cur);
+  nxColorHex->setMaximumWidth(92);
+  nxColorHex->setPlaceholderText(QStringLiteral("#rrggbb"));
+  connect(nxColorHex, &QLineEdit::textChanged, this,
+          [this, nxColor, nxColorHex](const QString& t) {
+            const QColor c(t.trimmed());
+            nxColorHex->setStyleSheet(
+                c.isValid() ? QString()
+                            : QStringLiteral("border:1px solid #c0392b;"
+                                             "border-radius:4px"));
+            if (!c.isValid()) return;
+            adv_.extra.set("tqQtNextLineColor",
+                           lyriccore::JsonValue(c.name().toStdString()));
+            nxColor->setStyleSheet(swatchStyle(c.name()));
+            refreshPreview();
+            scheduleAutoSave();
+          });
+  nxRow->addWidget(nxColorHex);
+  nxRow->addWidget(colorpalette::makeForHex(
+      page, QStringLiteral("nextLineColorPalette"), nxColorHex,
+      uiTr(QStringLiteral("qt.paletteCustom"))));
+  auto* nxStrokeFollow = new QCheckBox(
+      uiTr(QStringLiteral("qt.nextLineStrokeFollow")), page);
+  nxStrokeFollow->setObjectName("nextLineStrokeFollowCheck");
+  nxStrokeFollow->setChecked(true);
+  if (auto* v = adv_.extra.find("tqQtNextLineStrokeFollow");
+      v && v->isBool())
+    nxStrokeFollow->setChecked(v->boolValue);
+  connect(nxStrokeFollow, &QCheckBox::toggled, this, [this](bool on) {
+    adv_.extra.set("tqQtNextLineStrokeFollow", lyriccore::JsonValue(on));
+    refreshPreview();
+    scheduleAutoSave();
+  });
+  nxRow->addWidget(nxStrokeFollow);
   auto* nxPosLabel = new QLabel(QStringLiteral("位置"), page);
   nxPosLabel->setObjectName("nextLinePosLabel");
   nxRow->addWidget(nxPosLabel);

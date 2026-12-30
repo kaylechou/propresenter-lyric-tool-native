@@ -43,6 +43,9 @@
 #include "lyriccore/pro_export.hpp"
 #include "lyriccore/theme.hpp"
 #include "lyriccore/library_ops.hpp"
+#include "lyriccore/font_names.hpp"
+#include "color_palette.hpp"
+#include "font_combo.hpp"
 
 namespace {
 using lyriccore::JsonValue;
@@ -76,6 +79,8 @@ void applyNextLineExtra(const lyriccore::Settings& a, Opt& opt) {
   const std::string col = extraStr(a, "tqQtNextLineColor");
   if (!col.empty()) opt.nextLineColor = rgbOf(col);
   opt.nextLinePos = extraStr(a, "tqQtNextLinePos", "bottom");
+  opt.nextLineStrokeFollow =
+      extraBool(a, "tqQtNextLineStrokeFollow", true);
   if (auto* v = a.extra.find("tqQtNextLineCustom");
       v && v->isObject())
     for (const auto& [k, val] : v->objectValue)
@@ -537,8 +542,26 @@ void MainWindow::applyAdvToProOptionsFor(
     opt.textScroller.enabled = true;
     opt.textScroller.rate = extraNum(a, "tqQtScrollerRate", 0.15);
     opt.textScroller.repeat = extraBool(a, "tqQtScrollerRepeat", true);
+    opt.textScroller.repeatDistance =
+        extraNum(a, "tqQtScrollerRepeatDistance", 0.06172839506172839);
     opt.textScroller.fadeLeft = extraNum(a, "tqQtScrollerFade", 0.087);
-    opt.textScroller.fadeRight = opt.textScroller.fadeLeft;
+    opt.textScroller.fadeRight =
+        extraNum(a, "tqQtScrollerFadeRight", opt.textScroller.fadeLeft);
+    const int dir = (int)extraNum(a, "tqQtScrollerDirection", 0);
+    opt.textScroller.direction =
+        dir == 1 ? lyriccore::ScrollDirection::Right
+        : dir == 2 ? lyriccore::ScrollDirection::Up
+        : dir == 3 ? lyriccore::ScrollDirection::Down
+                   : lyriccore::ScrollDirection::Left;
+    opt.textScroller.startsOffScreen =
+        extraBool(a, "tqQtScrollerStartsOff", false);
+    opt.textScroller.onLyrics = extraBool(a, "tqQtScrollerOnLyrics", true);
+    opt.textScroller.onTitle = extraBool(a, "tqQtScrollerOnTitle", true);
+    opt.textScroller.onNextLine =
+        extraBool(a, "tqQtScrollerOnNextLine", false);
+    opt.textScroller.onLabel = extraBool(a, "tqQtScrollerOnLabel", false);
+    opt.textScroller.onCustom = extraBool(a, "tqQtScrollerOnCustom", false);
+    opt.customNoticeText = extraStr(a, "tqQtCustomNoticeText");
   }
   opt.ccli.author = extraStr(a, "tqQtCcliAuthor");
   opt.ccli.artist = extraStr(a, "tqQtCcliArtist");
@@ -785,6 +808,65 @@ void MainWindow::applyAdvToPptxOptionsFor(
 }
 
 void MainWindow::applyAdvancedToExports() {
+  // 高级回同步（beta.8 P1）：保存后字体页/段落页控件跟随新值，
+  // 不再 stale（fx 开关/下一句/快捷键冲突/下一句颜色等）。
+  refreshFontPreview();
+  if (auto* c = findChild<QCheckBox*>(QStringLiteral("nextLineCheck"))) {
+    QSignalBlocker block(c);
+    c->setChecked(extraBool(adv_, "tqQtNextLine", false));
+  }
+  if (auto* c = findChild<QCheckBox*>(
+          QStringLiteral("nextLineStrokeFollowCheck"))) {
+    QSignalBlocker block(c);
+    c->setChecked(extraBool(adv_, "tqQtNextLineStrokeFollow", true));
+  }
+  {
+    QString cur = QStringLiteral("#bbbbbb");
+    if (auto* v = adv_.extra.find("tqQtNextLineColor");
+        v && v->isString() && !v->stringValue.empty())
+      cur = QString::fromUtf8(v->stringValue);
+    if (auto* hex = findChild<QLineEdit*>(
+            QStringLiteral("nextLineColorHexEdit"))) {
+      QSignalBlocker block(hex);
+      hex->setText(cur);
+    }
+    if (auto* pal = findChild<QComboBox*>(
+            QStringLiteral("nextLineColorPalette")))
+      colorpalette::sync(pal, cur);
+    if (auto* sw = findChild<QPushButton*>(
+            QStringLiteral("nextLineColorSwatch")))
+      sw->setStyleSheet(
+          QStringLiteral("background:%1;border:1px solid #888;"
+                         "border-radius:6px;min-width:36px;max-width:36px;"
+                         "min-height:28px;max-height:28px")
+              .arg(QColor(cur).isValid() ? QColor(cur).name()
+                                         : QStringLiteral("#bbbbbb")));
+  }
+  // 分组快捷键下拉逐类回同步 + 冲突提示刷新（触发 changed）
+  static const struct { const char* id; const char* obj; } kHk[] = {
+      {"verse","labelClassVerseHotKey"},
+      {"prechorus","labelClassPrechorusHotKey"},
+      {"chorus","labelClassChorusHotKey"},
+      {"postchorus","labelClassPostchorusHotKey"},
+      {"bridge","labelClassBridgeHotKey"},
+      {"intro","labelClassIntroHotKey"},
+      {"interlude","labelClassInterludeHotKey"},
+      {"outro","labelClassOutroHotKey"},
+      {"rap","labelClassRapHotKey"},
+      {"solo","labelClassSoloHotKey"},
+      {"other","labelBgHotKey"}};
+  for (const auto& hk : kHk) {
+    auto* combo = findChild<QComboBox*>(QLatin1String(hk.obj));
+    if (!combo) continue;
+    QString want;
+    if (auto* v = adv_.labelHotKeys.find(hk.id); v && v->isString()) {
+      want = QString::fromUtf8(v->stringValue).toUpper();
+      if (want == QStringLiteral("NONE")) want = QStringLiteral("none");
+    }
+    const int i = combo->findData(want);
+    if (i >= 0 && i != combo->currentIndex())
+      combo->setCurrentIndex(i);  // 触发冲突提示刷新
+  }
   refreshPreviewCanvas();
   scheduleAutoSave();
 }
@@ -825,6 +907,24 @@ QDialog* MainWindow::createAdvancedSettingsDialog() {
     c->addItems(items); c->setCurrentIndex(qBound(0, cur, (int)items.size() - 1));
     return c;
   };
+  // 分组整理（beta.8 用户定）：分组标题行 + 颜色行（hex+色板）
+  auto groupHead = [&](const char* name, const QString& text) {
+    auto* l = new QLabel(text, body);
+    l->setObjectName(QLatin1String(name));
+    l->setStyleSheet(QStringLiteral(
+        "font-weight:bold;font-size:15px;margin-top:10px"));
+    form->addRow(l);
+    return l;
+  };
+  auto colorRow = [&](QLineEdit* hex, const char* paletteName) {
+    auto* row = new QHBoxLayout();
+    row->addWidget(hex);
+    row->addWidget(colorpalette::makeForHex(
+        body, QLatin1String(paletteName), hex,
+        uiTr(QStringLiteral("qt.paletteCustom"))));
+    return row;
+  };
+  groupHead("advGroupFx", uiTr(QStringLiteral("qt.advGroupFx")));
   // 描边/阴影/渐变
   auto* strokeOn = chk("advStrokeOn", uiTr(QStringLiteral("qt.advStrokeOn")), a.strokeOn);
   auto* strokeW = dbl("advStrokeW", a.strokeWidth, 0, 40, 0.5);
@@ -840,15 +940,18 @@ QDialog* MainWindow::createAdvancedSettingsDialog() {
   auto* gradTo = edit("advGradTo", a.textGradTo);
   auto* gradAngle = dbl("advGradAngle", a.textGradAngle, 0, 360, 5);
   form->addRow(strokeOn, strokeW);
-  form->addRow(uiTr(QStringLiteral("qt.advStrokeColor")), strokeColor);
+  form->addRow(uiTr(QStringLiteral("qt.advStrokeColor")),
+               colorRow(strokeColor, "advStrokeColorPalette"));
   form->addRow(shadowOn, shadowAngle);
   form->addRow(uiTr(QStringLiteral("qt.advShadowOffset")), shadowOffset);
   form->addRow(QString(), shadowRadius);
   form->addRow(uiTr(QStringLiteral("qt.advShadowOpacity")), shadowOpacity);
-  form->addRow(QString(), shadowColor);
+  form->addRow(QString(), colorRow(shadowColor, "advShadowColorPalette"));
   form->addRow(gradOn, gradAngle);
-  form->addRow(uiTr(QStringLiteral("qt.advGradColors")), gradFrom);
-  form->addRow(QString(), gradTo);
+  form->addRow(uiTr(QStringLiteral("qt.advGradColors")),
+               colorRow(gradFrom, "advGradFromPalette"));
+  form->addRow(QString(), colorRow(gradTo, "advGradToPalette"));
+  groupHead("advGroupPara", uiTr(QStringLiteral("qt.advGroupPara")));
   // 字距/段距/边距/大小写
   auto* charSpacing = dbl("advCharSpacing", a.charSpacing, -20, 60, 0.5);
   auto* paraSpacing = dbl("advParaSpacing", a.paraSpacing, -40, 120);
@@ -867,10 +970,35 @@ QDialog* MainWindow::createAdvancedSettingsDialog() {
   form->addRow(uiTr(QStringLiteral("qt.advMarginRB")), marginR);
   form->addRow(QString(), marginB);
   form->addRow(uiTr(QStringLiteral("qt.advTransform")), transform);
+  groupHead("advGroupTitle", uiTr(QStringLiteral("qt.advGroupTitle")));
   // 歌名页单独
   auto* titleSep = chk("advTitleSeparate",
       uiTr(QStringLiteral("qt.advTitleSeparate")), extraBool(a, "tqQtTitleSeparate", false));
-  auto* titleFont = edit("advTitleFont", a.titleFontKey);
+  // 歌名字体可选下拉（beta.8）：自身字体预览+拖动条，空=跟随歌词
+  // 字体；旧 key/未装字体保留占位不静默丢。
+  auto* titleFont = new QComboBox(body);
+  titleFont->setObjectName(QStringLiteral("advTitleFont"));
+  fontcombo::setupView(titleFont, QStringLiteral("advTitleFontView"));
+  titleFont->setMinimumWidth(320);
+  {
+    const QString cur = QString::fromUtf8(a.titleFontKey);
+    titleFont->addItem(uiTr(QStringLiteral("qt.titleFontFollow")),
+                       QString());
+    for (const QString& fam : systemFontFamilies()) {
+      const QString disp = QString::fromUtf8(
+          lyriccore::fontDisplayName(fam.toUtf8().toStdString()));
+      titleFont->addItem(isRecommendedFont(fam)
+                             ? disp + QStringLiteral(" ★")
+                             : disp,
+                         fam);
+    }
+    int idx = titleFont->findData(cur);
+    if (idx < 0 && !cur.isEmpty()) {
+      titleFont->insertItem(1, cur, cur);
+      idx = 1;
+    }
+    titleFont->setCurrentIndex(idx >= 0 ? idx : 0);
+  }
   auto* titleColor = edit("advTitleColor", a.titleColor);
   auto* titleScale = dbl("advTitleScale",
       extraNum(a, "tqQtTitleSizeScale", 1.0), 0.4, 2.5, 0.05);
@@ -878,8 +1006,9 @@ QDialog* MainWindow::createAdvancedSettingsDialog() {
   auto* titleItalic = chk("advTitleItalic", uiTr(QStringLiteral("qt.advTitleItalic")), a.titleItalic);
   form->addRow(titleSep, titleScale);
   form->addRow(uiTr(QStringLiteral("qt.advTitleFontColor")), titleFont);
-  form->addRow(QString(), titleColor);
+  form->addRow(QString(), colorRow(titleColor, "advTitleColorPalette"));
   form->addRow(titleBold, titleItalic);
+  groupHead("advGroupShape", uiTr(QStringLiteral("qt.advGroupShape")));
   // 形状/逐行/下一句
   const QStringList shapeKinds = {"none","rect","round","ellipse","triangle",
       "rtriangle","diamond","star","polygon","arrow"};
@@ -909,14 +1038,17 @@ QDialog* MainWindow::createAdvancedSettingsDialog() {
   auto* nextLine = chk("advNextLine", uiTr(QStringLiteral("qt.advNextLine")),
                        extraBool(a, "tqQtNextLine", false));
   form->addRow(uiTr(QStringLiteral("qt.advShapeKind")), shapeKind);
-  form->addRow(uiTr(QStringLiteral("qt.advShapeFill")), shapeFill);
+  form->addRow(uiTr(QStringLiteral("qt.advShapeFill")),
+               colorRow(shapeFill, "advShapeFillPalette"));
   form->addRow(QString(), shapeAlpha);
   form->addRow(shapeStrokeOn, shapeStrokeW);
-  form->addRow(uiTr(QStringLiteral("qt.advShapeStroke")), shapeStrokeColor);
+  form->addRow(uiTr(QStringLiteral("qt.advShapeStroke")),
+               colorRow(shapeStrokeColor, "advShapeStrokeColorPalette"));
   form->addRow(QString(), shapeStyle);
   form->addRow(uiTr(QStringLiteral("qt.advShapePos")), shapePos);
   form->addRow(uiTr(QStringLiteral("qt.advRevealLine")), reveal);
   form->addRow(nextLine);
+  groupHead("advGroupLabel", uiTr(QStringLiteral("qt.advGroupLabel")));
   // 段落名颜色/快捷键（每行 段落名=#rrggbb 或 段落名=A）
   auto* labelColors = new QPlainTextEdit(body);
   labelColors->setObjectName(QStringLiteral("advLabelColors"));
@@ -938,6 +1070,8 @@ QDialog* MainWindow::createAdvancedSettingsDialog() {
   }
   form->addRow(uiTr(QStringLiteral("qt.advLabelColors")), labelColors);
   form->addRow(uiTr(QStringLiteral("qt.advLabelKeys")), labelKeys);
+  groupHead("advGroupTransition",
+            uiTr(QStringLiteral("qt.advGroupTransition")));
   // 转场/媒体/滚动
   auto* transition = combo("advTransition",
       {uiTr(QStringLiteral("qt.advTransitionNone")), QStringLiteral("Door"),
@@ -955,6 +1089,56 @@ QDialog* MainWindow::createAdvancedSettingsDialog() {
   form->addRow(QString(), transitionDur);
   form->addRow(uiTr(QStringLiteral("qt.advTitleMedia")), titleMedia);
   form->addRow(scrollerOn, scrollerRate);
+  // 滚动文本可选对象/速度方向重复淡化（beta.8 用户定）
+  auto* scOnLyrics = chk("advScrollerOnLyrics",
+      uiTr(QStringLiteral("qt.scrollerOnLyrics")),
+      extraBool(a, "tqQtScrollerOnLyrics", true));
+  auto* scOnTitle = chk("advScrollerOnTitle",
+      uiTr(QStringLiteral("qt.scrollerOnTitle")),
+      extraBool(a, "tqQtScrollerOnTitle", true));
+  auto* scOnNext = chk("advScrollerOnNextLine",
+      uiTr(QStringLiteral("qt.scrollerOnNextLine")),
+      extraBool(a, "tqQtScrollerOnNextLine", false));
+  auto* scOnLabel = chk("advScrollerOnLabel",
+      uiTr(QStringLiteral("qt.scrollerOnLabel")),
+      extraBool(a, "tqQtScrollerOnLabel", false));
+  auto* scOnCustom = chk("advScrollerOnCustom",
+      uiTr(QStringLiteral("qt.scrollerOnCustom")),
+      extraBool(a, "tqQtScrollerOnCustom", false));
+  auto* scCustomText = edit("advCustomNoticeText",
+                            extraStr(a, "tqQtCustomNoticeText"));
+  auto* scDirection = combo("advScrollerDirection",
+      {uiTr(QStringLiteral("qt.scrollerDirLeft")),
+       uiTr(QStringLiteral("qt.scrollerDirRight")),
+       uiTr(QStringLiteral("qt.scrollerDirUp")),
+       uiTr(QStringLiteral("qt.scrollerDirDown"))},
+      (int)extraNum(a, "tqQtScrollerDirection", 0));
+  auto* scRepeat = chk("advScrollerRepeat",
+      uiTr(QStringLiteral("qt.scrollerRepeat")),
+      extraBool(a, "tqQtScrollerRepeat", true));
+  auto* scRepeatDist = dbl("advScrollerRepeatDistance",
+      extraNum(a, "tqQtScrollerRepeatDistance", 0.06172839506172839),
+      0, 1, 0.01);
+  auto* scFadeL = dbl("advScrollerFadeLeft",
+      extraNum(a, "tqQtScrollerFade", 0.087), 0, 0.5, 0.01);
+  auto* scFadeR = dbl("advScrollerFadeRight",
+      extraNum(a, "tqQtScrollerFadeRight",
+               extraNum(a, "tqQtScrollerFade", 0.087)), 0, 0.5, 0.01);
+  auto* scStartsOff = chk("advScrollerStartsOff",
+      uiTr(QStringLiteral("qt.scrollerStartsOff")),
+      extraBool(a, "tqQtScrollerStartsOff", false));
+  form->addRow(uiTr(QStringLiteral("qt.scrollerTargets")), scOnLyrics);
+  form->addRow(QString(), scOnTitle);
+  form->addRow(QString(), scOnNext);
+  form->addRow(QString(), scOnLabel);
+  form->addRow(QString(), scOnCustom);
+  form->addRow(uiTr(QStringLiteral("qt.customNoticeText")), scCustomText);
+  form->addRow(uiTr(QStringLiteral("qt.scrollerDirection")), scDirection);
+  form->addRow(scRepeat, scRepeatDist);
+  form->addRow(uiTr(QStringLiteral("qt.scrollerFade")), scFadeL);
+  form->addRow(QString(), scFadeR);
+  form->addRow(scStartsOff);
+  groupHead("advGroupCcli", uiTr(QStringLiteral("qt.advGroupCcli")));
   // CCLI
   auto* ccliAuthor = edit("advCcliAuthor", extraStr(a, "tqQtCcliAuthor"));
   auto* ccliArtist = edit("advCcliArtist", extraStr(a, "tqQtCcliArtist"));
@@ -968,6 +1152,8 @@ QDialog* MainWindow::createAdvancedSettingsDialog() {
   form->addRow(QString(), ccliPublisher);
   form->addRow(uiTr(QStringLiteral("qt.advCcliYear")), ccliYear);
   form->addRow(QString(), ccliNumber);
+  groupHead("advGroupArrangement",
+            uiTr(QStringLiteral("qt.advGroupArrangement")));
   // 编排/时间线（F07/F08）：开关 + 文本编辑（格式见行标签/❓）。
   auto* arrangementOn = chk("advArrangementOn",
       uiTr(QStringLiteral("qt.advArrangementOn")),
@@ -1038,7 +1224,8 @@ QDialog* MainWindow::createAdvancedSettingsDialog() {
     s.marginR = marginR->value(); s.marginB = marginB->value();
     s.textTransform = transform->currentIndex();
     s.extra.set("tqQtTitleSeparate", JsonValue(titleSep->isChecked()));
-    s.titleFontKey = titleFont->text().trimmed().toUtf8().toStdString();
+    s.titleFontKey =
+        titleFont->currentData().toString().toUtf8().toStdString();
     s.titleColor = titleColor->text().trimmed().toUtf8().toStdString();
     s.extra.set("tqQtTitleSizeScale", JsonValue(titleScale->value()));
     s.titleBold = titleBold->isChecked();
@@ -1072,6 +1259,23 @@ QDialog* MainWindow::createAdvancedSettingsDialog() {
                 JsonValue(titleMedia->text().trimmed().toUtf8().toStdString()));
     s.extra.set("tqQtScrollerOn", JsonValue(scrollerOn->isChecked()));
     s.extra.set("tqQtScrollerRate", JsonValue(scrollerRate->value()));
+    s.extra.set("tqQtScrollerOnLyrics", JsonValue(scOnLyrics->isChecked()));
+    s.extra.set("tqQtScrollerOnTitle", JsonValue(scOnTitle->isChecked()));
+    s.extra.set("tqQtScrollerOnNextLine", JsonValue(scOnNext->isChecked()));
+    s.extra.set("tqQtScrollerOnLabel", JsonValue(scOnLabel->isChecked()));
+    s.extra.set("tqQtScrollerOnCustom", JsonValue(scOnCustom->isChecked()));
+    s.extra.set("tqQtCustomNoticeText",
+                JsonValue(scCustomText->text().trimmed()
+                              .toUtf8().toStdString()));
+    s.extra.set("tqQtScrollerDirection",
+                JsonValue(scDirection->currentIndex()));
+    s.extra.set("tqQtScrollerRepeat", JsonValue(scRepeat->isChecked()));
+    s.extra.set("tqQtScrollerRepeatDistance",
+                JsonValue(scRepeatDist->value()));
+    s.extra.set("tqQtScrollerFade", JsonValue(scFadeL->value()));
+    s.extra.set("tqQtScrollerFadeRight", JsonValue(scFadeR->value()));
+    s.extra.set("tqQtScrollerStartsOff",
+                JsonValue(scStartsOff->isChecked()));
     s.extra.set("tqQtCcliAuthor",
                 JsonValue(ccliAuthor->text().trimmed().toUtf8().toStdString()));
     s.extra.set("tqQtCcliArtist",

@@ -1,11 +1,13 @@
-# 长操作/异步操作弹窗反馈排查清单（1.2.0-beta.7）
+# 长操作/异步操作弹窗反馈排查清单（1.2.0-beta.8）
 
 机制：所有长操作统一走 `beginOpProgress/updateOpProgress/endOpFrame`
 （app/mainwindow.cpp）。beta.7 起该机制同时驱动非模态弹窗
 `opFeedbackDialog`：开始即弹出显示阶段+进度条（有真实分母显百分比，
 无分母忙碌动画不编百分比）+用时+取消按钮；结束显示
 成功/失败/已取消+结果或失败原因+用时，成功 1.5 秒自动关闭，
-失败/取消保留等用户关闭。状态栏进度与弹窗同步。文案五语
+失败/取消保留等用户关闭。状态栏进度与弹窗同步。beta.8 起弹窗
+WA_ShowWithoutActivating 显示不抢输入焦点，进度/结果同步只 show 不 raise，
+取消/关闭按钮 ClickFocus。文案五语
 （qt.opFeedbackTitle/qt.opResultOk/qt.opResultFail/qt.opResultCancelled
 及各操作自身阶段文案）。
 

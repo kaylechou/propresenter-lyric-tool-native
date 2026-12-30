@@ -8,6 +8,7 @@
 #include "lyriccore/pinyin.hpp"
 #include "lyriccore/utf8.hpp"
 #include "lyriccore/extras040.hpp"
+#include "export_sanitize.hpp"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -17,7 +18,8 @@ namespace lyriccore {
 namespace {
 
 // ---------- XML helpers ----------
-std::string esc(const std::string& s) {
+std::string esc(const std::string& sIn) {
+  const std::string s = sanitizeUtf8(sIn);  // 非法UTF8/控制字先净化
   std::string o;
   for (char c : s) {
     switch (c) {
@@ -50,8 +52,8 @@ const CharFormats& formatsAt(const Page& page, size_t i) {
 }
 double charScaleAt(const CharFormats& fmts, size_t i) {
   if (i < fmts.size() && fmts[i] && fmts[i]->sizeScale &&
-      *fmts[i]->sizeScale > 0)
-    return *fmts[i]->sizeScale;
+      std::isfinite(*fmts[i]->sizeScale) && *fmts[i]->sizeScale > 0)
+    return std::clamp(*fmts[i]->sizeScale, 0.1, 3.0);
   return 1.0;
 }
 // 逐段字号倍率（ParaFormat.zhSizeScale，口径同 .pro）：歌名页不套、
@@ -59,7 +61,7 @@ double charScaleAt(const CharFormats& fmts, size_t i) {
 double paraZhScale(const Page& page) {
   if (page.isTitlePage) return 1.0;
   double v = page.format.zhSizeScale;
-  return v > 0 ? v : 1.0;
+  return std::isfinite(v) ? std::clamp(v, 0.3, 3.0) : 1.0;
 }
 // 估宽（§4.2 fit_size）：汉字 1.02em、空格 0.32em、ASCII 0.54em、其余 1.02em；
 // 逐字 sizeScale 乘入占宽（放大字整页 shrink 保证入框），无格式不变。
@@ -75,7 +77,15 @@ double estWidth(const std::string& text, double size,
 }
 double fitWidth(const std::string& text, double size, double boxW, double step,
                 double minSize, const CharFormats& fmts = {}) {
-  while (size > minSize && estWidth(text, size, fmts) > boxW) size -= step;
+  size = std::isfinite(size) ? std::clamp(size, 0.5, 2000.0) : 84;
+  if (std::isfinite(boxW) && boxW > 0 && step > 0) {
+    const double w0 = estWidth(text, size, fmts);
+    if (w0 > boxW && size > minSize) {
+      const double target = size * boxW / w0;
+      const double threshold = std::max(minSize, target);
+      size -= step * std::ceil((size - threshold) / step);
+    }
+  }
   size = std::max(size, minSize);
   // 任务A 保入画布：极长行到下限仍超框时继续等比缩到刚好入框
   // （估宽与字号线性），不溢出左右。
@@ -487,9 +497,12 @@ PageLayout layoutTitlePage(const Ctx& ctx, const Song& song, const Page& page,
     const double k = std::clamp(zh / (kBaseZhSizeAt720 * s), 0.4, 2.5);
     return std::min(limit, H - 56 * s - 2.0 * (30.0 * s * k + 12.0 * s));
   };
-  while (total() > limitFor() && zh > 26 * s) zh -= 2 * s;
-  // 任务A 保入画布：到下限仍超高继续等比缩（整块同比例）。
-  while (total() > limitFor() && zh > 1.0) zh *= 0.95;
+  for (int g = 0; total() > limitFor() && zh > 26 * s && g < 64; ++g) {
+    const double lim = limitFor(), tot = total();
+    zh = std::max(26 * s, zh * std::min(0.98, lim / tot));
+  }
+  for (int g = 0; total() > limitFor() && zh > 1.0 && g < 64; ++g)
+    zh *= 0.95;
   zh = fitWidth(title, zh, boxW, 2 * s, 26 * s, titleFmts);
   auto [z, pin, e, art] = sizes();
   if (e > 0) e = fitWidth(en, e, boxW, 2 * s, 18 * s);
@@ -557,7 +570,8 @@ PageLayout layoutLyricPage(const Ctx& ctx, const Song& song, const Page& page,
   // 逐字倍率防护（补丁 B）：与 .pro/预览同一 fitBlock 最大倍率口径。
   const double effScale = maxCharSizeScale(page);
   double zh = n > 0 ? fitBlock(H, n, ctx.opt.baseZhSizeAt720 * s * paraZhScale(page),
-                               hasPin, hasEn, 26.0, 0.0, 0.0, effScale).zhSize
+                               hasPin, hasEn, 26.0, 0.0, 0.0, effScale, ctx.opt.marginT,
+                               ctx.opt.marginB, ctx.opt.paraSpacing).zhSize
                     : ctx.opt.baseZhSizeAt720 * s;
   auto pinOf = [&] { return hasPin ? zh * 34.0 / kBaseZhSizeAt720 : 0.0; };
   auto enOf = [&] { return hasEn ? zh * 42.0 / kBaseZhSizeAt720 : 0.0; };
@@ -570,15 +584,20 @@ PageLayout layoutLyricPage(const Ctx& ctx, const Song& song, const Page& page,
     if (hasEn) per += gapAfterLyricsForZh(zh) + boxH(enOf(), kEnBoxRatio);
     return per * n + (lineGapForZh(zh) + ctx.opt.paraSpacing * s) * (n - 1);
   };
-  double limit = std::min(H * 0.92, H - 80 * s);  // 预留页角段落名
+  double limit = std::min({H * 0.92, H - 80 * s,
+      H - (std::max(0.0, ctx.opt.marginT) +
+           std::max(0.0, ctx.opt.marginB)) * s});  // 边距进限高
   auto limitFor = [&] {  // 放大时预留装饰间距+安全边距（同 fitBlock）
     if (effScale <= 1.0) return limit;
     const double k = std::clamp(zh / (kBaseZhSizeAt720 * s), 0.4, 2.5);
     return std::min(limit, H - 56 * s - 2.0 * (30.0 * s * k + 12.0 * s));
   };
-  while (total() > limitFor() && zh > 26 * s) zh -= 2 * s;
-  // 任务A 保入画布：到下限仍超高继续等比缩（整块同比例）。
-  while (total() > limitFor() && zh > 1.0) zh *= 0.95;
+  for (int g = 0; total() > limitFor() && zh > 26 * s && g < 64; ++g) {
+    const double lim = limitFor(), tot = total();
+    zh = std::max(26 * s, zh * std::min(0.98, lim / tot));
+  }
+  for (int g = 0; total() > limitFor() && zh > 1.0 && g < 64; ++g)
+    zh *= 0.95;
   double pin = pinOf(), en = enOf();
   // 单行歌词垂直居中（beta.6）：不预留 56s 偏移，整块中心=画布中心
   // （上下边距差折半，与 .pro 同口径）；多行保留原预留。
@@ -859,12 +878,56 @@ std::string nowUtc() {
 }
 }  // namespace
 
-std::vector<uint8_t> exportPptx(const Song& song, const std::vector<Page>& pagesIn,
-                                const PptxOptions& opt) {
+std::vector<uint8_t> exportPptx(const Song& songIn,
+                                const std::vector<Page>& pagesIn,
+                                const PptxOptions& optIn) {
+  Song song = songIn;
+  PptxOptions opt = optIn;
+  {
+    using namespace exportsanitize;
+    sanitizeSong(song);
+    clampCanvas(opt.canvasW, opt.canvasH);
+    opt.fontName = sanitizeUtf8(opt.fontName);
+    if (opt.fontName.empty()) opt.fontName = "Microsoft YaHei";
+    opt.color = clampRgb(opt.color);
+    opt.strokeColor = clampRgb(opt.strokeColor);
+    opt.strokeWidthPt = clampD(opt.strokeWidthPt, 0, 50, 0);
+    opt.align = clampAlign(opt.align);
+    opt.lineHeight = clampD(opt.lineHeight, 0.5, 3.0, 1.0);
+    sanitizeShadow(opt.shadow);
+    sanitizeGradient(opt.gradient);
+    sanitizeShape(opt.shape);
+    sanitizePageStyles(opt.pageStyles, false);
+    opt.baseZhSizeAt720 = clampD(opt.baseZhSizeAt720, 8, 400, 84);
+    opt.charSpacing = clampD(opt.charSpacing, -50, 200, 0);
+    opt.paraSpacing = clampD(opt.paraSpacing, -100, 400, 0);
+    opt.marginL = clampD(opt.marginL, -400, 400, 0);
+    opt.marginT = clampD(opt.marginT, -400, 400, 0);
+    opt.marginR = clampD(opt.marginR, -400, 400, 0);
+    opt.marginB = clampD(opt.marginB, -400, 400, 0);
+    opt.textTransform = clampI(opt.textTransform, 0, 3);
+    opt.titleSizeScale = clampD(opt.titleSizeScale, 0.2, 4.0, 1.0);
+    opt.nextLineSize = clampD(opt.nextLineSize, 8, 200, 36);
+    opt.nextLinePos = normalizeNextLinePos(opt.nextLinePos);
+    if (opt.nextLineColor) opt.nextLineColor = clampRgb(*opt.nextLineColor);
+    for (auto& [k, v] : opt.nextLineCustom) v = sanitizeUtf8(v);
+    for (auto& [k, v] : opt.labelClassColors) v = clampRgb(v);
+    if (opt.labelBgColor) opt.labelBgColor = clampRgb(*opt.labelBgColor);
+    if (opt.labelTextColor) opt.labelTextColor = clampRgb(*opt.labelTextColor);
+    opt.labelLang = sanitizeUtf8(opt.labelLang);
+    for (auto& row : opt.translations)
+      for (auto& v : row) v = sanitizeUtf8(v);
+    if ((int)opt.decoration < 0 || (int)opt.decoration > 4)
+      opt.decoration = DecorationKind::None;
+    if (opt.backgroundImageExt != "png" && opt.backgroundImageExt != "jpg" &&
+        opt.backgroundImageExt != "jpeg")
+      opt.backgroundImage.clear();
+  }
   // 无有效歌词页返回空，调用方报错不写文件。此前 pages 为空时自造
   // 歌名/空白页保证至少一页，空歌词也会导出成功——已取消该兜底。
   if (!hasExportableLyricPages(pagesIn)) return {};
   std::vector<Page> pages = pagesIn;
+  exportsanitize::sanitizePages(pages);
   const int nSlides = static_cast<int>(pages.size());
   const long long slideW = 12192000;  // 13.333 inch * 914400
   const long long slideH = std::llround(slideW * opt.canvasH / opt.canvasW);
@@ -876,7 +939,8 @@ std::vector<uint8_t> exportPptx(const Song& song, const std::vector<Page>& pages
                                  : opt.baseZhSizeAt720 * ctx.s * paraZhScale(pg);
     auto mm = fitBlock(opt.canvasH, (int)pg.lines.size(), zhPg,
                        opt.withPinyin, opt.withEnglish, 26.0, 0.0, 0.0,
-                       maxCharSizeScale(pg));
+                       maxCharSizeScale(pg), opt.marginT, opt.marginB,
+                       opt.paraSpacing);
     ctx.songBlockH = std::max(ctx.songBlockH, mm.totalHeight);
     for (size_t i = 0; i < pg.lines.size(); ++i)
       ctx.songTextW = std::max(ctx.songTextW,
@@ -976,7 +1040,10 @@ std::vector<uint8_t> exportPptx(const Song& song, const std::vector<Page>& pages
         nx.text = nxFit.text;
         nx.h = nxPlace.h;  // 与预览/.pro 同框高，防底部裁切
         nx.size = nxFit.fontSize; nx.bold = false;
-        nx.align = alignCode(nxPlace.align); nx.strokePt = 0.75;
+        nx.align = alignCode(nxPlace.align);
+        nx.strokePt = !opt.nextLineStrokeFollow
+            ? 0.75
+            : (pctx.opt.strokeWidthPt > 0 ? pctx.opt.strokeWidthPt : 0.0);
         lay.shapes.push_back(nx);
       }
     }

@@ -7,6 +7,7 @@
 #include "lyriccore/extras040.hpp"
 #include "lyriccore/theme.hpp"
 #include "proto_wire.hpp"
+#include "export_sanitize.hpp"
 #include <algorithm>
 #include <optional>
 namespace lyriccore {
@@ -105,6 +106,7 @@ Bytes textMsg(const TextStyle& st, const std::string& text, double boxW,
   //                 8 line_spacing=0}；对齐/行距与 RTF run 同值。
   Bytes para; varField(para, 1, (uint64_t)st.align);
   dblField(para, 5, st.lineHeight); dblField(para, 8, 0.0);
+  lenField(para, 13, Bytes{});  // text_list 空壳（21.4.2 样件）
   // CustomAttribute {1 range{1 start,2 end}, 12 original_font}；有渐变时
   // 再加一条 {1 range, 5 text_gradient_fill}（逐段级，与元素级内容一致）。
   // 逐字格式时 original_font 按 run 分段（range 为码点偏移，字体/字号/
@@ -138,7 +140,9 @@ Bytes textMsg(const TextStyle& st, const std::string& text, double boxW,
   // wire 升序：3 在 6 前、14 在 13 后。
   Bytes attr; lenField(attr, 1, font); varField(attr, 2, (uint64_t)st.capitalization);
   if (!st.gradient) lenField(attr, 3, colorMsg(st.color));
+  lenField(attr, 4, Bytes{});  // underline_style 空壳（样件）
   lenField(attr, 6, para); dblField(attr, 7, st.kerning);
+  lenField(attr, 9, Bytes{});  // strikethrough_style 空壳（样件）
   dblField(attr, 11, st.strokeW); lenField(attr, 12, colorMsg(st.strokeColor));
   for (const auto& custom : customs) lenField(attr, 13, custom);
   if (st.gradient) {
@@ -184,8 +188,15 @@ Bytes textMsg(const TextStyle& st, const std::string& text, double boxW,
   lenField(txt, 5, Bytes(rtf.begin(), rtf.end()));
   if (verticalAlignment >= 0) varField(txt, 6, (uint64_t)verticalAlignment);
   if (scaleBehavior >= 0) varField(txt, 7, (uint64_t)scaleBehavior);
+  lenField(txt, 8, Bytes{});  // margins 空壳（样件全零）
   if (superscriptStd) varField(txt, 9, 1);
   if (st.textTransform) varField(txt, 10, (uint64_t)st.textTransform);
+  // transformDelimiter(11) 样件残留 " • "、chord_pro(12) notation=2：
+  // 21.4.2 样件口径补齐（真机未验，见 release notes）。
+  if (scaleBehavior >= 0) {
+    strField(txt, 11, " \xe2\x80\xa2 ");
+    Bytes chord; varField(chord, 1, 2); lenField(txt, 12, chord);
+  }
   return txt;
 }
 // Slide.Element {1 element, 4 info, 9 text_scroller（仅滚动启用时写）}
@@ -217,6 +228,7 @@ Bytes textElement(UuidSource& ids, const std::string& name, const std::string& t
   lenField(el, 3, boundsMsg(x, y, w, h)); dblField(el, 5, 1.0);
   if (st.shadow) lenField(el, 11, shadowMsg(*st.shadow));
   lenField(el, 13, textMsg(st, text, w, 1, 1, true));
+  lenField(el, 14, Bytes{});  // text_line_mask 空壳（样件全零）
   return wrapElement(el, 3, scroller, revealCount > 0 ? &ids : nullptr,
                      revealCount);
 }
@@ -338,6 +350,7 @@ Bytes decorationElement(UuidSource& ids, const std::string& name,
   lenField(el, 8, rectPathMsg()); lenField(el, 9, fill); lenField(el, 10, stroke);
   lenField(el, 11, shadow); lenField(el, 12, feather);
   lenField(el, 13, textMsg(ts, "", w, ds.verticalAlignment, -1, false));
+  lenField(el, 14, Bytes{});  // text_line_mask 空壳
   return wrapElement(el, 1);  // info=1 INFO_IS_TEMPLATE_ELEMENT
 }
 
@@ -587,9 +600,9 @@ const CharFormats& formatsAt(const Page& page, size_t i) {
   return i < page.charFormats.size() ? page.charFormats[i] : kEmpty;
 }
 double charScaleAt(const CharFormats& fmts, size_t i) {
-  if (i < fmts.size() && fmts[i] && fmts[i]->sizeScale &&
+  if (i < fmts.size() && fmts[i] && fmts[i]->sizeScale && std::isfinite(*fmts[i]->sizeScale) &&
       *fmts[i]->sizeScale > 0)
-    return *fmts[i]->sizeScale;
+    return std::clamp(*fmts[i]->sizeScale, 0.1, 3.0);
   return 1.0;
 }
 // 逐段字号倍率（ParaFormat.zhSizeScale）：歌名页不套（段落格式属歌词
@@ -599,7 +612,7 @@ double charScaleAt(const CharFormats& fmts, size_t i) {
 double paraZhScale(const Page& page) {
   if (page.isTitlePage) return 1.0;
   double v = page.format.zhSizeScale;
-  return v > 0 ? v : 1.0;
+  return std::isfinite(v) ? std::clamp(v, 0.3, 3.0) : 1.0;
 }
 double fitLineSize(const std::string& text, double baseSize, double boxW,
                    const CharFormats& fmts = {}) {
@@ -609,8 +622,14 @@ double fitLineSize(const std::string& text, double baseSize, double boxW,
   auto cps = decodeUtf8(text);
   for (size_t i = 0; i < cps.size(); ++i)
     em += (isHan(cps[i]) ? 1.02 : 0.54) * charScaleAt(fmts, i);
-  double size = baseSize;
-  while (size > 26.0 && em * size > boxW) size -= 2.0;
+  double size = std::isfinite(baseSize) ? std::clamp(baseSize, 0.5, 2000.0) : 84;
+  if (!std::isfinite(boxW) || boxW <= 0) return size;
+  // 解析缩放防极大字号逐 2 递减卡死（beta.8）
+  if (em > 0 && size > 26.0 && em * size > boxW) {
+    const double threshold = std::max(26.0, boxW / em);
+    const double steps = std::ceil((size - threshold) / 2.0);
+    size -= 2.0 * std::max(0.0, steps);
+  }
   // 任务A 保入画布：极长行到 26 仍超框时继续等比缩到刚好入框，
   // 不让中文/拼音锚点溢出左右（拼音 cell 随 zhActual 同缩）。
   if (em > 0 && boxW > 0 && em * size > boxW) size = boxW / em;
@@ -732,23 +751,13 @@ std::vector<uint8_t> exportPro(const Song& songIn,
   Song song = songIn;
   std::vector<Page> pages = pagesIn;
   ProOptions opt = optIn;
-  song.title = sanitizeUtf8(song.title);
-  song.artist = sanitizeUtf8(song.artist);
-  for (auto& sec : song.sections) {
-    sec.name = sanitizeUtf8(sec.name);
-    for (auto& l : sec.lines) { l.text = sanitizeUtf8(l.text);
-      l.translation = sanitizeUtf8(l.translation); }
-  }
-  for (auto& pg : pages) {
-    pg.sectionName = sanitizeUtf8(pg.sectionName);
-    for (auto& l : pg.lines) l = sanitizeUtf8(l);
-    for (auto& t : pg.translations) t = sanitizeUtf8(t);
-  }
+  using namespace exportsanitize;
+  sanitizeSong(song);
+  sanitizePages(pages);
   auto clampD = [](double v, double lo, double hi, double dflt) {
     return std::isfinite(v) ? std::clamp(v, lo, hi) : dflt;
   };
-  opt.canvasW = clampD(opt.canvasW, 320, 16384, 1280);
-  opt.canvasH = clampD(opt.canvasH, 240, 16384, 720);
+  clampCanvas(opt.canvasW, opt.canvasH);
   opt.baseZhSizeAt720 = clampD(opt.baseZhSizeAt720, 8, 400, 84);
   opt.marginL = clampD(opt.marginL, -400, 400, 0);
   opt.marginR = clampD(opt.marginR, -400, 400, 0);
@@ -757,30 +766,103 @@ std::vector<uint8_t> exportPro(const Song& songIn,
   opt.paraSpacing = clampD(opt.paraSpacing, -100, 400, 0);
   opt.charSpacing = clampD(opt.charSpacing, -50, 200, 0);
   opt.lineHeight = clampD(opt.lineHeight, 0.5, 3.0, 1.0);
+  opt.align = clampAlign(opt.align);
+  opt.textTransform = clampI(opt.textTransform, 0, 3);
   opt.strokeWidthAt720 = clampD(opt.strokeWidthAt720, 0, 100, 0);
+  opt.color = clampRgb(opt.color);
+  opt.strokeColor = clampRgb(opt.strokeColor);
+  if (opt.nextLineColor) opt.nextLineColor = clampRgb(*opt.nextLineColor);
+  sanitizeGradient(opt.gradient);
+  sanitizeShadow(opt.shadow);
+  sanitizeShape(opt.shape);
+  sanitizeCcli(opt.ccli);
+  sanitizePageStyles(opt.pageStyles, true);
   opt.nextLineSize = clampD(opt.nextLineSize, 8, 200, 36);
+  opt.nextLinePos = normalizeNextLinePos(opt.nextLinePos);
+  opt.customNoticeText = sanitizeUtf8(opt.customNoticeText);
   opt.titleSizeScale = clampD(opt.titleSizeScale, 0.2, 4.0, 1.0);
   opt.transitionDuration = clampD(opt.transitionDuration, 0, 10, 1.0);
+  if ((int)opt.transition < 0 || (int)opt.transition > 4)
+    opt.transition = TransitionKind::None;
+  if ((int)opt.decoration < 0 || (int)opt.decoration > 4)
+    opt.decoration = DecorationKind::None;
   opt.textScroller.rate = clampD(opt.textScroller.rate, 0.01, 5.0, 0.15);
+  opt.textScroller.repeatDistance =
+      clampD(opt.textScroller.repeatDistance, 0, 1, 0.06172839506172839);
   opt.textScroller.fadeLeft = clampD(opt.textScroller.fadeLeft, 0, 0.5, 0);
   opt.textScroller.fadeRight = clampD(opt.textScroller.fadeRight, 0, 0.5, 0);
-  opt.shape.fillAlpha = clampD(opt.shape.fillAlpha, 0, 1, 1);
-  opt.shape.strokeW = clampD(opt.shape.strokeW, 0, 100, 0);
-  if (opt.gradient)
-    opt.gradient->angle = clampD(opt.gradient->angle, -360, 720, 315);
-  if (opt.shadow) {
-    opt.shadow->opacity = clampD(opt.shadow->opacity, 0, 1, 0.5);
-    opt.shadow->offset = clampD(opt.shadow->offset, -100, 100, 0);
-    opt.shadow->radius = clampD(opt.shadow->radius, 0, 200, 0);
-    opt.shadow->angle = clampD(opt.shadow->angle, -360, 720, 0);
+  if ((int)opt.textScroller.direction < 0 ||
+      (int)opt.textScroller.direction > 3)
+    opt.textScroller.direction = ScrollDirection::Left;
+  if (opt.titleStyle.scroller) {
+    auto& sc = *opt.titleStyle.scroller;
+    sc.rate = clampD(sc.rate, 0.01, 5.0, 0.15);
+    sc.repeatDistance = clampD(sc.repeatDistance, 0, 1, 0.06172839506172839);
+    sc.fadeLeft = clampD(sc.fadeLeft, 0, 0.5, 0);
+    sc.fadeRight = clampD(sc.fadeRight, 0, 0.5, 0);
+    if ((int)sc.direction < 0 || (int)sc.direction > 3)
+      sc.direction = ScrollDirection::Left;
   }
-  opt.fontName = sanitizeUtf8(opt.fontName);
+  // fontName 去空格（Font.name 无空格口径），family 保留空格
   opt.fontFamily = sanitizeUtf8(opt.fontFamily);
+  opt.fontName = stripFontSpaces(opt.fontName);
+  if (opt.fontName.empty()) opt.fontName = stripFontSpaces(opt.fontFamily);
+  if (opt.fontName.empty()) { opt.fontName = "MicrosoftYaHei"; opt.fontFamily = "Microsoft YaHei"; }
+  if (opt.titleStyle.fontFamily)
+    opt.titleStyle.fontFamily = sanitizeUtf8(*opt.titleStyle.fontFamily);
+  if (opt.titleStyle.fontName)
+    opt.titleStyle.fontName = stripFontSpaces(*opt.titleStyle.fontName);
+  if (opt.titleStyle.color) opt.titleStyle.color = clampRgb(*opt.titleStyle.color);
+  if (opt.titleStyle.strokeColor)
+    opt.titleStyle.strokeColor = clampRgb(*opt.titleStyle.strokeColor);
+  if (opt.titleStyle.strokeWidthAt720)
+    opt.titleStyle.strokeWidthAt720 =
+        clampD(*opt.titleStyle.strokeWidthAt720, 0, 100, 0);
+  if (opt.titleStyle.align) opt.titleStyle.align = clampAlign(*opt.titleStyle.align);
+  if (opt.titleStyle.lineHeight)
+    opt.titleStyle.lineHeight = clampD(*opt.titleStyle.lineHeight, 0.5, 3.0, 1.0);
+  if (opt.titleStyle.gradient) sanitizeGradient(*opt.titleStyle.gradient);
+  if (opt.titleStyle.shadow) sanitizeShadow(*opt.titleStyle.shadow);
+  if (opt.titleStyle.transition &&
+      ((int)*opt.titleStyle.transition < 0 ||
+       (int)*opt.titleStyle.transition > 4))
+    opt.titleStyle.transition = TransitionKind::None;
+  if (opt.titleStyle.transitionDuration)
+    opt.titleStyle.transitionDuration =
+        clampD(*opt.titleStyle.transitionDuration, 0, 10, 1.0);
   for (auto& [k, v] : opt.nextLineCustom) v = sanitizeUtf8(v);
-  if (opt.media) { opt.media->absolutePath = sanitizeUtf8(opt.media->absolutePath);
-    opt.media->relativePath = sanitizeUtf8(opt.media->relativePath);
-    opt.media->durationSec = clampD(opt.media->durationSec, 0, 86400, 0);
-    opt.media->frameRate = clampD(opt.media->frameRate, 1, 240, 30); }
+  for (auto& [k, v] : opt.labelColors) v = clampRgb(v);
+  for (auto& [k, v] : opt.labelClassColors) v = clampRgb(v);
+  if (opt.labelBgColor) opt.labelBgColor = clampRgb(*opt.labelBgColor);
+  if (opt.labelTextColor) opt.labelTextColor = clampRgb(*opt.labelTextColor);
+  opt.labelLang = sanitizeUtf8(opt.labelLang);
+  if (opt.revealMode != "none" && opt.revealMode != "line" &&
+      opt.revealMode != "word")
+    opt.revealMode = "none";
+  opt.timelineDuration = clampD(opt.timelineDuration, 0, 86400, 300);
+  opt.timelineTimecodeOffset = clampD(opt.timelineTimecodeOffset, -86400, 86400, 0);
+  for (auto& tc : opt.timelineCues) {
+    tc.triggerTime = clampD(tc.triggerTime, 0, 86400, 0);
+    tc.name = sanitizeUtf8(tc.name);
+  }
+  for (auto& a : opt.arrangements) {
+    a.name = sanitizeUtf8(a.name);
+    for (auto& g : a.groupNames) g = sanitizeUtf8(g);
+  }
+  opt.selectedArrangement = sanitizeUtf8(opt.selectedArrangement);
+  auto sanitizeMedia = [&](std::optional<MediaRef>& m) {
+    if (!m) return;
+    m->absolutePath = sanitizeUtf8(m->absolutePath);
+    m->relativePath = sanitizeUtf8(m->relativePath);
+    m->format = sanitizeUtf8(m->format);
+    m->displayName = sanitizeUtf8(m->displayName);
+    m->durationSec = clampD(m->durationSec, 0, 86400, 0);
+    m->frameRate = clampD(m->frameRate, 1, 240, 30);
+    m->naturalW = clampD(m->naturalW, 16, 16384, 1920);
+    m->naturalH = clampD(m->naturalH, 16, 16384, 1080);
+  };
+  sanitizeMedia(opt.media);
+  sanitizeMedia(opt.backgroundMedia);
   UuidSource ids{uuids};
   const double s = opt.canvasH / kCanvasBaseH;
   const double marginX = 70.0 * s + opt.marginL * s;
@@ -800,12 +882,13 @@ std::vector<uint8_t> exportPro(const Song& songIn,
                  opt.withPinyin, opt.withEnglish, 26.0,
                  kTitlePinSizeAt720 * s * opt.baseZhSizeAt720 / kBaseZhSizeAt720 * titleScale,
                  kTitleEnSizeAt720 * s * opt.baseZhSizeAt720 / kBaseZhSizeAt720 * titleScale,
-                 maxCharSizeScale(pg))
+                 maxCharSizeScale(pg), opt.marginT, opt.marginB,
+                 opt.paraSpacing)
       : fitBlock(opt.canvasH, nn, opt.baseZhSizeAt720 * s * paraZhScale(pg),
                  opt.withPinyin, opt.withEnglish, 26.0, 0.0, 0.0,
-                 maxCharSizeScale(pg));
-    songBlockH = std::max(songBlockH,
-        mm.totalHeight + opt.paraSpacing * s * std::max(0, nn - 1));
+                 maxCharSizeScale(pg), opt.marginT, opt.marginB,
+                 opt.paraSpacing);
+    songBlockH = std::max(songBlockH, mm.totalHeight);  // 含段距
     for (size_t i = 0; i < pg.lines.size(); ++i)
       songTextW = std::max(songTextW,
           lineBasisWidth(pg.lines[i], formatsAt(pg, i), mm.zhSize));
@@ -838,10 +921,11 @@ std::vector<uint8_t> exportPro(const Song& songIn,
                  maxCharSizeScale(page))
       : fitBlock(opt.canvasH, n, opt.baseZhSizeAt720 * s * paraZhScale(page),
                  opt.withPinyin, pageHasEn, 26.0, 0.0, 0.0,
-                 maxCharSizeScale(page));
+                 maxCharSizeScale(page), opt.marginT, opt.marginB,
+                 opt.paraSpacing);
     // 段距进整块（任务A）：逐行推进含 paraSpacing，居中/装饰包住
     // 须按含段距的实际块高算，否则块底溢出画布、整块偏心。
-    double pageTotal = m.totalHeight + opt.paraSpacing * s * std::max(0, n - 1);
+    double pageTotal = m.totalHeight;  // fitBlock 已含段距
     double top = (opt.canvasH - pageTotal) / 2 + (opt.marginT - opt.marginB) * s / 2;
 
     std::vector<Bytes> elements;
@@ -913,7 +997,7 @@ std::vector<uint8_t> exportPro(const Song& songIn,
         m.zhSize *= f; m.pinSize *= f; m.enSize *= f;
         m.blockHeight *= f; m.totalHeight *= f; m.zhBoxHeight *= f;
         m.gapAfterPinyin *= f; m.gapAfterLyrics *= f; m.lineGap *= f;
-        pageTotal = m.totalHeight + opt.paraSpacing * s * std::max(0, n - 1);
+        pageTotal = m.totalHeight;
         top = (opt.canvasH - pageTotal) / 2 +
               (opt.marginT - opt.marginB) * s / 2;
         textW *= f;
@@ -1022,7 +1106,12 @@ std::vector<uint8_t> exportPro(const Song& songIn,
       }
       {
         TextScrollerSettings wordScroller = eff.scroller;
-        if (opt.revealMode == "word" && !wordScroller.enabled) {
+        // 可选对象：歌词页看 onLyrics、歌名页看 onTitle（beta.8）
+        if (page.isTitlePage ? !eff.scroller.onTitle
+                             : !eff.scroller.onLyrics)
+          wordScroller.enabled = false;
+        if (opt.revealMode == "word" && !wordScroller.enabled &&
+            !page.isTitlePage) {
           wordScroller.enabled = true; wordScroller.rate = 0.5;
           wordScroller.repeat = true;
           wordScroller.repeatDistance = 0.0520833;
@@ -1060,16 +1149,51 @@ std::vector<uint8_t> exportPro(const Song& songIn,
           nx.color.r *= 0.75; nx.color.g *= 0.75; nx.color.b *= 0.75;
         }
         nx.bold = false; nx.italic = eff.italic;
-        nx.strokeColor = eff.strokeColor; nx.strokeW = 1.5 * s;
+        nx.strokeColor = eff.strokeColor;
+        // 描边跟随开关（beta.8）：跟随且主描边关=无描边；跟随且开=
+        // 随主描边宽等比；不跟随=旧固定细描边。
+        nx.strokeW = !opt.nextLineStrokeFollow
+            ? 1.5 * s
+            : (eff.strokeWidthAt720 > 0
+                   ? eff.strokeWidthAt720 * nx.fontSize / 100.0
+                   : 0.0);
         const auto nxPlace = nextLinePlacement(
             opt.nextLinePos, opt.canvasW, opt.canvasH, opt.marginL,
             opt.marginT, opt.marginR, opt.marginB, opt.nextLineSize);
         nx.align = nxPlace.align; nx.shadowOff = true;
         const auto nxFit = fitNextLine(nextLineDisplayText(nxText), nx.fontSize, nxPlace.w);
         nx.fontSize = nxFit.fontSize; nxText = nxFit.text;
+        TextScrollerSettings nxScroller = opt.textScroller;
+        if (!nxScroller.onNextLine) nxScroller.enabled = false;
         elements.push_back(textElement(ids, "NextLine", nxText, nxPlace.x,
-                                       nxPlace.y, nxPlace.w, nxPlace.h, nx));
+                                       nxPlace.y, nxPlace.w, nxPlace.h, nx,
+                                       &nxScroller));
       }
+    }
+    // 段落标签滚动对象（beta.8 可选）：仅启用且选标签时加小字元素
+    if (opt.textScroller.enabled && opt.textScroller.onLabel &&
+        !page.isTitlePage && !page.sectionName.empty()) {
+      TextStyle lb; lb.fontName = eff.fontName; lb.fontFamily = eff.fontFamily;
+      lb.fontSize = 28 * s; lb.color = eff.color; lb.bold = true;
+      lb.align = TextAlign::Left; lb.shadowOff = true;
+      lb.strokeColor = eff.strokeColor; lb.strokeW = 0;
+      elements.push_back(textElement(
+          ids, "SectionLabel",
+          localizedSectionLabel(page.sectionName, opt.labelLang),
+          40 * s, 24 * s, opt.canvasW - 80 * s, 40 * s, lb,
+          &opt.textScroller));
+    }
+    // 自定义提示滚动对象（beta.8）：选自定义且文本非空时底部元素
+    if (opt.textScroller.enabled && opt.textScroller.onCustom &&
+        !opt.customNoticeText.empty()) {
+      TextStyle cn; cn.fontName = eff.fontName; cn.fontFamily = eff.fontFamily;
+      cn.fontSize = 28 * s; cn.color = eff.color; cn.bold = false;
+      cn.align = TextAlign::Center; cn.shadowOff = true;
+      cn.strokeColor = eff.strokeColor; cn.strokeW = 0;
+      elements.push_back(textElement(
+          ids, "CustomNotice", opt.customNoticeText, 40 * s,
+          opt.canvasH - 64 * s, opt.canvasW - 80 * s, 40 * s, cn,
+          &opt.textScroller));
     }
     // Slide {1 elements, 5 background_color, 6 size, 7 uuid}
     Bytes slide;
@@ -1117,8 +1241,15 @@ std::vector<uint8_t> exportPro(const Song& songIn,
   }
 
   Bytes pres;
-  // ApplicationInfo {1 platform=2 Windows, 3 application=1}（与真实样件一致）
-  Bytes appInfo; varField(appInfo, 1, 2); varField(appInfo, 3, 1);
+  // ApplicationInfo 对齐 ProPresenter 21.4.2 样件（beta.8，不考虑
+  // 7.16）：platform=2 Windows / platform_version 10 build 19041 /
+  // application=1 / application_version 21.4.2 build 352584193。
+  Bytes appInfo; varField(appInfo, 1, 2);
+  { Bytes pv; varField(pv, 1, 10); strField(pv, 4, "19041");
+    lenField(appInfo, 2, pv); }
+  varField(appInfo, 3, 1);
+  { Bytes av; varField(av, 1, 21); varField(av, 2, 4); varField(av, 3, 2);
+    strField(av, 4, "352584193"); lenField(appInfo, 4, av); }
   lenField(pres, 1, appInfo);
   lenField(pres, 2, uuidMsg(ids.next()));
   strField(pres, 3, song.title);
