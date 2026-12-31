@@ -235,7 +235,7 @@ jobs:
           # 未把 DLL 拷进来，须在 CMake install 规则补齐后此断言才过。
           for dll in ("msvcp140.dll", "vcruntime140.dll",
                       "vcruntime140_1.dll"):
-              assert f"{root}/{dll}" in lower, \
+              assert f"{root}/{dll}".lower() in lower, \
                   f"VC runtime missing at package root: {dll}"
           # 自有 LICENSE + THIRD_PARTY_NOTICES 必须随包（LICENSE 条款
           # 要求原样分发含两文件；beta.8 两包均缺，须 CMake install 补）。
