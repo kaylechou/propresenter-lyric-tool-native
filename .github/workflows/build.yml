@@ -398,9 +398,15 @@ jobs:
             if ($null -eq $owp) { throw "OpenWithProgids missing for $ext" }
           }
           $display = (Select-String -Path CMakeLists.txt -Pattern 'LYRICTOOL_DISPLAY_VERSION "([^"]+)"').Matches[0].Groups[1].Value
-          $arp = Get-ChildItem "HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall" |
-            ForEach-Object { Get-ItemProperty $_.PSPath } |
-            Where-Object { $_.DisplayName -like "Pro Pages tool*" } |
+          $arpRoots = @(
+            "HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall",
+            "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall",
+            "HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall",
+            "HKCU:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall")
+          $arp = $arpRoots | Where-Object { Test-Path $_ } | ForEach-Object {
+              Get-ChildItem $_ -ErrorAction SilentlyContinue |
+                ForEach-Object { Get-ItemProperty $_.PSPath -ErrorAction SilentlyContinue }
+            } | Where-Object { $_.DisplayName -like "Pro Pages tool*" } |
             Select-Object -First 1
           if (-not $arp) { throw "uninstall (ARP) entry not registered" }
           Write-Host "ARP DisplayName=$($arp.DisplayName) DisplayVersion=$($arp.DisplayVersion) UninstallString=$($arp.UninstallString)"
