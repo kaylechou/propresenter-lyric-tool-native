@@ -3172,15 +3172,34 @@ int pageRotateOf(const std::string& dict) {
 PdfTextResult BuiltinPdfTextExtractor::extract(
     const std::vector<uint8_t>& pdfBytes) {
   PdfTextResult r;
+  // 清单12/B3：坏/截断/超限先判、明确报错，不转 OCR（误报扫描型
+  // 会让 pdftoppm 对坏文件空转）。超限在整份拷贝前拒绝。
+  if (pdfBytes.size() > kMaxPackageFileBytes) {
+    r.error = "PDF 文件过大（超过 128MB 上限），已拒绝导入，不转 OCR。"
+              "请压缩或拆分后重试。";
+    return r;
+  }
   std::string doc(pdfBytes.begin(), pdfBytes.end());
-  if (doc.find("%PDF-") == std::string::npos ||
-      doc.find("%PDF-") > 1024) {
-    r.error = "不是有效的 PDF 文件。";
+  const size_t headerPos = doc.find("%PDF-");
+  if (headerPos == std::string::npos || headerPos > 1024) {
+    r.error = "不是有效的 PDF 文件（文件损坏或已截断），无法导入，"
+              "不转 OCR。请重新导出或重新下载该文件。";
+    return r;
+  }
+  // 截断判定与 app 预校验同口径：尾部 2048 字节须有 %%EOF
+  // （增量更新的 PDF 最后一个 %%EOF 也在尾部）。
+  const size_t tailStart = doc.size() > 2048 ? doc.size() - 2048 : 0;
+  if (doc.find("%%EOF", tailStart) == std::string::npos) {
+    r.error = "PDF 文件已损坏或被截断（缺 %%EOF 结束标记），无法"
+              "导入，不转 OCR。请重新导出或重新下载该文件。";
     return r;
   }
   if (doc.find("/Encrypt") != std::string::npos) {
-    r.error = std::string("PDF 已加密，无法提取文本。") +
-              pdfUnavailableNotice();
+    // 不拼 pdfUnavailableNotice：其「没有文本层」字样会让
+    // pdfShouldFallbackToOcr/app 侧误判扫描型转 OCR。
+    r.error = "PDF 已加密，无法提取文本，也不转 OCR。"
+              "请先解除密码/限制后重试，或提供未加密的 PDF / "
+              "歌词文本文件。";
     return r;
   }
   // 收集并解码全部 stream（记所属间接对象号，供字体/页绑定）
@@ -3386,26 +3405,16 @@ PdfTextResult BuiltinPdfTextExtractor::extract(
     // CID、英文是 gid 码，硬解全是控制字/方框。此前 ok=true 把
     // 乱码填进输入框且不转 OCR。乱码标记占比过高即判文本层
     // 不可用，ok=false 走既有渲染+OCR 串联（pdfShouldFallbackToOcr）。
+    // 复用 decodeUtf8（B3：此前手写一遍 UTF-8 解析，与 utf8.cpp
+    // 严格口径不一致；非法字节现统一计 U+FFFD 乱码）。
     size_t nonSpace = 0, garbled = 0;
-    for (size_t i = 0; i < text.size();) {
-      unsigned char c = static_cast<unsigned char>(text[i]);
-      size_t len = c < 0x80 ? 1 : (c & 0xE0) == 0xC0 ? 2
-                             : (c & 0xF0) == 0xE0 ? 3 : 4;
-      if (i + len > text.size()) len = 1;
-      char32_t cp = c;
-      if (len > 1) {
-        cp = c & (len == 2 ? 0x1F : len == 3 ? 0x0F : 0x07);
-        for (size_t k = 1; k < len; ++k)
-          cp = (cp << 6) |
-               (static_cast<unsigned char>(text[i + k]) & 0x3F);
-      }
+    for (char32_t cp : decodeUtf8(text)) {
       if (cp != ' ' && cp != '\n' && cp != '\r' && cp != '\t') {
         ++nonSpace;
         if (cp < 0x20 || (cp >= 0x7F && cp <= 0x9F) || cp == 0xFFFD ||
             (cp >= 0xE000 && cp <= 0xF8FF))
           ++garbled;
       }
-      i += len;
     }
     // 质量门收紧（beta.8）：短歌谱/中文乱码占比低也转 OCR；
     // 正常少量符号（garbled<4）不误转。
@@ -3646,9 +3655,13 @@ std::string ocrPackDownloadUrl(const std::string& code) {
 }
 bool pdfShouldFallbackToOcr(const PdfTextResult& r) {
   if (r.ok) return false;
-  // 加密 PDF 转 OCR 也读不了，明确报错不串联；其余无文本层走 OCR。
   if (r.error.find("加密") != std::string::npos) return false;
-  return true;
+  // 白名单（清单12/B3）：只有真扫描型（无文本层）与子集字体无
+  // ToUnicode 乱码才转 OCR；坏/截断/超限/加密/未知错误一律不转，
+  // 明确报错。此前除加密外全返回 true，坏文件被误报扫描型空转。
+  // 与 app 调用侧判定同口径（没有文本层 / ToUnicode）。
+  return r.error.find("没有文本层") != std::string::npos ||
+         r.error.find("ToUnicode") != std::string::npos;
 }
 
 // ---- 扫描 PDF 渲染工具解析（pdftoppm 随包优先、PATH 兜底）----

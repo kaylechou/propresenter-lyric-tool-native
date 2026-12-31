@@ -69,15 +69,13 @@ double estWidth(const std::string& text, double size,
                 const CharFormats& fmts = {}) {
   double w = 0;
   auto cps = decodeUtf8(text);
-  for (size_t i = 0; i < cps.size(); ++i) {
-    double em = cps[i] == U' ' ? 0.32 : cps[i] < 0x80 ? 0.54 : 1.02;
-    w += em * size * charScaleAt(fmts, i);
-  }
+  for (size_t i = 0; i < cps.size(); ++i)
+    w += charCellEm(cps[i]) * 1.02 * size * charScaleAt(fmts, i);
   return w;
 }
 double fitWidth(const std::string& text, double size, double boxW, double step,
                 double minSize, const CharFormats& fmts = {}) {
-  size = std::isfinite(size) ? std::clamp(size, 0.5, 2000.0) : 84;
+  size = std::isfinite(size) ? std::clamp(size, 0.5, 2000.0) : kBaseZhSizeAt720;
   if (std::isfinite(boxW) && boxW > 0 && step > 0) {
     const double w0 = estWidth(text, size, fmts);
     if (w0 > boxW && size > minSize) {
@@ -353,9 +351,9 @@ std::string slideXml(const Ctx& ctx, const std::vector<Shape>& shapes) {
   return o;
 }
 
-// 逐字拼音层：cw/定位照 §4.2（汉字 cw=zh、空格 0.32zh、其余 zh）。
-// 任务A 成组联动：左右内缩 inset=zh*3/84 随中文字号等比
-// （zh=84 时 3、zh=126@1080 时 4.5=3s，逐值不变），bounds
+// 逐字拼音层：cw=charCellEm*zh（2026-12-31 中英混排修复，ASCII
+// 0.54em/空格 0.32em/汉字 1.0em，与 .pro/预览共用 core 几何）。
+// 任务A 成组联动：左右内缩 inset=zh*3/84 随中文字号等比，bounds
 // x=cx+inset、w=cw-2inset，音节上限同扣 2inset，框高>=1.32pin
 // （boxH 手机行高余量 1.58 倍，见 boxH）。
 void addPinyinLayer(const Ctx& ctx, std::vector<Shape>& shapes, const std::string& line,
@@ -367,8 +365,9 @@ void addPinyinLayer(const Ctx& ctx, std::vector<Shape>& shapes, const std::strin
     // 逐字字号倍率进字格宽，拼音仍居中于该字正上方（紧贴铁律）；
     // 审计 C②：字距同进槽宽（spc 同值），空格格不加。
     double cell = zh * charScaleAt(fmts, i);
-    if (i < cps.size() && cps[i] == U' ') return cell * 0.32;
-    return cell + ctx.opt.charSpacing * ctx.s;
+    const char32_t cp = i < cps.size() ? cps[i] : U' ';
+    return cell * charCellEm(cp) +
+           (cp == U' ' ? 0.0 : ctx.opt.charSpacing * ctx.s);
   };
   double lineW = 0;
   for (size_t i = 0; i < chars.size(); ++i) lineW += cwOf(i);
@@ -380,7 +379,7 @@ void addPinyinLayer(const Ctx& ctx, std::vector<Shape>& shapes, const std::strin
             : ctx.opt.align == TextAlign::Right ? marginX + boxW - lineW
             : marginX + boxW / 2 - lineW / 2;
   // 全行统一拼音字号（1.1.1，与 .pro/预览同一口径）。
-  const double inset = zh * 3.0 / kBaseZhSizeAt720;
+  const double inset = zh * 3.0 / kAuxRatioBaseZh;
   double linePs = pin;
   for (size_t i = 0; i < chars.size(); ++i)
     if (!chars[i].py.empty()) {
@@ -397,10 +396,12 @@ void addPinyinLayer(const Ctx& ctx, std::vector<Shape>& shapes, const std::strin
                               ? *fmts[i]->offsetX * ctx.s : 0;
       const double offY = i < fmts.size() && fmts[i] && fmts[i]->offsetY
                               ? *fmts[i]->offsetY * ctx.s : 0;
+      // 拼音描边可选默认关（auxStrokeOn）：关时 strokePt=0 不写 a:ln
       shapes.push_back({"Pinyin", chars[i].py, "FFD54F", "402900",
                         cx + inset + offX, y + offY, cw - 2 * inset,
                         boxH(pin, kPinBoxRatio), ps,
-                        true, "ctr", 0.75, false, 1.0, std::nullopt, false, {}});
+                        true, "ctr", ctx.opt.auxStrokeOn ? 0.75 : 0.0,
+                        false, 1.0, std::nullopt, false, {}});
     }
     cx += cw;
   }
@@ -475,10 +476,13 @@ PageLayout layoutTitlePage(const Ctx& ctx, const Song& song, const Page& page,
   std::string en = translationAt(ctx.opt, pageIdx, 0);
   bool hasPin = ctx.opt.withPinyin, hasEn = !en.empty(), hasArtist = !artist.empty();
   double boxW = W - 140 * s - (ctx.opt.marginL + ctx.opt.marginR) * s, x = 70 * s + ctx.opt.marginL * s;
-  double zh = 110 * s * (ctx.opt.titleSizeScale > 0 ? ctx.opt.titleSizeScale : 1.0) * ctx.opt.baseZhSizeAt720 / kBaseZhSizeAt720;  // §4.2 歌名页单行 110s / 拼音 36s / 英文 48s
+  // 歌名单行 120（样件 115-130，2026-12-31）；拼音/英文按
+  // 36/84、48/84 比例随基准（与 .pro 同口径，zh=120 时
+  // pin≈42.9/en≈57.1，即 zh*5/14、zh*10/21），歌手 zh*44/110。
+  double zh = kTitleZhSingleAt720 * s * (ctx.opt.titleSizeScale > 0 ? ctx.opt.titleSizeScale : 1.0) * ctx.opt.baseZhSizeAt720 / kBaseZhSizeAt720;
   auto sizes = [&] {
-    return std::array<double, 4>{zh, hasPin ? zh * 36.0 / 110.0 : 0,
-                                 hasEn ? zh * 48.0 / 110.0 : 0,
+    return std::array<double, 4>{zh, hasPin ? zh * 5.0 / 14.0 : 0,
+                                 hasEn ? zh * 10.0 / 21.0 : 0,
                                  hasArtist ? zh * 44.0 / 110.0 : 0};
   };
   auto total = [&] {
@@ -522,7 +526,8 @@ PageLayout layoutTitlePage(const Ctx& ctx, const Song& song, const Page& page,
   if (e > 0) {
     y += gapAfterLyricsForZh(z);
     out.shapes.push_back({"English", en, "ADE7FF", "001F40", x, y, boxW, boxH(e, kEnBoxRatio), e,
-                          true, alignCode(ctx.opt.align), 0.75, false,
+                          true, alignCode(ctx.opt.align),
+                          ctx.opt.auxStrokeOn ? 0.75 : 0.0, false,
                           ctx.opt.lineHeight, std::nullopt, false, {}});
     y += boxH(e, kEnBoxRatio);
   }
@@ -542,7 +547,7 @@ PageLayout layoutTitlePage(const Ctx& ctx, const Song& song, const Page& page,
   // 字号续排，逐字格式同透传；超画布时 spAutoFit 展开兜底不丢字。
   for (size_t li = 2; li < page.lines.size(); ++li) {
     if (page.lines[li].empty()) continue;
-    double extra = art > 0 ? art : zh * 44.0 / 110.0;
+    double extra = art > 0 ? art : zh * 44.0 / 110.0;  // 歌手比例不变
     y += zh * 8.0 / kBaseZhSizeAt720;
     Shape extraShape = zhShape(ctx.opt, "TitleExtra", page.lines[li], x, y,
                                boxW, boxH(extra, kZhBoxRatio), extra);
@@ -562,7 +567,7 @@ PageLayout layoutLyricPage(const Ctx& ctx, const Song& song, const Page& page,
                            bool firstOfSection = true) {
   const double s = ctx.s, W = ctx.opt.canvasW, H = ctx.opt.canvasH;
   int n = static_cast<int>(page.lines.size());
-  bool hasPin = ctx.opt.withPinyin, hasEn = false;
+  bool hasPin = ctx.opt.withPinyin && !page.isScrollPage, hasEn = false;
   for (int i = 0; i < n; ++i) hasEn = hasEn || !translationAt(ctx.opt, pageIdx, i).empty();
   double boxW = W - 140 * s - (ctx.opt.marginL + ctx.opt.marginR) * s, x = 70 * s + ctx.opt.marginL * s;
   // fitBlock 同源比例起步，再按含 1.58 行高余量的真实框高复核 shrink
@@ -573,8 +578,8 @@ PageLayout layoutLyricPage(const Ctx& ctx, const Song& song, const Page& page,
                                hasPin, hasEn, 26.0, 0.0, 0.0, effScale, ctx.opt.marginT,
                                ctx.opt.marginB, ctx.opt.paraSpacing).zhSize
                     : ctx.opt.baseZhSizeAt720 * s;
-  auto pinOf = [&] { return hasPin ? zh * 34.0 / kBaseZhSizeAt720 : 0.0; };
-  auto enOf = [&] { return hasEn ? zh * 42.0 / kBaseZhSizeAt720 : 0.0; };
+  auto pinOf = [&] { return hasPin ? zh * 34.0 / kAuxRatioBaseZh : 0.0; };
+  auto enOf = [&] { return hasEn ? zh * 42.0 / kAuxRatioBaseZh : 0.0; };
   auto total = [&] {
     if (n == 0) return 0.0;
     double per = boxH(zh * effScale, kZhBoxRatio);  // 放大字框高按最大倍率
@@ -658,7 +663,8 @@ PageLayout layoutLyricPage(const Ctx& ctx, const Song& song, const Page& page,
       if (!t.empty()) {
         double enActual = fitWidth(t, en, boxW, 2 * s, 18 * s);
         out.shapes.push_back({"English", t, "ADE7FF", "001F40", x, y, boxW, boxH(en, kEnBoxRatio),
-                              enActual, true, alignCode(ctx.opt.align), 0.75,
+                              enActual, true, alignCode(ctx.opt.align),
+                              ctx.opt.auxStrokeOn ? 0.75 : 0.0,
                               false, ctx.opt.lineHeight, std::nullopt, false, {}});
       }
       y += boxH(en, kEnBoxRatio);
@@ -898,7 +904,7 @@ std::vector<uint8_t> exportPptx(const Song& songIn,
     sanitizeGradient(opt.gradient);
     sanitizeShape(opt.shape);
     sanitizePageStyles(opt.pageStyles, false);
-    opt.baseZhSizeAt720 = clampD(opt.baseZhSizeAt720, 8, 400, 84);
+    opt.baseZhSizeAt720 = clampD(opt.baseZhSizeAt720, 8, 400, kBaseZhSizeAt720);
     opt.charSpacing = clampD(opt.charSpacing, -50, 200, 0);
     opt.paraSpacing = clampD(opt.paraSpacing, -100, 400, 0);
     opt.marginL = clampD(opt.marginL, -400, 400, 0);
@@ -923,11 +929,14 @@ std::vector<uint8_t> exportPptx(const Song& songIn,
         opt.backgroundImageExt != "jpeg")
       opt.backgroundImage.clear();
   }
-  // 无有效歌词页返回空，调用方报错不写文件。此前 pages 为空时自造
-  // 歌名/空白页保证至少一页，空歌词也会导出成功——已取消该兜底。
-  if (!hasExportableLyricPages(pagesIn)) return {};
+  // 无有效歌词页返回空字节=失败信号，调用方报错不写文件。守卫在
+  // 净化后判（控制字符歌词净化后为空不得报成功，2026-12-31）。
   std::vector<Page> pages = pagesIn;
   exportsanitize::sanitizePages(pages);
+  if (!hasExportableLyricPages(pages)) return {};
+  // 滚动文本分页静态成页 + 逐页样式/译文索引重映射
+  exportsanitize::insertScrollPages(pages, opt.scrollPages,
+                                    opt.pageStyles, &opt.translations);
   const int nSlides = static_cast<int>(pages.size());
   const long long slideW = 12192000;  // 13.333 inch * 914400
   const long long slideH = std::llround(slideW * opt.canvasH / opt.canvasW);
@@ -935,7 +944,8 @@ std::vector<uint8_t> exportPptx(const Song& songIn,
           (slideH / 12700.0) / opt.canvasH};
   // 装饰基准：整首歌最长行/最大块（全歌统一）
   for (const auto& pg : pages) {
-    double zhPg = pg.isTitlePage ? 110 * ctx.s * opt.baseZhSizeAt720 / kBaseZhSizeAt720
+    if (pg.isScrollPage) continue;  // 长文本不进装饰基准
+    double zhPg = pg.isTitlePage ? (pg.lines.size() <= 1 ? kTitleZhSingleAt720 : kTitleZhMultiAt720) * ctx.s * opt.baseZhSizeAt720 / kBaseZhSizeAt720
                                  : opt.baseZhSizeAt720 * ctx.s * paraZhScale(pg);
     auto mm = fitBlock(opt.canvasH, (int)pg.lines.size(), zhPg,
                        opt.withPinyin, opt.withEnglish, 26.0, 0.0, 0.0,
@@ -1020,7 +1030,8 @@ std::vector<uint8_t> exportPptx(const Song& songIn,
       under.push_back(g);
     }
     lay.shapes.insert(lay.shapes.begin(), under.begin(), under.end());
-    if (opt.showNextLine && !pages[i].isTitlePage) {
+    if (opt.showNextLine && !pages[i].isTitlePage &&
+        !pages[i].isScrollPage) {
       std::string nxText = resolveNextLineText(
           pages, (size_t)i, opt.nextLineCustom, opt.nextLineMode);
       if (!nxText.empty()) {

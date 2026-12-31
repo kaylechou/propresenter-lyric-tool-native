@@ -298,11 +298,11 @@ int main(int argc, char** argv) {
     checkSameStyle(titleSnap[mode], lyricSnap[mode]);
     CHECK(titleSnap[mode].fontName == "ProximaNova");
     CHECK(titleSnap[mode].hasGradient && !titleSnap[mode].hasSolid);
-    CHECK(near(titleSnap[mode].fontSize, 110) &&
-          near(lyricSnap[mode].fontSize, 84));
+    CHECK(near(titleSnap[mode].fontSize, 120) &&
+          near(lyricSnap[mode].fontSize, 100));
     // 描边宽等比于字号：strokeWidthAt720=100/35，宽=该值*字号/100
-    CHECK(near(titleSnap[mode].strokeW, (100.0 / 35) * 110 / 100, 1e-9));
-    CHECK(near(lyricSnap[mode].strokeW, (100.0 / 35) * 84 / 100, 1e-9));
+    CHECK(near(titleSnap[mode].strokeW, (100.0 / 35) * 120 / 100, 1e-9));
+    CHECK(near(lyricSnap[mode].strokeW, (100.0 / 35) * 100 / 100, 1e-9));
     // 阴影开关+参数两页一致
     CHECK(checkShadow(*title, true) == checkShadow(*lyric, true));
     // 转场只挂歌名页、两档一致；歌词页无
@@ -400,7 +400,7 @@ int main(int argc, char** argv) {
         if (firstOf(parseMsg(caF.bytes), 5)) ++gradCustom;
       CHECK(gradCustom == 1);  // 逐段级也写覆盖渐变
     }
-    CHECK(near(firstOf(title->attr, 11)->dbl, 10.0 * 110 / 100));
+    CHECK(near(firstOf(title->attr, 11)->dbl, 10.0 * 120 / 100));
     CHECK((int)firstOf(subOf(title->attr, 6), 1)->var == 0);  // 左对齐
     checkShadow(*title, false);
     CHECK(!firstOf(title->wrap, 9));                 // 歌名滚动单独关

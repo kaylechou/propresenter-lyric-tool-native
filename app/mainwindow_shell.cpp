@@ -397,6 +397,12 @@ void MainWindow::toggleFullScreen() {
 void MainWindow::gotoModule(int idx) {
   if (auto* stack = qobject_cast<QStackedWidget*>(stackWidget_))
     if (idx >= 0 && idx < stack->count()) stack->setCurrentIndex(idx);
+  // 审计15：进字体页(3)/样式页(5)时重枚举字体，新装字体不重启
+  // 可认（主题「已安装」判定与字体下拉同步刷新）。
+  if (idx == 3 || idx == 5) {
+    refreshSystemFontFamilies();
+    if (idx == 5) refreshThemePreview();
+  }
   if (auto* b = findChild<QPushButton*>(QStringLiteral("nav%1").arg(idx)))
     b->setChecked(true);
 }
@@ -690,11 +696,13 @@ QDialog* MainWindow::createNetworkTestDialog() {
                           .arg(state->legs.size())
                           .arg(netTestSecs(state->legTimer.elapsed())));
   });
+  // B4：取消 lambda 传 QPointer 并判空。
+  QPointer<QTimer> watchdogPtr(watchdog);
   connect(cancelBtn, &QPushButton::clicked, dialog,
-          [state, watchdog, finishAll] {
+          [state, watchdogPtr, finishAll] {
             if (!state->running) return;
             state->cancelled = true;
-            watchdog->stop();
+            if (watchdogPtr) watchdogPtr->stop();
             if (state->reply)
               state->reply->abort();  // finished 回调走取消收尾
             else

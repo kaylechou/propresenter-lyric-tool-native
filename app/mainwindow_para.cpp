@@ -25,6 +25,9 @@
 #include <QVBoxLayout>
 #include <algorithm>
 #include "color_palette.hpp"
+#include "font_combo.hpp"
+#include "lyriccore/font_names.hpp"
+#include <QSlider>
 #include <QMap>
 
 namespace {
@@ -205,13 +208,62 @@ auto* cfBold = new QCheckBox(QStringLiteral("粗体"), page);
 cfBold->setObjectName("charFormatBold"); cfBold->setChecked(true);
 auto* cfItalic = new QCheckBox(QStringLiteral("斜体"), page);
 cfItalic->setObjectName("charFormatItalic");
+// 审计5：字号绝对口径（720高基准）下拉+滑杆+数字框，内部换算倍率
 auto* cfScale = new QDoubleSpinBox(page);
 cfScale->setObjectName("charFormatScale");
-cfScale->setRange(0.3, 3.0); cfScale->setSingleStep(0.1); cfScale->setValue(1.0);
+cfScale->setRange(12, 400); cfScale->setSingleStep(1);
+cfScale->setValue(zhBaseSize_);
 cfScale->setMaximumWidth(140);
+auto* cfSizeCombo = new QComboBox(page);
+cfSizeCombo->setObjectName(QStringLiteral("charFormatSizeCombo"));
+fontcombo::fillSizes(cfSizeCombo, zhBaseSize_);
+auto* cfSizeSlider = new QSlider(Qt::Horizontal, page);
+cfSizeSlider->setObjectName(QStringLiteral("charFormatSizeSlider"));
+cfSizeSlider->setRange(12, 400);
+cfSizeSlider->setValue((int)zhBaseSize_);
+cfSizeSlider->setMinimumWidth(120);
+connect(cfSizeCombo, &QComboBox::activated, this,
+        [cfSizeCombo, cfScale](int i) {
+          cfScale->setValue(cfSizeCombo->itemData(i).toDouble());
+        });
+connect(cfSizeSlider, &QSlider::valueChanged, this,
+        [cfScale](int v) { cfScale->setValue(v); });
+connect(cfScale, &QDoubleSpinBox::valueChanged, this,
+        [cfSizeCombo, cfSizeSlider](double v) {
+          fontcombo::fillSizes(cfSizeCombo, v);
+          QSignalBlocker block(cfSizeSlider);
+          cfSizeSlider->setValue((int)std::lround(v));
+        });
 auto* cfFont = new QLineEdit(page);
 cfFont->setObjectName("charFormatFont");
 cfFont->setPlaceholderText(QStringLiteral("逐字字体（空=继承）"));
+// 审计5：逐字字体下拉可选（系统枚举/自身预览/拖动条/首次全显）
+auto* cfFontCombo = new QComboBox(page);
+cfFontCombo->setObjectName(QStringLiteral("charFormatFontCombo"));
+fontcombo::setupView(cfFontCombo,
+                     QStringLiteral("charFormatFontComboView"));
+fontcombo::fillFamilies(cfFontCombo, systemFontFamilies(), QString(),
+                        uiTr(QStringLiteral("qt.fontInherit")));
+{
+  auto* filter = new fontcombo::PopupFilter();
+  filter->setParent(cfFontCombo);
+  filter->onShow = [this, cfFontCombo, cfFont] {
+    refreshSystemFontFamilies();
+    fontcombo::fillFamilies(cfFontCombo, systemFontFamilies(),
+                            cfFont->text().trimmed(),
+                            uiTr(QStringLiteral("qt.fontInherit")));
+  };
+  cfFontCombo->view()->window()->installEventFilter(filter);
+  cfFontCombo->view()->installEventFilter(filter);
+}
+connect(cfFontCombo, &QComboBox::activated, this,
+        [cfFontCombo, cfFont](int i) {
+          cfFont->setText(cfFontCombo->itemData(i).toString());
+        });
+connect(cfFont, &QLineEdit::textChanged, this,
+        [cfFontCombo](const QString& t) {
+          fontcombo::syncFamily(cfFontCombo, t.trimmed());
+        });
 auto* cfFullBtn = new QPushButton(QStringLiteral("应用逐字全格式"), page);
 cfFullBtn->setObjectName("applyCharFormatFull");
 connect(cfFullBtn, &QPushButton::clicked, this,
@@ -222,14 +274,22 @@ connect(cfFullBtn, &QPushButton::clicked, this,
             cf.colorHex = cfColor->text().trimmed().toUtf8().toStdString();
           cf.bold = cfBold->isChecked();
           cf.italic = cfItalic->isChecked();
-          if (cfScale->value() != 1.0) cf.sizeScale = cfScale->value();
-          if (!cfFont->text().trimmed().isEmpty())
-            cf.fontFamily = cfFont->text().trimmed().toUtf8().toStdString();
+          if (zhBaseSize_ > 0 &&
+              std::abs(cfScale->value() - zhBaseSize_) > 0.01)
+            cf.sizeScale = cfScale->value() / zhBaseSize_;
+          if (!cfFont->text().trimmed().isEmpty()) {
+            const QString in = cfFont->text().trimmed();
+            cf.fontFamily =
+                systemFontFamilies().contains(in)
+                    ? in.toStdString()
+                    : lyriccore::fontFamilyFromDisplay(
+                          in.toStdString());
+          }
           if (lyriccore::applyCharFormat(song_, sectionList_->currentRow(),
                                          cfLine->value(), cfStart->value(),
                                          cfEnd->value(), cf)) {
             repaginate();
-            showStatus(QStringLiteral("逐字格式已应用（颜色/粗斜/倍率/字体）。"));
+            showStatus(QStringLiteral("逐字格式已应用（颜色/粗斜/字号/字体）。"));
           }
         });
 auto* cfStyleLabel = new QLabel(QStringLiteral("粗体 / 斜体"), page);
@@ -237,20 +297,25 @@ cfStyleLabel->setObjectName("charFormatStyleLabel");
 cfRow2->addWidget(cfStyleLabel);
 cfRow2->addWidget(cfBold); cfRow2->addWidget(cfItalic);
 {
-  auto* l = new QLabel(QStringLiteral("字号倍率"), page);
+  auto* l = new QLabel(QStringLiteral("字号（720高基准）"), page);
   l->setObjectName("charFormatScaleLabel");
   cfRow2->addWidget(l);
 }
+cfRow2->addWidget(cfSizeCombo);
+cfRow2->addWidget(cfSizeSlider);
 cfRow2->addWidget(cfScale);
+cfRow2->addStretch();
+cfLayout->addLayout(cfRow2);
+auto* cfRow3 = new QHBoxLayout();
 {
   auto* l = new QLabel(QStringLiteral("逐字字体"), page);
   l->setObjectName("charFormatFontLabel");
-  cfRow2->addWidget(l);
+  cfRow3->addWidget(l);
 }
-cfRow2->addWidget(cfFont);
-cfRow2->addWidget(cfFullBtn);
-cfRow2->addStretch();
-cfLayout->addLayout(cfRow2);
+cfRow3->addWidget(cfFontCombo, 1);
+cfRow3->addWidget(cfFont, 1);
+cfRow3->addWidget(cfFullBtn);
+cfLayout->addLayout(cfRow3);
 pl->addWidget(cfGroup);
 
 // 输出段落标签：语言可选简/繁/英/日/韩 + 背景/文字色（色块+色值）
@@ -637,7 +702,16 @@ auto* nxLayout = new QVBoxLayout(nxGroup);
 QLineEdit* nxEditPtr = nullptr;
 QComboBox* nxModePtr = nullptr;
 {
-  auto* nxRow = new QHBoxLayout();
+  // 审计6：下一句一行溢出窗口（1024宽「位置」够不着）改网格
+  // 自适应换行：控件按序进 4 列网格，位置下拉在第二行可达。
+  auto* nxRow = new QGridLayout();
+  nxRow->setSpacing(6);
+  int nxCol = 0, nxGridRow = 0;
+  auto addNx = [&](QWidget* w, int span = 1) {
+    if (nxCol + span > 4) { nxCol = 0; ++nxGridRow; }
+    nxRow->addWidget(w, nxGridRow, nxCol, 1, span);
+    nxCol += span;
+  };
   auto* nxCheck = new QCheckBox(QStringLiteral("显示下一句"), page);
   nxCheck->setObjectName("nextLineCheck");
   if (auto* v = adv_.extra.find("tqQtNextLine"); v && v->isBool())
@@ -647,12 +721,12 @@ QComboBox* nxModePtr = nullptr;
     refreshPreview();
     scheduleAutoSave();
   });
-  nxRow->addWidget(nxCheck);
+  addNx(nxCheck);
   // 段末下一句三档（beta.7）：显示下一段首句/不显示/自定义文本，
   // 按段落名存 tqQtNextLineMode；旧设置只有自定义文本时回填 custom。
   auto* nxModeLabel = new QLabel(QStringLiteral("段末下一句"), page);
   nxModeLabel->setObjectName("nextLineModeLabel");
-  nxRow->addWidget(nxModeLabel);
+  addNx(nxModeLabel);
   auto* nxMode = new QComboBox(page);
   nxMode->setObjectName("nextLineModeCombo");
   nxMode->addItem(QStringLiteral("显示下一段首句"), QStringLiteral("auto"));
@@ -682,10 +756,10 @@ QComboBox* nxModePtr = nullptr;
             scheduleAutoSave();
           });
   nxModePtr = nxMode;
-  nxRow->addWidget(nxMode);
+  addNx(nxMode);
   auto* nxLabel = new QLabel(QStringLiteral("本段下一句"), page);
   nxLabel->setObjectName("nextLineLabel");
-  nxRow->addWidget(nxLabel);
+  addNx(nxLabel);
   auto* nxEdit = new QLineEdit(page);
   nxEditPtr = nxEdit;
   nxEdit->setObjectName("nextLineEdit");
@@ -706,10 +780,10 @@ QComboBox* nxModePtr = nullptr;
     refreshPreview();
     scheduleAutoSave();
   });
-  nxRow->addWidget(nxEdit);
+  addNx(nxEdit, 2);
   auto* nxSizeLabel = new QLabel(QStringLiteral("字号"), page);
   nxSizeLabel->setObjectName("nextLineSizeLabel");
-  nxRow->addWidget(nxSizeLabel);
+  addNx(nxSizeLabel);
   auto* nxSize = new QSpinBox(page);
   nxSize->setObjectName("nextLineSizeSpin");
   nxSize->setRange(12, 96);
@@ -722,10 +796,10 @@ QComboBox* nxModePtr = nullptr;
     refreshPreview();
     scheduleAutoSave();
   });
-  nxRow->addWidget(nxSize);
+  addNx(nxSize);
   auto* nxColorLabel = new QLabel(QStringLiteral("颜色"), page);
   nxColorLabel->setObjectName("nextLineColorLabel");
-  nxRow->addWidget(nxColorLabel);
+  addNx(nxColorLabel);
   auto* nxColor = new QPushButton(page);
   nxColor->setObjectName("nextLineColorSwatch");
   nxColor->setFixedSize(36, 28);
@@ -756,7 +830,7 @@ QComboBox* nxModePtr = nullptr;
     refreshPreview();
     scheduleAutoSave();
   });
-  nxRow->addWidget(nxColor);
+  addNx(nxColor);
   auto* nxColorHex = new QLineEdit(page);
   nxColorHex->setObjectName("nextLineColorHexEdit");
   nxColorHex->setText(cur);
@@ -776,8 +850,8 @@ QComboBox* nxModePtr = nullptr;
             refreshPreview();
             scheduleAutoSave();
           });
-  nxRow->addWidget(nxColorHex);
-  nxRow->addWidget(colorpalette::makeForHex(
+  addNx(nxColorHex);
+  addNx(colorpalette::makeForHex(
       page, QStringLiteral("nextLineColorPalette"), nxColorHex,
       uiTr(QStringLiteral("qt.paletteCustom"))));
   auto* nxStrokeFollow = new QCheckBox(
@@ -792,10 +866,10 @@ QComboBox* nxModePtr = nullptr;
     refreshPreview();
     scheduleAutoSave();
   });
-  nxRow->addWidget(nxStrokeFollow);
+  addNx(nxStrokeFollow);
   auto* nxPosLabel = new QLabel(QStringLiteral("位置"), page);
   nxPosLabel->setObjectName("nextLinePosLabel");
-  nxRow->addWidget(nxPosLabel);
+  addNx(nxPosLabel);
   auto* nxPos = new QComboBox(page);
   nxPos->setObjectName("nextLinePosCombo");
   nxPos->addItem(QStringLiteral("底部居中"), QStringLiteral("bottom"));
@@ -820,8 +894,7 @@ QComboBox* nxModePtr = nullptr;
             refreshPreview();
             scheduleAutoSave();
           });
-  nxRow->addWidget(nxPos);
-  nxRow->addStretch();
+  addNx(nxPos);
   nxLayout->addLayout(nxRow);
 }
 pl->addWidget(nxGroup);

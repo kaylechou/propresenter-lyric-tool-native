@@ -15,7 +15,7 @@ StartupSplash::StartupSplash(const QString& version)
                            Qt::WindowStaysOnTopHint) {
   setObjectName(QStringLiteral("startupSplash"));
   setAttribute(Qt::WA_ShowWithoutActivating);
-  setFixedSize(420, 300);
+  setFixedSize(420, 340);
   auto* layout = new QVBoxLayout(this);
   layout->setContentsMargins(36, 30, 36, 26);
   layout->setSpacing(10);
@@ -40,6 +40,13 @@ StartupSplash::StartupSplash(const QString& version)
   stage_->setObjectName(QStringLiteral("splashStage"));
   stage_->setAlignment(Qt::AlignCenter);
   layout->addWidget(stage_);
+  percent_ = new QLabel(QStringLiteral("3%"), this);
+  percent_->setObjectName(QStringLiteral("splashPercent"));
+  percent_->setAlignment(Qt::AlignCenter);
+  { QFont f = percent_->font(); f.setPointSize(16); f.setBold(true);
+    percent_->setFont(f); }
+  percent_->setStyleSheet(QStringLiteral("color:#1b9aaa"));
+  layout->addWidget(percent_);
   bar_ = new QProgressBar(this);
   bar_->setObjectName(QStringLiteral("splashProgress"));
   bar_->setRange(0, 100);
@@ -66,7 +73,9 @@ StartupSplash::StartupSplash(const QString& version)
 }
 void StartupSplash::setStage(const QString& text, int percent) {
   if (stage_) stage_->setText(text);
-  if (bar_) bar_->setValue(qBound(0, percent, 100));
+  percentValue_ = qMax(percentValue_, qBound(0, percent, 100));
+  if (percent_) percent_->setText(QStringLiteral("%1%").arg(percentValue_));
+  if (bar_) bar_->setValue(percentValue_);
   angle_ = (angle_ + 24) % 360;
   update();
   // 构造在主线程同步进行：主动泵一帧，让动画/文案真正上屏
@@ -85,7 +94,7 @@ void StartupSplash::paintEvent(QPaintEvent*) {
   p.setBrush(QColor(0xf2, 0xfa, 0xfc));
   p.drawRoundedRect(rect().adjusted(0, 0, -1, -1), 14, 14);
   // 转圈：12 个圆点尾迹（金色音符色呼应图标）
-  const QPointF c(width() / 2.0, height() - 92);
+  const QPointF c(width() / 2.0, height() - 142);
   for (int i = 0; i < 12; ++i) {
     const double a = (angle_ - i * 30) * 3.14159265 / 180.0;
     const int alpha = 255 - i * 18;

@@ -17,6 +17,8 @@ class StartupSplash : public QWidget {
   void paintEvent(QPaintEvent* e) override;
  private:
   QLabel* stage_ = nullptr;
+  QLabel* percent_ = nullptr;
+  int percentValue_ = 3;
   QProgressBar* bar_ = nullptr;
   QTimer* timer_ = nullptr;
   int angle_ = 0;

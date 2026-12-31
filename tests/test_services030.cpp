@@ -320,14 +320,17 @@ int main(int argc, char** argv) {
         return {201, "{\"content\":{\"sha\":\"new\"}}"};
       }
     }
+    // 检查更新含预览版 beta：查 releases 列表，beta 版最高被选中
     if (p == QStringLiteral("/repos/kaylechou/propresenter-lyric-tool-"
-                            "native/releases/latest"))
+                            "native/releases"))
       return {200, QStringLiteral(
-                       "{\"tag_name\":\"v9.9.9\",\"html_url\":\"%1/r\","
+                       "[{\"tag_name\":\"v9.9.8\",\"assets\":[]},"
+                       "{\"tag_name\":\"v9.9.9-beta.1\","
+                       "\"prerelease\":true,\"html_url\":\"%1/r\","
                        "\"assets\":[{\"name\":\"pkg.zip\","
                        "\"browser_download_url\":\"%1/pkg.zip\"},"
                        "{\"name\":\"pkg.zip.sha256\","
-                       "\"browser_download_url\":\"%1/pkg.zip.sha256\"}]}")
+                       "\"browser_download_url\":\"%1/pkg.zip.sha256\"}]}]")
                        .arg(base)
                        .toUtf8()};
     if (p == QStringLiteral("/pkg.zip")) return {200, assetBody};

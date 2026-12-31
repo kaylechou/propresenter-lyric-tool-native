@@ -1,8 +1,17 @@
-# Qt 版 1.1.1 与 Electron 1.8.1 功能对照表（0.1.0 基线，1.0.0 集成发版更新）
+# Qt 版与 Electron 1.8.1 功能对照表（历史快照 + 当前口径）
 
-> 2026-12-16 实读 qt-native 全部文档与代码后逐项核对。状态四档：**完整**（代码+本机/CI 测试）／**部分**（有但不全）／**缺失**（没有入口或未接）／**已写未真机验**（本机/CI 验过，Win/Mac/ProPresenter/PowerPoint 真机未验）。字节一致不等于渲染正确。
+> **失效标注（2026-12-31）**：下表是 2026-12-16 实读、2026-12-21 批4-C 逐行重标的快照（当时口径 1.1.1 未发布+批1–4 重构）。此后已发 1.2.0-beta.1～beta.8 并有一批未发版改动，表中多行状态/依据已过期，**不要再按表中行状态判断当前完整度**；当前口径见紧接的「当前时点」节，功能清单以 README/CHANGELOG/五语 USER_GUIDE 为准。状态四档定义保留：**完整**（代码+本机/CI 测试）／**部分**（有但不全）／**缺失**（没有入口或未接）／**已写未真机验**（本机/CI 验过，Win/Mac/ProPresenter/PowerPoint 真机未验）。字节一致不等于渲染正确。
 
-## 汇总
+## 当前时点（2026-12-31，beta.8 已发 + 未发版改动）
+
+- 版本：已发 1.2.0-beta.8（pre-release 验收版）；未发版改动记 CHANGELOG「未发布（beta.9 候选）」节，未打包、未改版本号。
+- 数字（本机实核）：ctest 45 套件（`tests/CMakeLists.txt` add_test 45，`ctest -N` 45）；❓注册 456（help_coverage_tests 断言 456）；9 模块、34 主题不变。
+- 快照后主要增量：beta.1–beta.8 的真机反馈/审计修复（字体下拉拖动条与自身预览、标签差异化配色、色板/字号可选、高级设置 8 分组、滚动对象可选、长操作弹窗、Google 验证码、PDF 乱码转 OCR、异常净化、21.4.2 对齐）+ 未发版（滚动按页/滚动文本分页、启动进度百分比、预览编辑框加大、检查更新含 beta、整合审计 P0/P1、三项决定：默认歌词 100/歌名 120·115、拼音/英文描边可选默认关、分组主歌1/2/3 对齐样件；安装包 Mac 最低 macOS 12、VC 运行库/LICENSE 随包、卸载清理、CI 硬断言）。
+- 快照中已失效的典型行：Paddle/模型与 pdftoppm「未随包」（现随包）、PDF「多栏/表格/旋转不做」（现基础还原）、.proTheme「application_version 7.11」（现 21.4.2 口径）、五语说明「部分内容过时」（2026-12-31 已同步 beta.8+未发版，ja/ko/zh-TW 母语未校对）。
+- 仍成立：缺失仅 .pro6（用户决定砍掉）；Win/Mac 真机、ProPresenter 21.4.2/PowerPoint 真机渲染、真实网络/云 OCR、Apple Silicon 真机、ja/ko 母语校对均未验——本机/CI 绿不等于真机可用。
+- 下表汇总数（122 项：完整 56、部分 9、缺失 1、已写未真机验 56）为 2026-12-21 快照机数，未按当前时点重标，不代表当前完整度。
+
+## 汇总（2026-12-21 快照，已失效，见上）
 
 共 122 项：完整 56、部分 9、缺失 1、已写未真机验 56（2026-12-21 批4-C 逐行重标、批4集成收口复核机数一致：统一口径真实服务/真机未验一律已写未真机验，汇总由 hidden_files/batch4c/comparison_relabel.py 从行内机数生成；另系统托盘/多窗口 1 项待核不计。缺失仅 .pro6（用户决定砍掉）。）
 
@@ -16,8 +25,8 @@
 | 粘贴/剪贴板粘贴/清空 | 粘贴歌词、剪贴板、清空 | 完整 | 界面入口已接，连接测试覆盖 | USER_GUIDE.md:22-33；app/mainwindow_import.cpp |
 | 文本/字幕文件导入 | txt/md/srt/vtt/lrc/ass，内容识别 | 完整 | 多格式解析与对齐测试通过 | README.md:30；tests/test_import.cpp |
 | 文件编码 | UTF-8/UTF-16/GBK 等 | 完整 | Windows 中文路径宽字符打开已修，CI 通过 | CHANGELOG.md OCR/CI 条；tests/test_import.cpp |
-| 图片 OCR 只取歌词 | 多引擎 OCR（快速/Paddle/云端） | 部分 | 默认快速 tesseract 随包简体+英文，29 包清单可选下载 27 包（帮助→OCR 语言包，钉版 tessdata_fast）；帮助→OCR 引擎设置可选 Paddle（外部命令行+模型目录契约）/云端（端点+密钥、手动选才上传），找不到自动降级快速识别并提示；Mac gif 先转码 png；Paddle 模型/云端端点未随包、真实歌谱未验 | OCR_PACKAGING.md 多引擎节；core/import.hpp OcrEngineConfig |
-| PDF 歌谱提取 | PDF 提取歌词 | 部分 | 文本型内置提取+双栏基础还原（x 坐标分栏先左后右、标题/页脚归位）；扫描型自动转 OCR（pdftoppm 随包布局优先、系统 PATH 兜底，暂存脚本+CI 校验已备但预构建包未随包）；加密不转；多栏/表格/旋转页不做 | OCR_PACKAGING.md 扫描 PDF 节；core/import.hpp orderPdfTextRuns/resolvePdfRenderer |
+| 图片 OCR 只取歌词 | 多引擎 OCR（快速/Paddle/云端） | 部分 | 默认快速 tesseract 随包简体+英文，29 包清单可选下载 27 包（帮助→OCR 语言包，钉版 tessdata_fast）；帮助→OCR 引擎设置可选 Paddle（外部命令行+模型目录契约）/云端（端点+密钥、手动选才上传），找不到自动降级快速识别并提示；Mac gif 先转码 png；Paddle 程序与模型 1.1.0 起随包、云端端点自备；真实歌谱未验（2026-12-31 更正） | OCR_PACKAGING.md 多引擎节；core/import.hpp OcrEngineConfig |
+| PDF 歌谱提取 | PDF 提取歌词 | 部分 | 文本型内置提取+双栏基础还原（x 坐标分栏先左后右、标题/页脚归位）；扫描型/乱码型自动转 OCR（pdftoppm 随包优先、系统 PATH 兜底）；坏/截断/超限/加密不转、明确报错；多栏/表格/旋转页基础还原（2026-12-31 更正） | OCR_PACKAGING.md 扫描 PDF 节；core/import.hpp orderPdfTextRuns/resolvePdfRenderer |
 | 导入 .pro / 导入主题样式 | 菜单 importPro、导入主题/版式 | 完整 | 0.4.0 文件菜单导入 .pro（每页取最大字号段、分组/CCLI/快捷键）与导入 .proTheme 文字样式入主题列表；导出→导入闭环测试 | UI_ALIGN.md:136,144,153；app/mainwindow.cpp 文件菜单+mainwindow_040.cpp 实现（审计 D 更正过期依据） |
 | 载入示例 | 菜单 demo 载入示例 | 完整 | 0.2.0 歌词菜单「载入示例」，ui020 测试 | UI_ALIGN.md:136；USER_GUIDE.md:124-125 |
 
@@ -118,7 +127,7 @@
 | .txt 段落名行 | H7 格式 | 完整 | 空白页不导出，矩阵 36/36 | USER_GUIDE.md:130-140 |
 | .pro | ProPresenter 文稿 | 已写未真机验 | 21.4.2 口径、分组/转场/媒体引用/装饰/多段 RTF，schema 回验逐字节；真机导入未验 | PRO_EXPORT_GAPS.md；RELEASE_CHECKLIST.md:62 |
 | .pptx | 真实 OOXML | 已写未真机验 | 三重验证+python-pptx 读回；PowerPoint/WPS/手机真机未验 | RELEASE_CHECKLIST.md:64-65 |
-| .proTheme 各页分别文件 | 各页 .proTheme | 已写未真机验 | 7/7 回验；每份含 15 slide 口径与 application_version 7.11 待真机确认 | DECISIONS.md:100-110 |
+| .proTheme 各页分别文件 | 各页 .proTheme | 已写未真机验 | 7/7 回验；每份含 15 slide 口径与 21.4.2 ApplicationInfo，主题渐变一并导出；真机确认待验（2026-12-31 更正） | DECISIONS.md:100-110 |
 | .pro6 | Electron 有导出 pro6 | 缺失 | 用户决定砍掉，不做（有意缺失） | DECISIONS.md:24；UI_ALIGN.md:136 |
 | .probundle | Electron 有 probundle | 已写未真机验 | 0.4.0 Media/+PDF/+<歌名>.pro（+背景视频），zip 结构测试 | UI_ALIGN.md:136,153 |
 | 背景图/视频进导出 | 预览背景写入导出 | 已写未真机验 | 0.4.0 背景图进 .pptx、背景视频每页挂 .pro 并进 .probundle（≤100MB） | core/include/lyriccore/export_options.hpp:72-74 |
@@ -168,14 +177,14 @@
 | Mac universal .app zip | arm64+x64 分包 | 已写未真机验 | universal 单包 CI 生成，真机启动/Gatekeeper/Intel 切片待验 | PACKAGING.md:173-175 |
 | 代码签名 | 未签名 | 已写未真机验 | 用户决定维持未签名不购证书；Win/Mac 首次打开放行法写清于发版说明/README/使用说明/关于 | DECISIONS A17；release-notes/RELEASE_NOTES_1.0.0.md |
 | 应用图标 | LOGO 图标 | 已写未真机验 | ico/icns 接入 CI 编译，实际显示待真机 | PACKAGING.md:178-180 |
-| OCR 随包 | Electron 多引擎 | 已写未真机验 | tesseract 随包 CI 冒烟 HELLO；Paddle/云端为可选接入点、pdftoppm 随包布局与暂存脚本已备但三者均未随包分发；真实歌谱未验 | OCR_PACKAGING.md 多引擎/扫描 PDF 节 |
+| OCR 随包 | Electron 多引擎 | 已写未真机验 | tesseract/Paddle/模型/pdftoppm 均随包（CI 冒烟）；云端为自备端点可选接入；真实歌谱未验（2026-12-31 更正） | OCR_PACKAGING.md 多引擎/扫描 PDF 节 |
 | 分发渠道 | GitHub+pluwen 第9分享+TG | 部分 | 1.0.0 用户决定：GitHub Releases 为准+pluwen 第 9 分享用户手动上传（清单 PLUWEN_UPLOAD_1.0.0.md）+TG 每件一份只 push；更新检查只认 GitHub | DECISIONS A16 |
 
 ## 文档
 
 | 功能 | Electron 1.8.1 | Qt 状态（1.1.1 未发布+批1-4 重构） | 差异与缺口 | 依据 |
 |---|---|---|---|---|
-| 使用说明五语 | 应用内说明 | 部分 | 五语章节齐，zh-TW/en/ja/ko 机器翻译未经母语校对；部分内容已过时（翻译语言数） | DECISIONS.md:23；USER_GUIDE.md:87 |
+| 使用说明五语 | 应用内说明 | 部分 | 五语章节齐，2026-12-31 已同步 beta.8+未发版正文；zh-TW/en/ja/ko 未经母语校对（2026-12-31 更正） | DECISIONS.md:23；USER_GUIDE.md:87 |
 | README/CHANGELOG | 只写当前版+历史 | 部分 | 按模块记录，补丁流程已定 | README.md；ARCHITECTURE.md 补丁节 |
 
 ## 真机
@@ -210,8 +219,8 @@
 | 文件夹导出格式选择 | txt/pro/pptx 可选 | 已写未真机验 | 0.4.0 txt/pro/pptx 下拉可选 | app/mainwindow_library.cpp:273-296 |
 | LRCLIB/Musixmatch/中央库来源 | 多来源候选入共识 | 已写未真机验 | 0.3.0 LRCLIB 直连+备用兜底、Musixmatch 有密钥查、中央库注入基址查，全部入共识池 | SEARCH_ALIGN.md:81-84,115-117 |
 | 共识增量/译文对跨语言比对 | 增量到达、跨语言比对 | 已写未真机验 | 1.0.0 共识增量会话（分批入池去重重算）+跨语言结构关联（只关联不合并）；真实多来源增量呈现未真机验 | core/include/lyriccore/search.hpp 跨语言/增量节 |
-| OCR 语言包数量 | 29 个语言包+Paddle+云端 | 部分 | 清单已扩到 29 包（随包 chi_sim+eng + 27 包可选下载，与 Electron tessdata 实列对齐）；Paddle/云端接入点已落地但模型/端点未随包 | OCR_PACKAGING.md 语言包/多引擎节 |
-| 扫描 PDF 自动转 OCR | 扫描版走 OCR | 已写未真机验 | 自动串联（pdftoppm 随包优先/PATH 兜底渲染+逐页 OCR，工具/引擎/渲染失败分开报错）；预构建 pdftoppm 未随包；加密不转 | core/import.hpp resolvePdfRenderer；tools/ci/stage_pdf_renderer.py |
+| OCR 语言包数量 | 29 个语言包+Paddle+云端 | 部分 | 清单 29 包（随包 chi_sim+eng + 27 包可选下载，与 Electron tessdata 实列对齐）；Paddle 模型随包、云端端点自备（2026-12-31 更正） | OCR_PACKAGING.md 语言包/多引擎节 |
+| 扫描 PDF 自动转 OCR | 扫描版走 OCR | 已写未真机验 | 自动串联（pdftoppm 随包优先/PATH 兜底渲染+逐页 OCR，工具/引擎/渲染失败分开报错）；坏/截断/超限/加密不转（2026-12-31 更正） | core/import.hpp resolvePdfRenderer；tools/ci/stage_pdf_renderer.py |
 | 反馈列表/回执/待提交 | 我的反馈/回执缓存 | 已写未真机验 | 0.3.0 本地回执（待提交）+Issues 状态刷新列表、双击打开 | core/services.hpp:95-142 |
 | 更新自动下载选线 | GitHub→pluwen→备用自动选 | 已写未真机验 | GitHub→Enzonic 镜像（默认基址）→普鲁文（配置分享）→备用模板，离线假服务端验选线+默认/off 断言；真实镜像三件包下载 sha256 随发版核对，真机未验 | app/mainwindow_services030.cpp downloadUpdateFile |
 

@@ -97,13 +97,16 @@ int main() {
   CHECK(compareVersions("v1.8", "1.8.0") == 0);
   CHECK(compareVersions("1.10.0", "1.9.9") > 0);
   CHECK(compareVersions("2.0.0-beta.1", "1.9.9") > 0);
-  // 1.2.0-beta.1 验收版：-beta 后缀剥离后按数字版本比较
+  // 检查更新含预览版 beta（用户定）：semver 预发布排序
   CHECK(compareVersions("1.2.0-beta.1", "1.1.0") > 0);
-  CHECK(compareVersions("v1.2.0-beta.1", "1.2.0") == 0);
-  CHECK(compareVersions("1.2.0-beta.1", "1.2.0-beta.2") == 0);
+  CHECK(compareVersions("v1.2.0-beta.1", "1.2.0") < 0);   // 正式 > 预览
+  CHECK(compareVersions("1.2.0-beta.8", "1.2.0-beta.7") > 0);
+  CHECK(compareVersions("1.2.0-beta.10", "1.2.0-beta.9") > 0);
   CHECK(compareVersions("1.2.0-beta.1", "1.2.1") < 0);
-  CHECK(isNewerVersion("v1.2.0-beta.1", "1.1.0"));
-  CHECK(!isNewerVersion("1.2.0", "1.2.0-beta.1"));  // 后缀不参与比较
+  CHECK(isNewerVersion("v1.2.0-beta.8", "1.2.0-beta.7"));
+  CHECK(isNewerVersion("1.2.0", "1.2.0-beta.8"));
+  CHECK(!isNewerVersion("1.2.0-beta.8", "1.2.0"));
+  CHECK(compareVersions("1.2.0+build5", "1.2.0") == 0);
   CHECK(compareVersions("bad", "1.0") == 0);
   CHECK(isNewerVersion("1.9.0", "1.8.1") && !isNewerVersion("1.8.1", "1.8.1"));
 
@@ -124,7 +127,7 @@ int main() {
     CHECK_EQ(r.latestVersion, std::string("1.9.0"));
     CHECK_EQ(r.usedRoute, std::string("direct"));
     CHECK(seen.size() == 1);
-    CHECK_EQ(seen[0], std::string("https://api.github.com/repos/owner/repo/releases/latest"));
+    CHECK_EQ(seen[0], std::string("https://api.github.com/repos/owner/repo/releases?per_page=30"));
     CHECK_EQ(r.downloadUrl, std::string("https://example.invalid/app.zip"));
   }
   {
@@ -271,11 +274,28 @@ int main() {
     CHECK_EQ(r.releaseUrl, std::string("https://example.invalid/r2"));
     auto bad = parseUpdateReleaseJson("not json", "0.1.0");
     CHECK(!bad.ok && !bad.error.empty());
+    // releases 列表含 beta：跳 draft、取最高版（beta.9 > 正式 1.1.0
+    // 与 beta.8），当前 beta.8 应报有更新
+    const std::string list =
+        R"([{"tag_name":"v1.2.0-beta.8","prerelease":true,"assets":[]},)"
+        R"({"tag_name":"v9.9.9","draft":true,"assets":[]},)"
+        R"({"tag_name":"v1.1.0","assets":[]},)"
+        R"({"tag_name":"v1.2.0-beta.9","prerelease":true,)"
+        R"("html_url":"https://example.invalid/b9","assets":[)"
+        R"({"name":"a-windows.exe",)"
+        R"("browser_download_url":"https://example.invalid/b9.exe"}]}])";
+    auto lr = parseUpdateReleaseJson(list, "1.2.0-beta.8", "windows");
+    CHECK(lr.ok && lr.updateAvailable);
+    CHECK_EQ(lr.latestVersion, std::string("1.2.0-beta.9"));
+    CHECK_EQ(lr.downloadUrl, std::string("https://example.invalid/b9.exe"));
+    auto lr2 = parseUpdateReleaseJson(list, "1.2.0-beta.9", "windows");
+    CHECK(lr2.ok && !lr2.updateAvailable);
+    CHECK(!parseUpdateReleaseJson("[]", "1.0.0").ok);
     // checkForUpdate 同口径选平台附件
     UpdateConfig pc = defaultUpdateConfig("0.1.0", "macos");
     auto r2 = checkForUpdate(pc, [&](const HttpRequest& req) {
       CHECK(req.url.find("/repos/kaylechou/"
-                         "propresenter-lyric-tool-native/releases/latest") !=
+                         "propresenter-lyric-tool-native/releases?per_page=30") !=
             std::string::npos);
       return HttpResponse{200, multi, ""};
     });

@@ -9,6 +9,7 @@
 #include "lyriccore/utf8.hpp"
 #include <algorithm>
 #include <cmath>
+#include <map>
 #include <string>
 #include <vector>
 namespace lyriccore::exportsanitize {
@@ -163,5 +164,68 @@ inline void sanitizePageStyles(
     if (po.align) po.align = clampAlign(*po.align);
     if (po.lineHeight) po.lineHeight = clampD(*po.lineHeight, 0.5, 3.0, 1.0);
   }
+}
+
+// 滚动文本分页插入（.pro/.pptx 共用）：按 afterPage 插入合成页
+// （isScrollPage，sectionName=label 或「滚动文本」，单行文本），
+// 并把逐页样式与（pptx）译文索引重映射到新页序；同位置多页保
+// 输入顺序。text 净化后为空跳过；上限 50 页防异常设置爆页数。
+inline void insertScrollPages(
+    std::vector<Page>& pages,
+    const std::vector<ScrollTextPage>& scrollPages,
+    std::map<int, PageStyleOverride>& pageStyles,
+    std::vector<std::vector<std::string>>* translations = nullptr) {
+  struct Item { int pos; size_t order; Page page; };  // pos=插入点(原页序)
+  std::vector<Item> items;
+  const int n = (int)pages.size();
+  for (size_t i = 0; i < scrollPages.size() && items.size() < 50; ++i) {
+    std::string text = sanitizeUtf8(scrollPages[i].text);
+    // 去首尾空白（含全角空格按字节粗去 ASCII 空白即可，中间保留）
+    const size_t b = text.find_first_not_of(" \t\r\n");
+    if (b == std::string::npos) continue;
+    const size_t e = text.find_last_not_of(" \t\r\n");
+    text = text.substr(b, e - b + 1);
+    if (text.size() > 4000) text.resize(4000);
+    Page pg;
+    pg.isScrollPage = true;
+    std::string label = sanitizeUtf8(scrollPages[i].label);
+    pg.sectionName = label.empty() ? std::string("滚动文本") : label;
+    pg.lines = {text};
+    const int ap = scrollPages[i].afterPage;
+    const int pos = ap == -2 ? 0 : ap < 0 ? n
+                    : std::min(ap + 1, n);
+    items.push_back({pos, i, pg});
+  }
+  if (items.empty()) return;
+  std::stable_sort(items.begin(), items.end(),
+                   [](const Item& a, const Item& b) {
+                     return a.pos != b.pos ? a.pos < b.pos
+                                           : a.order < b.order;
+                   });
+  std::vector<Page> out;
+  std::map<int, PageStyleOverride> newStyles;
+  std::vector<std::vector<std::string>> newTr;
+  size_t ii = 0;
+  auto flush = [&](int pos) {
+    while (ii < items.size() && items[ii].pos == pos) {
+      out.push_back(items[ii].page);
+      if (translations) newTr.emplace_back();
+      ++ii;
+    }
+  };
+  for (int i = 0; i < n; ++i) {
+    flush(i);
+    if (auto it = pageStyles.find(i); it != pageStyles.end())
+      newStyles[(int)out.size()] = it->second;
+    out.push_back(pages[i]);
+    if (translations)
+      newTr.push_back(i < (int)translations->size()
+                          ? (*translations)[i]
+                          : std::vector<std::string>{});
+  }
+  flush(n);
+  pages = std::move(out);
+  pageStyles = std::move(newStyles);
+  if (translations) *translations = std::move(newTr);
 }
 }  // namespace lyriccore::exportsanitize

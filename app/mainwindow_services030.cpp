@@ -991,8 +991,9 @@ bool MainWindow::downloadUpdateFile(const QString& url,
                                 Qt::QueuedConnection);
     }
   });
+  QPointer<MainWindow> selfPtr(this);  // B4 判空
   connect(cancelBtn, &QPushButton::clicked, this,
-          [this] { requestOpCancel(); });
+          [selfPtr] { if (selfPtr) selfPtr->requestOpCancel(); });
   struct CancelBtnGuard {
     QPushButton* b;
     ~CancelBtnGuard() {

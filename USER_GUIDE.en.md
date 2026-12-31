@@ -1,6 +1,8 @@
 # User Guide — Lyric Conversion Tool, Qt edition (English)
 
-> Status: 1.2.0-beta.8 acceptance build (pre-release) is out, including 1.1.1 and the UI rebuild (batches 1-4); real-device acceptance is still pending. This guide covers implemented features only.
+> Status: 1.2.0-beta.9 acceptance build (pre-release) is out, including 1.1.1 and the UI rebuild (batches 1-4); real-device acceptance is still pending. This guide covers implemented features only.
+> New in beta.9: startup splash shows a progress percentage; scrolling can be set per page and scrolling-text pages can be added (title and lyrics do not scroll, only the added page does); update checks include beta pre-releases; the preview edit box is larger with selectable font and size; default sizes are lyrics 100, title 120 (115 with an artist line); pinyin/English stroke is optional and off by default; group names match ProPresenter samples (主歌1/2/3); case transform fixed; empty lyrics / too-small text warn explicitly on export; bad PDFs report a clear error instead of going to OCR; Mac minimum is macOS 12. See the body sections for details.
+> New in beta.8: every colour is selectable from a palette (preset palette + custom picker + hex kept); font size via dropdown + slider; title font via dropdown with each font previewing itself; Google captcha popup, section-end custom next-line input, and preview entry overflow fixed; advanced settings grouped; scrolling text object selectable (lyrics/title/next line/section label/custom notice) with speed/direction/repeat/fade; next-line stroke follow switch; export sanitisation and ProPresenter 21.4.2 alignment.
 > New in beta.7: section labels are color-coded by type (per-type palette dropdown / custom color on the Sections page; group hotkeys via dropdown); next-line bottom clipping fixed; all text boxes expand with font size without clipping, and preview/export explicitly warn when auto-shrinking hurts readability (repaginate / split long lines); PDFs with subset fonts lacking ToUnicode fall back to OCR instead of garbled text; Google captcha can be solved in the system browser, then retry or skip. Section-end next line can show the next section, hide, or use custom text; stroke/shadow/gradient toggles default off; menu actions also appear at the top of each module; the font dropdown shows all fonts on first open; long operations (update/search/import/OCR/export/translate/sync/feedback) show a progress/result popup.
 > Proofreading note: the five language versions were proofread for consistent terminology, not by native speakers. The tool connects to nine AI providers, but no usable credentials were available on this machine, so no AI proofreading was used this time.
 > Items marked "real-device verification pending" are verified locally and in CI,
@@ -13,6 +15,8 @@
 ---
 
 ## Quick start
+
+On launch a splash screen shows the current stage plus a progress percentage (it only moves forward, reaching 100% before the main window opens), so a slow machine still shows that the app is starting.
 
 1. Paste lyrics on the Import page, or import a file.
 2. Fill in the title and artist.
@@ -29,7 +33,8 @@
 - Image recognition keeps lyrics only. Fast recognition (tesseract, bundled Simplified Chinese + English, runs locally) is the default; real sheet music is pending real-device verification.
 - Help → "OCR engine settings" can select Enhanced recognition (PaddleOCR, local; from 1.1.0 the program and models are bundled, or you can supply your own) or Cloud recognition (bring your own API endpoint and key; the image is uploaded only when you select it). If the selected engine is missing or unconfigured, fast recognition is used instead and you are told.
 - Help → "OCR language packs" lists 29 packs: Simplified Chinese and English are bundled, the other 27 are optional downloads. After downloading, set the recognition language in engine settings, e.g. chi_tra+eng.
-- Scanned PDFs (no text layer) are rendered to page images and recognised automatically: the pdftoppm renderer bundled with the app is used first, a system-installed one second; if neither exists you are told to install Poppler or export pages as images. Encrypted PDFs are not recognised.
+- Scanned PDFs (no text layer), and PDFs whose subset fonts lack ToUnicode (garbled text layer), are rendered to page images and recognised automatically: the pdftoppm renderer bundled with the app is used first, a system-installed one second; if neither exists you are told to install Poppler or export pages as images.
+- Bad PDFs are not sent to OCR; they report a clear error instead: damaged/truncated (missing end marker), over 128 MB, or encrypted. Re-export or re-download, compress or split, or remove the password first.
 - Search lyrics across the web. Direct connection first; if that fails, the backup route is used.
 - Results from multiple sources are compared, and a recommended text is highlighted. Recommendation only — nothing is overwritten automatically.
 - The real search service is pending real-device verification.
@@ -56,10 +61,11 @@
 
 ### 4. Font
 
-- Lyric font size, based on a canvas height of 720.
+- Lyric font size, based on a canvas height of 720, default 100; title default 120, or 115 with an artist line (matching the ProPresenter samples). Size is selectable: preset dropdown plus slider, or type a value; all three stay in sync.
 - The canvas follows the output screen; font size scales proportionally.
-- Pick a font from the system font list.
-- Text colour as #rrggbb.
+- Pick a font from the system font list (each dropdown item previews in its own font, all fonts show on first open, and newly installed fonts are re-enumerated when you enter the Font/Style pages — no restart needed).
+- Text colour via palette: preset palette, custom picker, or #rrggbb, all kept in sync; after applying a theme the palette shows the theme colour, not the old one. A hand-picked colour and a gradient override each other by whichever you set last, never silently.
+- Stroke, shadow, and gradient switches default off and can be turned on on the Font page; pinyin and English stroke is a separate option, off by default (Advanced settings).
 - Bold and italic switches.
 - Left, right, or centre alignment.
 - Line spacing multiplier.
@@ -111,6 +117,8 @@
 - Preview zoom adjustable as a percentage. Background image/video can be set.
 - Shows the section name and decoration information.
 - Shows the whole-block-inside-canvas check result. Right-click a page to set its theme.
+- The edit panel on the right is larger: canvas and editor split with a draggable divider, and the text edit box is taller with larger type; on a small window (1024×640) the page scrolls instead of entries overflowing or overlapping. In per-character / per-sentence editing, font is a dropdown (self-previewing) and size is an absolute value from a dropdown plus slider — no typing font names or multipliers.
+- Right-click a page to set its scrolling (follow song / this page scrolls / this page does not scroll) or to add a scrolling-text page after it; applying a theme or adding a scrolling page keeps you on the current page instead of jumping back to page one.
 - Preview and export share the same geometry. Real-device rendering is pending verification.
 
 ### 9. Library
@@ -136,7 +144,7 @@ Menu order follows the app itself: File, Lyrics, Edit, View, Language, Help.
 - **Edit**: undo, redo, cut, copy, paste, select all, find, find and replace.
 - **View**: switch among 5 interface themes (appearance only), preview zoom, present (output screen), preview background video, full screen.
 - **Language**: switch the interface language — Simplified Chinese, Traditional Chinese, English, Japanese, Korean.
-- **Help**: user guide, run log, check for updates, download update (verified automatically), feedback, my feedback/receipts, OCR language packs, OCR engine settings, GitHub library sync, central shared library, about. Update checks connect directly first and use the backup route only if that fails. Real-device verification pending.
+- **Help**: user guide, run log, check for updates, download update (verified automatically), feedback, my feedback/receipts, OCR language packs, OCR engine settings, GitHub library sync, central shared library, about. Update checks include beta pre-releases (a beta build can find a newer beta; a release outranks the same-number beta), connect directly first, and use the backup route only if that fails. Real-device verification pending.
 
 ## Export
 
@@ -150,8 +158,19 @@ Menu order follows the app itself: File, Lyrics, Edit, View, Language, Help.
 - **.pptx**: a real PowerPoint file. The canvas ratio follows the selected output screen.
 - Each page's notes contain the section name, song title, and page number.
 - Real-device opening is pending verification.
-- **.proTheme**: exported from the Style page, one file per page. The 15 slides include title page, pinyin, translation, decoration, and section examples (1.1.0).
+- **.proTheme**: exported from the Style page, one file per page. The 15 slides include title page, pinyin, translation, decoration, and section examples (1.1.0), including the theme gradient.
+- Group names match the ProPresenter samples: 主歌一/二/三 export as 主歌1/2/3 with the samples' shared group IDs and hotkeys (Verse A, Chorus C, and so on; your own colours/hotkeys win), and import normalises them back instead of creating duplicate groups.
+- Case transform (upper / lower / capitalise) applies literally and no longer splits lyrics into one word or one character per line.
+- Empty lyrics are not exported: with no valid lyric page (including control characters only) export fails with a clear message, creates no shell file, and never overwrites or deletes an existing file.
+- Too-small text warns first: when a long line auto-shrinks to small/unreadable, preview and export say so and ask you to confirm; cancel to repaginate, split long lines, or reduce the base size instead of exporting silently.
 - Real-device import is pending verification.
+
+## Advanced settings and scrolling
+
+- Advanced settings are organised into 8 groups: font effects; paragraphs and margins; title page; shape and next line; section labels; transitions and scrolling; CCLI; arrangements and timeline. After saving, related controls such as the Font page reflect the values back.
+- The scrolling-text object is selectable — lyrics, title, next line, section label, custom notice — each with its own switch; speed, direction, repeat, repeat distance, left/right fade, and start-off-screen are all selectable.
+- Per-page scrolling: right-click three modes (follow song / this page scrolls even if song-wide scrolling is off / this page does not scroll even if it is on; word-by-word reveal does not override an explicit no-scroll), or write e.g. 2,4-6 / !3 in Advanced settings (page numbers include the title page).
+- Scrolling-text pages: add one after a page from the right-click menu, or write one "page|text" line each in Advanced settings. Title and lyrics do not scroll; only the added page does, without turning on song-wide scrolling. Long text keeps its size and scrolls instead of shrinking; in .pptx it becomes a static page; the next-line hint never points at a scrolling page.
 
 ## Title page, two modes
 
@@ -180,7 +199,7 @@ Menu order follows the app itself: File, Lyrics, Edit, View, Language, Help.
 ## Unsigned app notice (1.1.0)
 
 - On Windows, SmartScreen may appear on first run: click "More info", then "Run anyway".
-- On Mac, drag the app to Applications, then right-click it and choose "Open" the first time (double-clicking is blocked by Gatekeeper).
+- On Mac the minimum is macOS 12 (packaged that way from the unreleased build on; the beta.8 Mac package in practice requires macOS 15, so systems below 15 cannot open beta.8 — please wait for the next build). Drag the app to Applications, then right-click it and choose "Open" the first time (double-clicking is blocked by Gatekeeper).
 - A Mac "damaged" message is usually the quarantine flag: run `xattr -cr "/Applications/Pro Pages tool.app"` in Terminal, then right-click to open.
 - Real-device installation and rendering on Windows and Mac are pending verification.
 

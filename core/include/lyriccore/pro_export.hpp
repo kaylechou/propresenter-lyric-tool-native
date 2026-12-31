@@ -8,8 +8,8 @@ namespace lyriccore {
 // 生成最小可用 .pro（21.4.2 schema 子集，手写 protobuf wire，字段号见
 // PREPARATION.md 第 4 节与 PRO_EXPORT_GAPS.md）。
 // 布局对齐 2026-12-15 对照版（s=canvasH/720，横向 x=70s、w=canvasW-140s）：
-// 歌词页中文 84s/拼音 34s/英文 42s，歌名页中文单行 110s、多行 92s、
-// 拼音 36s/英文 48s（取代旧歌名页 120s 无拼音/英文的做法）；
+// 歌词页中文基准 100s、拼音/英文按 34/84、42/84 比例，歌名页中文
+// 单行 120s、多行 115s（样件 115-130，2026-12-31 用户定）；
 // 逐行 Pinyin→Lyrics→English 三层紧贴（层间 +2s/+4s），整块垂直居中，
 // 放不下整块 shrink（fitBlock）。所有文本元素 scale_behavior=1
 // （展开以适应文本）；装饰元素 info=1、不写 scale_behavior。
@@ -26,7 +26,8 @@ namespace lyriccore {
 // 文字色用基准色的口径），粗斜/字号/字体仍逐字生效。逐字字号倍率
 // 进宽度估算与拼音字格（放大整页 shrink 入框）；框高几何不变，
 // 倍率过大时展开以适应文本可能与相邻层重叠（未真机验）。
-// 不考虑 7.16、不做 .pro6。uuid 由调用方注入以便测试确定性；空则内部生成。
+// 不考虑 7.16、不做 .pro6。无有效歌词（净化后为空）返回空字节=
+// 失败信号，调用方报错不写文件。uuid 由调用方注入以便测试确定性；空则内部生成。
 std::vector<uint8_t> exportPro(const Song& song, const std::vector<Page>& pages,
                                const ProOptions& opt = {},
                                const std::vector<std::string>& uuids = {});

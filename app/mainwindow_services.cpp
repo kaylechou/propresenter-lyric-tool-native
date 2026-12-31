@@ -13,6 +13,7 @@
 // 公开 Issue。基址可配置：env LYRICTOOL_FEEDBACK_BASE / QSettings
 // tqQtFeedbackBase，填 off 只走 Issues。
 #include "mainwindow_internal.hpp"
+#include <QPointer>
 #include "secure_base.hpp"
 #include <QComboBox>
 #include <QDesktopServices>
@@ -35,7 +36,7 @@
 #include <memory>
 
 #ifndef LYRICTOOL_VERSION
-#define LYRICTOOL_VERSION "1.2.0-beta.7"  // 无 CMake 注入时的 fallback
+#define LYRICTOOL_VERSION "1.2.0-beta.9"  // 无 CMake 注入时的 fallback
 #endif
 
 namespace {
@@ -118,7 +119,7 @@ void MainWindow::startUpdateLeg(const lyriccore::UpdateConfig& cfg,
   while (base.endsWith(QLatin1Char('/'))) base.chop(1);
   const QUrl url(base + QStringLiteral("/repos/") +
                  QString::fromUtf8(cfg.repo) +
-                 QStringLiteral("/releases/latest"));
+                 QStringLiteral("/releases?per_page=30"));  // 含预览版 beta
   QNetworkRequest request(url);
   request.setRawHeader("Accept", "application/vnd.github+json");
   request.setHeader(QNetworkRequest::UserAgentHeader,
@@ -353,10 +354,14 @@ QDialog* MainWindow::createFeedbackDialog() {
               opCancelBtn->setVisible(true);
               submitStatus->setText(
                   uiTr(QStringLiteral("qt.feedbackSubmitting")));
-              auto finishSubmitUi = [openBtn, cancelBtn, opCancelBtn] {
-                openBtn->setEnabled(true);
-                cancelBtn->setEnabled(true);
-                opCancelBtn->setVisible(false);
+              // B4：QPointer 判空，防对话框先销毁后悬垂。
+              QPointer<QPushButton> openPtr(openBtn);
+              QPointer<QPushButton> cancelPtr(cancelBtn);
+              QPointer<QPushButton> opCancelPtr(opCancelBtn);
+              auto finishSubmitUi = [openPtr, cancelPtr, opCancelPtr] {
+                if (openPtr) openPtr->setEnabled(true);
+                if (cancelPtr) cancelPtr->setEnabled(true);
+                if (opCancelPtr) opCancelPtr->setVisible(false);
               };
               while (workerBase.endsWith(QLatin1Char('/')))
                 workerBase.chop(1);

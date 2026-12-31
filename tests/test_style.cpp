@@ -125,7 +125,7 @@ int main(int argc, char** argv) {
   PptxOptions pptxOpt;
   applyTheme(*npcc, pptxOpt);
   CHECK(pptxOpt.fontName == "Proxima Nova");
-  CHECK(near(pptxOpt.strokeWidthPt, 63.0 / 35.0));
+  CHECK(near(pptxOpt.strokeWidthPt, 75.0 / 35.0));  // 75pt=100单位
   CHECK(pptxOpt.align == TextAlign::Right && near(pptxOpt.lineHeight, 1.2));
   CHECK(pptxOpt.shadow && near(pptxOpt.shadow->offset, 3));
 
@@ -167,8 +167,8 @@ int main(int argc, char** argv) {
   CHECK(contains(pptxThemed, "<a:spcPct val=\"120000\"/>"));
   CHECK(contains(pptxThemed, "outerShdw"));
   CHECK(contains(pptxThemed, "Proxima Nova"));
-  // 描边宽 63/35=1.8pt -> w=22860
-  CHECK(contains(pptxThemed, "<a:ln w=\"22860\">"));
+  // 描边宽 75/35≈2.143pt -> w=27214（2.142857*12700）
+  CHECK(contains(pptxThemed, "<a:ln w=\"27214\">"));
 
   auto pptxDefault = exportPptx(song, pages, PptxOptions{});
   CHECK(contains(pptxDefault, "algn=\"ctr\""));

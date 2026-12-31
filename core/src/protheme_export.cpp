@@ -38,6 +38,7 @@ struct LayerStyle {
   double lineHeight = 1.0;
   double strokeWidth = 0;
   Rgb strokeColor{1, 1, 1};
+  std::optional<TextGradient> gradient;  // 主题渐变（2026-12-31 补齐）
 };
 
 std::string stripSpaces(const std::string& s) {
@@ -58,7 +59,17 @@ Bytes fontMsg(const LayerStyle& st) {
   strField(font, 9, sanitizeUtf8(st.fontFamily)); strField(font, 10, face);
   return font;
 }
-// Attributes {1 font, 3 text_solid_fill, 4 underline_style（空）,
+// GradientFill {1 gradient{2 angle, 4 stops{1 color}}}，与 .pro
+// 同口径（样件：type/stops.position 不写，两色靠顺序）。
+Bytes gradientFillMsg(const TextGradient& gr) {
+  Bytes gradient; dblField(gradient, 2, gr.angle);
+  for (Rgb c : {gr.start, gr.end}) {
+    Bytes stop; lenField(stop, 1, colorMsg(c));
+    lenField(gradient, 4, stop);
+  }
+  Bytes fill; lenField(fill, 1, gradient); return fill;
+}
+// Attributes {1 font, 3 text_solid_fill / 14 text_gradient_fill,
 //   6 paragraph_style{1 alignment, 5 line_height_multiple,
 //                     13 text_list（空）},
 //   9 strikethrough_style（空）, 11 stroke_width, 12 stroke_color（描边>0 时）,
@@ -69,7 +80,10 @@ Bytes attrsMsg(const LayerStyle& base, const LayerStyle& eff,
   Bytes para; varField(para, 1, (uint64_t)base.align);
   dblField(para, 5, base.lineHeight); lenField(para, 13, Bytes{});
   Bytes attr; lenField(attr, 1, fontMsg(base));
-  lenField(attr, 3, colorMsg(base.color));
+  // 主题渐变双处写（元素级 14 + 逐段 custom 5，与 .pro/.pptx 一致）；
+  // 此前只写纯色、渐变被丢弃（2026-12-31 第11项）。fill oneof
+  // 二选一：有渐变不写 text_solid_fill(3)。
+  if (!base.gradient) lenField(attr, 3, colorMsg(base.color));
   lenField(attr, 4, Bytes{});
   lenField(attr, 6, para);
   lenField(attr, 9, Bytes{});
@@ -80,7 +94,13 @@ Bytes attrsMsg(const LayerStyle& base, const LayerStyle& eff,
     Bytes custom; lenField(custom, 1, range);
     lenField(custom, 12, fontMsg(eff));
     lenField(attr, 13, custom);
+    if (base.gradient) {
+      Bytes gradCustom; lenField(gradCustom, 1, range);
+      lenField(gradCustom, 5, gradientFillMsg(*base.gradient));
+      lenField(attr, 13, gradCustom);
+    }
   }
+  if (base.gradient) lenField(attr, 14, gradientFillMsg(*base.gradient));
   return attr;
 }
 // Shadow {2 angle, 3 offset, 4 radius, 5 color, 6 opacity}（主题原值）。
@@ -333,6 +353,10 @@ std::vector<uint8_t> exportProTheme(
         effective->lineHeight = clampD(*effective->lineHeight, 0.5, 3.0, 1.0);
     }
   }
+  // 空守卫（2026-12-31 第13项）：主题名或生效示例文本净化后为空
+  // 返回空字节=失败信号，不生成空壳 .proTheme 报成功。
+  if (trim(theme.name).empty()) return {};
+  if (effective && trim(effective->text).empty()) return {};
   UuidSource ids{uuids};
   const double sx = canvasW / 1920.0, sy = canvasH / 1080.0;
 
@@ -343,13 +367,18 @@ std::vector<uint8_t> exportProTheme(
   base.italic = theme.italic; base.align = theme.align;
   base.lineHeight = theme.lineHeight; base.strokeWidth = theme.strokeWidth;
   base.strokeColor = theme.strokeColor();
+  base.gradient = theme.gradient;
   LayerStyle eff = base;
   std::string effText = "Lyrics";
   if (effective) {
     effText = effective->text;
     if (effective->fontFamily) eff.fontFamily = *effective->fontFamily;
     if (effective->size) eff.size = *effective->size;
-    if (effective->color) eff.color = *effective->color;
+    if (effective->color) {
+      eff.color = *effective->color;
+      eff.gradient.reset();  // 用户显式纯色覆盖主题渐变
+      base.gradient.reset();
+    }
     if (effective->bold) eff.bold = *effective->bold;
     if (effective->italic) eff.italic = *effective->italic;
     if (effective->align) eff.align = *effective->align;

@@ -55,6 +55,8 @@ struct ProThemeEffectiveStyle {
 // - application_info 照 Electron PROTHEME_HEADER_BYTES 样本值
 //   （platform=1 macOS、platform_version 12.3、application=1、
 //   application_version 7.11 build "111816149"），未真机验。
+// 主题渐变双处写（元素级 text_gradient_fill + 逐段 custom，与
+// .pro 一致）；主题名/生效文本净化后为空返回空字节=失败信号。
 // uuids 可注入以便测试确定性（每 slide 元素+slide 各一，共 30 个）；
 // 空则内部生成。不考虑 7.16、不做 .pro6。
 std::vector<uint8_t> exportProTheme(

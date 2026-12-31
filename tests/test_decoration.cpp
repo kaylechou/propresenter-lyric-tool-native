@@ -57,9 +57,9 @@ int main() {
       }
     }
   }
-  // 基准字号 84 时与对照版数值一致
-  auto [top, tot] = block(84);
-  auto g = computeDecoration(DecorationKind::Corners, 1280, 720, top, tot, 84, 700);
+  // 基准字号 100（2026-12-31）时 k=1 与对照版数值一致
+  auto [top, tot] = block(100);
+  auto g = computeDecoration(DecorationKind::Corners, 1280, 720, top, tot, 100, 700);
   CHECK(near(g.arm, 150) && near(g.thickness, 5.333) && near(g.gapV, 30));
   // 导出贯通：pro/pptx 两档字号字节不同且含装饰
   Song song; song.title = "所有的荣耀归于祢";

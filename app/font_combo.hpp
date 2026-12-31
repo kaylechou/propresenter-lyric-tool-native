@@ -9,6 +9,8 @@
 #include <QListView>
 #include <QStyledItemDelegate>
 #include <functional>
+#include <QSignalBlocker>
+#include "lyriccore/font_names.hpp"
 namespace fontcombo {
 class FontItemDelegate : public QStyledItemDelegate {
  public:
@@ -70,5 +72,66 @@ inline QListView* setupView(QComboBox* combo, const QString& viewName) {
   view->setMaximumHeight(18 * 26 + 8);
   combo->setItemDelegate(new FontItemDelegate(combo));
   return view;
+}
+// 填充字体下拉（审计5 共用）：系统枚举全量、显示名+family data、
+// 当前字体不在表内时保留占位项不静默跳第一项。emptyText 非空时
+// 首项为「继承/不指定」(data 空)。
+inline void fillFamilies(QComboBox* combo, const QStringList& families,
+                         const QString& current,
+                         const QString& emptyText = QString()) {
+  if (!combo) return;
+  QSignalBlocker block(combo);
+  combo->clear();
+  if (!emptyText.isEmpty()) combo->addItem(emptyText, QString());
+  for (const QString& fam : families) {
+    const QString disp = QString::fromUtf8(
+        lyriccore::fontDisplayName(fam.toUtf8().toStdString()));
+    combo->addItem(disp, fam);
+    combo->setItemData(combo->count() - 1, fam, Qt::ToolTipRole);
+  }
+  int idx = combo->findData(current);
+  if (idx < 0 && !current.isEmpty()) {
+    combo->insertItem(emptyText.isEmpty() ? 0 : 1,
+                      QString::fromUtf8(lyriccore::fontDisplayName(
+                          current.toUtf8().toStdString())),
+                      current);
+    idx = combo->findData(current);
+  }
+  combo->setCurrentIndex(idx >= 0 ? idx : 0);
+}
+inline void syncFamily(QComboBox* combo, const QString& family) {
+  if (!combo) return;
+  const int idx = combo->findData(family);
+  if (idx >= 0 && idx != combo->currentIndex()) {
+    QSignalBlocker block(combo);
+    combo->setCurrentIndex(idx);
+  }
+}
+// 绝对字号预设（720 高基准，审计5：下拉/滑杆可选、内部换算倍率）
+inline const double* sizePresets(int& count) {
+  static const double k[] = {36, 48, 60, 72, 84, 92, 100, 110,
+                             120, 140, 160, 180, 200, 240, 300};
+  count = (int)(sizeof(k) / sizeof(k[0]));
+  return k;
+}
+inline void fillSizes(QComboBox* combo, double currentAbs) {
+  if (!combo) return;
+  QSignalBlocker block(combo);
+  combo->clear();
+  int n = 0;
+  const double* k = sizePresets(n);
+  for (int i = 0; i < n; ++i)
+    combo->addItem(QString::number(k[i], 'f', 0), k[i]);
+  int idx = -1;
+  for (int i = 0; i < combo->count(); ++i)
+    if (qFuzzyCompare(combo->itemData(i).toDouble(), currentAbs)) idx = i;
+  if (idx < 0) {
+    combo->insertItem(
+        0, QString::number(currentAbs, 'f',
+                           currentAbs == (int)currentAbs ? 0 : 1),
+        currentAbs);
+    idx = 0;
+  }
+  combo->setCurrentIndex(idx);
 }
 }  // namespace fontcombo

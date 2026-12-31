@@ -278,8 +278,9 @@ int main(int argc, char** argv) {
     // 段落页改名只改 song_ 不碰输入框：导出不得误重跑冲掉改名
     CHECK(win4.renameSection(0, QStringLiteral("主歌一")));
     CHECK(win4.exportProTo(tmp.path() + "/renamed.pro"));
+    // .pro 分组名对齐样件主歌1（2026-12-31），内部名仍主歌一
     CHECK(readAll(tmp.path() + "/renamed.pro")
-              .contains(QStringLiteral("主歌一").toUtf8()));
+              .contains(QStringLiteral("主歌1").toUtf8()));
 
     // 改输入后手动跑管线再改名：脏标记应已清，改名不被冲
     win4.setInputText(QStringLiteral(
@@ -288,7 +289,7 @@ int main(int argc, char** argv) {
     CHECK(win4.renameSection(0, QStringLiteral("主歌二")));
     CHECK(win4.exportProTo(tmp.path() + "/renamed2.pro"));
     CHECK(readAll(tmp.path() + "/renamed2.pro")
-              .contains(QStringLiteral("主歌二").toUtf8()));
+              .contains(QStringLiteral("主歌2").toUtf8()));
   }
 
   // ---- 批1b P0-E：txt 导出保鲜 + 长操作重入守卫 ----

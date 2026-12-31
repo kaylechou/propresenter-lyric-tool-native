@@ -110,7 +110,7 @@ int main() {
 
   // 主题形状几何：gen-* 有形状、非 gen 无
   CHECK(!themeShapes("gen-bottom-bar").empty());
-  CHECK(themeShapes("topograph").empty() || true);
+  CHECK(themeShapes("topograph").empty());  // 非 gen-* 主题无形状（恒真断言改真）
   {
     auto r = shapeRectFor("full", 1280, 720, 400, 200, 0, 0);
     CHECK(r.w == 1280 && r.h == 720);

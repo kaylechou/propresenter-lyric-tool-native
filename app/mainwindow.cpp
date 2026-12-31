@@ -16,6 +16,7 @@
 #include <QPlainTextEdit>
 #include <QPushButton>
 #include <QProgressBar>
+#include <QPointer>
 #include <QTimer>
 #include <QApplication>
 #include <QResizeEvent>
@@ -1047,14 +1048,26 @@ void MainWindow::ensureOpFeedbackDialog() {
   opDialogCancel_ = new QPushButton(opDialog_);
   opDialogCancel_->setObjectName(QStringLiteral("opFeedbackCancel"));
   opDialogCancel_->setFocusPolicy(Qt::ClickFocus);
+  // B4：取消 lambda 传 QPointer 并判空，防未来跨线程/销毁竞态。
+  QPointer<MainWindow> selfPtr(this);
   connect(opDialogCancel_, &QPushButton::clicked, this,
-          [this] { requestOpCancel(); });
+          [selfPtr] { if (selfPtr) selfPtr->requestOpCancel(); });
   row->addWidget(opDialogCancel_);
   opDialogClose_ = new QPushButton(opDialog_);
   opDialogClose_->setObjectName(QStringLiteral("opFeedbackClose"));
   opDialogClose_->setFocusPolicy(Qt::ClickFocus);
-  connect(opDialogClose_, &QPushButton::clicked, opDialog_,
-          &QDialog::close);
+  // 审计8：关闭钮运行中也可用；关后本轮进度转状态栏、不重弹。
+  QPointer<MainWindow> selfPtr2(this);
+  connect(opDialogClose_, &QPushButton::clicked, this, [selfPtr2] {
+    if (!selfPtr2) return;
+    selfPtr2->opDialogDismissed_ = true;
+    selfPtr2->opFailureShowing_ = false;
+    if (selfPtr2->opDialog_) selfPtr2->opDialog_->close();
+  });
+  connect(opDialog_, &QDialog::finished, this, [selfPtr2](int) {
+    if (selfPtr2 && !selfPtr2->opStack_.empty())
+      selfPtr2->opDialogDismissed_ = true;
+  });
   row->addWidget(opDialogClose_);
   layout->addLayout(row);
   opDialogAutoClose_ = new QTimer(this);
@@ -1064,6 +1077,9 @@ void MainWindow::ensureOpFeedbackDialog() {
 }
 void MainWindow::syncOpFeedbackDialog() {
   if (opStack_.empty()) return;
+  // 审计8：用户已关弹窗或正显示嵌套失败时，进度更新不重弹、
+  // 不覆盖失败文案（进度在状态栏继续显示）。
+  if (opDialogDismissed_ || opFailureShowing_) return;
   ensureOpFeedbackDialog();
   if (opDialogAutoClose_) opDialogAutoClose_->stop();
   const OpFrame& f = opStack_.back();
@@ -1081,7 +1097,7 @@ void MainWindow::syncOpFeedbackDialog() {
   opDialogCancel_->setVisible(f.cancellable);
   opDialogCancel_->setEnabled(opCancellable());
   opDialogClose_->setText(uiTr(QStringLiteral("button.close")));
-  opDialogClose_->setEnabled(false);
+  opDialogClose_->setEnabled(true);  // 运行中可关（审计8）
   if (!opDialog_->isVisible()) opDialog_->show();
   // 不 raise/activate：进度更新不抢焦点（beta.8）
 }
@@ -1108,6 +1124,11 @@ MainWindow::OpToken MainWindow::beginOpProgress(const QString& stageText,
   frame.elapsed.start();
   frame.token = std::make_shared<OpCancelToken>();
   const OpToken token = frame.token;
+  if (opStack_.empty()) {
+    opDialogDismissed_ = false;  // 新一轮长操作重新允许弹窗
+    opFailureShowing_ = false;
+    pendingOpFailures_.clear();
+  }
   opStack_.push_back(std::move(frame));
   if (status_) status_->setStyleSheet(QString());
   syncOpMirror();
@@ -1183,6 +1204,25 @@ void MainWindow::endOpFrame(const OpToken& token, OpOutcome outcome,
     // 内层结束恢复外层阶段/进度/用时（嵌套不互相覆盖）。
     syncOpMirror();
     applyOpFrameToUi();
+    if (outcome == OpOutcome::Fail) {
+      // 审计8：嵌套失败必须弹窗/持久提示，不只剩状态栏被外层覆盖。
+      const QString msg = finalText.isEmpty()
+          ? uiTr(QStringLiteral("qt.opResultFail")) : finalText;
+      pendingOpFailures_ << msg;
+      opDialogDismissed_ = false;  // 新失败重新弹窗一次
+      opFailureShowing_ = true;
+      ensureOpFeedbackDialog();
+      opDialog_->setWindowTitle(
+          uiTr(QStringLiteral("qt.opResultFail")));
+      opDialogStage_->setText(msg + elapsed);
+      opDialogBar_->setRange(0, 1);
+      opDialogBar_->setValue(0);
+      opDialogBar_->setFormat(QString());
+      opDialogCancel_->setVisible(false);
+      opDialogClose_->setText(uiTr(QStringLiteral("button.close")));
+      opDialogClose_->setEnabled(true);
+      if (!opDialog_->isVisible()) opDialog_->show();
+    }
     return;
   }
   opActive_ = false;
@@ -1208,14 +1248,24 @@ void MainWindow::endOpFrame(const OpToken& token, OpOutcome outcome,
   // 弹窗结果反馈（beta.7）：成功/失败/取消+原因+用时；成功 1.5s
   // 自动关，失败/取消保留等用户关，绝不静默失败。
   ensureOpFeedbackDialog();
+  if (!pendingOpFailures_.empty() && outcome == OpOutcome::Ok)
+    outcome = OpOutcome::Fail;  // 嵌套失败不被外层成功掩盖
   const QString head = uiTr(outcome == OpOutcome::Ok
                                 ? QStringLiteral("qt.opResultOk")
                             : outcome == OpOutcome::Cancelled
                                 ? QStringLiteral("qt.opResultCancelled")
                                 : QStringLiteral("qt.opResultFail"));
   opDialog_->setWindowTitle(head);
-  opDialogStage_->setText(
-      (finalText.isEmpty() ? head : finalText) + elapsed);
+  {
+    QString body = (finalText.isEmpty() ? head : finalText) + elapsed;
+    if (!pendingOpFailures_.empty())
+      body += QStringLiteral("\n") + pendingOpFailures_.join(
+                  QStringLiteral("\n"));
+    opDialogStage_->setText(body);
+    pendingOpFailures_.clear();
+    opFailureShowing_ = false;
+    opDialogDismissed_ = false;  // 最终结果弹窗（失败必达）
+  }
   opDialogBar_->setRange(0, 1);
   opDialogBar_->setValue(outcome == OpOutcome::Ok ? 1 : 0);
   opDialogBar_->setFormat(QString());

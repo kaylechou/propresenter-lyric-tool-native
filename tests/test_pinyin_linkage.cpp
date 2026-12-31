@@ -176,9 +176,12 @@ int main() {
       auto ens = elemsNamed(pages[0], "English");
       CHECK(!pins.empty() && zhs.size() == 2 && ens.size() == 1);
       if (!pins.empty() && zhs.size() == 2 && ens.size() == 1) {
-        // 歌名两行基准 zh=92*base/84（150 档整块 shrink，比例不变）
-        CHECK(near(pins[0].fontSize / zhs[0].fontSize, 36.0 / 92.0, 1e-6));
-        CHECK(near(ens[0].fontSize / zhs[0].fontSize, 48.0 / 92.0, 1e-6));
+        // 歌名两行 zh=115*base/100、pin=36*base/84、en=48*base/84
+        // （2026-12-31 基准；150 档整块 shrink，比例不变）
+        CHECK(near(pins[0].fontSize / zhs[0].fontSize,
+                   (36.0 / 84.0) / (115.0 / 100.0), 1e-6));
+        CHECK(near(ens[0].fontSize / zhs[0].fontSize,
+                   (48.0 / 84.0) / (115.0 / 100.0), 1e-6));
         CHECK(pins[0].h >= pins[0].fontSize * kPinBoxRatio - 1e-6);
         CHECK(ens[0].h >= ens[0].fontSize * kEnBoxRatio - 1e-6);
       }

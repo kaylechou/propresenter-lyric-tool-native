@@ -53,7 +53,10 @@ std::string sanitizeUtf8(const std::string& s) {
   for (char32_t cp : decodeUtf8(s)) {
     if (cp == 0) continue;
     if (cp < 0x20 && cp != '\n' && cp != '\t') continue;
-    if (cp == 0x7F) continue;
+    if (cp >= 0x7F && cp <= 0x9F) continue;  // DEL + C1 控制字符
+    // XML 1.0 非法字符（.pptx PowerPoint 弹修复，2026-12-31）：
+    // U+FFFE/U+FFFF 非字符一律删（各导出共用净化口径）。
+    if (cp == 0xFFFE || cp == 0xFFFF) continue;
     keep.push_back(cp);
   }
   return encodeUtf8(keep);

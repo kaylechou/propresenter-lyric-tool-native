@@ -2,7 +2,7 @@ cmake_minimum_required(VERSION 3.21)
 project(ProPagesTool VERSION 1.2.0 LANGUAGES CXX)
 # 验收版显示版本（pre-release）：project VERSION 须为纯数字供 Mac bundle/
 # 资源版本用；产物名/CPack/界面显示/更新检查用带 -beta 后缀的显示版本。
-set(LYRICTOOL_DISPLAY_VERSION "1.2.0-beta.8")
+set(LYRICTOOL_DISPLAY_VERSION "1.2.0-beta.9")
 # N1: 测试专用 obf 降级编译开关，默认 OFF；生产包绝不定义该宏
 # （CI 测试构建开、打包前重配关，见 build.yml）。
 option(LYRICTOOL_TEST_ALLOW_OBF "Allow obf secret fallback in test builds only" OFF)
@@ -138,8 +138,21 @@ if(TARGET ProPagesTool)
     "System::Call 'shell32::SHChangeNotify(i 0x8000000, i 0, i 0, i 0)'")
   string(JOIN "\n" CPACK_NSIS_EXTRA_INSTALL_COMMANDS ${_lyrictool_extra_install})
   string(JOIN "\n" CPACK_NSIS_DELETE_ICONS_EXTRA ${CPACK_NSIS_DELETE_ICONS_EXTRA})
-  set(CPACK_NSIS_EXTRA_UNINSTALL_COMMANDS
-    "DeleteRegKey HKCU \\\"Software\\\\Classes\\\\ProPagesTool.LyricFile\\\"")
+  # 卸载清理与 install 一一对应:删 ProgId + 7 个扩展名 OpenWithProgids 值
+  # (beta.8 只删 ProgId,OpenWithProgids 残留指向已删 ProgId,审计 P1;
+  # CI NSIS 冒烟已加卸载全清硬断言)。同样必须换行连接,分号会变注释
+  # (beta.6 教训,见上)。末尾 SHChangeNotify 刷新 Shell 关联缓存。
+  set(_lyrictool_extra_uninstall
+    "DeleteRegKey HKCU \\\"Software\\\\Classes\\\\ProPagesTool.LyricFile\\\""
+    "DeleteRegValue HKCU \\\"Software\\\\Classes\\\\.txt\\\\OpenWithProgids\\\" \\\"ProPagesTool.LyricFile\\\""
+    "DeleteRegValue HKCU \\\"Software\\\\Classes\\\\.md\\\\OpenWithProgids\\\" \\\"ProPagesTool.LyricFile\\\""
+    "DeleteRegValue HKCU \\\"Software\\\\Classes\\\\.lrc\\\\OpenWithProgids\\\" \\\"ProPagesTool.LyricFile\\\""
+    "DeleteRegValue HKCU \\\"Software\\\\Classes\\\\.srt\\\\OpenWithProgids\\\" \\\"ProPagesTool.LyricFile\\\""
+    "DeleteRegValue HKCU \\\"Software\\\\Classes\\\\.vtt\\\\OpenWithProgids\\\" \\\"ProPagesTool.LyricFile\\\""
+    "DeleteRegValue HKCU \\\"Software\\\\Classes\\\\.ass\\\\OpenWithProgids\\\" \\\"ProPagesTool.LyricFile\\\""
+    "DeleteRegValue HKCU \\\"Software\\\\Classes\\\\.pdf\\\\OpenWithProgids\\\" \\\"ProPagesTool.LyricFile\\\""
+    "System::Call 'shell32::SHChangeNotify(i 0x8000000, i 0, i 0, i 0)'")
+  string(JOIN "\n" CPACK_NSIS_EXTRA_UNINSTALL_COMMANDS ${_lyrictool_extra_uninstall})
   # 未签名：NSIS 安装包与 exe 均无代码签名，SmartScreen 首次拦截属预期，
   # 说明文案见 PACKAGING.md。将来有证书时在此加 CPACK_NSIS_SIGN_COMMAND。
 

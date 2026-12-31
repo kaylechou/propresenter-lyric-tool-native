@@ -20,6 +20,7 @@
 #include <QFileInfo>
 #include <QFormLayout>
 #include <QGuiApplication>
+#include <QInputDialog>
 #include <QHBoxLayout>
 #include <QKeyEvent>
 #include <QLabel>
@@ -28,6 +29,7 @@
 #include <QMediaPlayer>
 #include <QMenu>
 #include <QPlainTextEdit>
+#include <QRegularExpression>
 #include <QPushButton>
 #include <QScreen>
 #include <QScrollArea>
@@ -61,6 +63,57 @@ std::string extraStr(const lyriccore::Settings& s, const char* k,
 bool extraBool(const lyriccore::Settings& s, const char* k, bool dflt) {
   if (auto* v = s.extra.find(k); v && v->isBool()) return v->boolValue;
   return dflt;
+}
+// 逐页滚动规格（adv extra tqQtPageScroll）：逗号/分号/空格分隔，
+// "2"/"4-6"=本页滚，"!3"/"!4-6"=本页不滚，页码 1 基含歌名页。
+// 返回 0 基页序->滚/不滚；坏 token 跳过不整表丢弃，后写覆盖先写。
+std::map<int, bool> parsePageScrollSpec(const QString& spec) {
+  std::map<int, bool> out;
+  const QStringList toks = spec.split(
+      QRegularExpression(QStringLiteral("[,;\\s]+")), Qt::SkipEmptyParts);
+  for (QString tok : toks) {
+    bool on = true;
+    if (tok.startsWith(QLatin1Char('!'))) { on = false; tok = tok.mid(1); }
+    const QStringList parts = tok.split(QLatin1Char('-'));
+    bool ok1 = false, ok2 = true;
+    const int a = parts.value(0).toInt(&ok1);
+    const int b = parts.size() > 1 ? parts.value(1).toInt(&ok2) : a;
+    if (!ok1 || !ok2 || a < 1 || b < a || b - a > 500) continue;
+    for (int pg = a; pg <= b; ++pg) out[pg - 1] = on;
+  }
+  return out;
+}
+QString formatPageScrollSpec(const std::map<int, bool>& m) {
+  QStringList toks;
+  for (const auto& [idx, on] : m)
+    toks << (on ? QString::number(idx + 1)
+                : QStringLiteral("!") + QString::number(idx + 1));
+  return toks.join(QLatin1Char(','));
+}
+// 滚动文本分页规格（adv extra tqQtScrollPages）：每行「页码|文本」，
+// 页码 1 基含歌名页=插在该页后，0=歌首，末/end/空=歌末；无 |
+// 整行作歌末文本。文本内 | 保留（只切第一个）。
+std::vector<lyriccore::ScrollTextPage> parseScrollPagesSpec(
+    const QString& spec) {
+  std::vector<lyriccore::ScrollTextPage> out;
+  for (const QString& raw : spec.split(QLatin1Char('\n'))) {
+    const QString line = raw.trimmed();
+    if (line.isEmpty()) continue;
+    lyriccore::ScrollTextPage sp;
+    QString text = line;
+    if (const int bar = line.indexOf(QLatin1Char('|')); bar >= 0) {
+      const QString pos = line.left(bar).trimmed();
+      text = line.mid(bar + 1).trimmed();
+      bool ok = false;
+      const int pg = pos.toInt(&ok);
+      if (ok) sp.afterPage = pg <= 0 ? -2 : pg - 1;
+      else sp.afterPage = -1;  // 末/end/其它=歌末
+    }
+    if (text.isEmpty()) continue;
+    sp.text = text.toUtf8().toStdString();
+    out.push_back(sp);
+  }
+  return out;
 }
 lyriccore::Rgb rgbOf(const std::string& hex) { return lyriccore::hexToRgb(hex); }
 
@@ -472,6 +525,7 @@ void MainWindow::applyAdvToProOptionsFor(
   opt.marginR = a.marginR; opt.marginB = a.marginB;
   opt.textTransform = (int)a.textTransform;
   opt.titleSizeScale = extraNum(a, "tqQtTitleSizeScale", 1.0);
+  opt.auxStrokeOn = extraBool(a, "tqQtAuxStrokeOn", false);  // 审计22
   // 描边/阴影/渐变默认关（beta.7）：开关关时明确清掉主题带来的
   // 效果，不被主题/旧设置强制打开；开时用高级设置数值。
   if (a.strokeOn) {
@@ -538,8 +592,10 @@ void MainWindow::applyAdvToProOptionsFor(
       : tr == 4 ? lyriccore::TransitionKind::FlyIn
                 : lyriccore::TransitionKind::None;
   opt.transitionDuration = extraNum(a, "tqQtTransitionDuration", 1.0);
-  if (extraBool(a, "tqQtScrollerOn", false)) {
-    opt.textScroller.enabled = true;
+  {
+    // 参数恒填（全歌关也填）：逐页强制滚/滚动文本分页要用同一套
+    // 速度/方向/重复/淡化，且歌名歌词保持不滚（enabled 只管全歌）。
+    opt.textScroller.enabled = extraBool(a, "tqQtScrollerOn", false);
     opt.textScroller.rate = extraNum(a, "tqQtScrollerRate", 0.15);
     opt.textScroller.repeat = extraBool(a, "tqQtScrollerRepeat", true);
     opt.textScroller.repeatDistance =
@@ -590,6 +646,14 @@ void MainWindow::applyAdvToProOptionsFor(
       if (!a.textGradOn) po.gradient.reset();
     }
     opt.pageStyles[idx] = po;
+  }
+  if (applyManual) {
+    // 逐页滚动/滚动文本分页是当前歌页序口径，文件夹批量其它歌不串
+    for (const auto& [idx, on] : parsePageScrollSpec(QString::fromUtf8(
+             extraStr(a, "tqQtPageScroll"))))
+      opt.pageStyles[idx].scroll = on;
+    opt.scrollPages = parseScrollPagesSpec(
+        QString::fromUtf8(extraStr(a, "tqQtScrollPages")));
   }
   if (applyManual && snap.manual.any()) {
     const auto align = static_cast<lyriccore::TextAlign>(snap.align);
@@ -721,6 +785,7 @@ void MainWindow::applyAdvToPptxOptionsFor(
   opt.marginR = a.marginR; opt.marginB = a.marginB;
   opt.textTransform = (int)a.textTransform;
   opt.titleSizeScale = extraNum(a, "tqQtTitleSizeScale", 1.0);
+  opt.auxStrokeOn = extraBool(a, "tqQtAuxStrokeOn", false);  // 审计22
   if (a.strokeOn) {
     opt.strokeWidthPt = a.strokeWidth / 10.0;
     opt.strokeColor = rgbOf(a.strokeColor);
@@ -773,6 +838,9 @@ void MainWindow::applyAdvToPptxOptionsFor(
     }
     opt.pageStyles[idx] = po;
   }
+  if (applyManual)
+    opt.scrollPages = parseScrollPagesSpec(
+        QString::fromUtf8(extraStr(a, "tqQtScrollPages")));
   if (applyManual && snap.manual.any()) {
     const auto align = static_cast<lyriccore::TextAlign>(snap.align);
     if (snap.manual.font) opt.fontName = snap.fontFamily.toStdString();
@@ -1138,6 +1206,24 @@ QDialog* MainWindow::createAdvancedSettingsDialog() {
   form->addRow(uiTr(QStringLiteral("qt.scrollerFade")), scFadeL);
   form->addRow(QString(), scFadeR);
   form->addRow(scStartsOff);
+  // 逐页滚动 + 滚动文本分页（用户定）：歌名歌词不滚只滚新增页，
+  // 不必打开全歌滚动；预览右键同口径写同一 extra。
+  auto* scrollHint = new QLabel(
+      uiTr(QStringLiteral("qt.scrollPagesHint")), body);
+  scrollHint->setObjectName(QStringLiteral("advScrollPagesHint"));
+  scrollHint->setWordWrap(true);
+  form->addRow(scrollHint);
+  auto* pageScroll = edit("advPageScroll", extraStr(a, "tqQtPageScroll"));
+  pageScroll->setPlaceholderText(
+      uiTr(QStringLiteral("qt.advPageScrollPh")));
+  form->addRow(uiTr(QStringLiteral("qt.advPageScroll")), pageScroll);
+  auto* scrollPages = new QPlainTextEdit(body);
+  scrollPages->setObjectName(QStringLiteral("advScrollPages"));
+  scrollPages->setPlainText(
+      QString::fromUtf8(extraStr(a, "tqQtScrollPages")));
+  scrollPages->setPlaceholderText(
+      uiTr(QStringLiteral("qt.advScrollPagesPh")));
+  form->addRow(uiTr(QStringLiteral("qt.advScrollPages")), scrollPages);
   groupHead("advGroupCcli", uiTr(QStringLiteral("qt.advGroupCcli")));
   // CCLI
   auto* ccliAuthor = edit("advCcliAuthor", extraStr(a, "tqQtCcliAuthor"));
@@ -1276,6 +1362,12 @@ QDialog* MainWindow::createAdvancedSettingsDialog() {
     s.extra.set("tqQtScrollerFadeRight", JsonValue(scFadeR->value()));
     s.extra.set("tqQtScrollerStartsOff",
                 JsonValue(scStartsOff->isChecked()));
+    s.extra.set("tqQtPageScroll",
+                JsonValue(pageScroll->text().trimmed()
+                              .toUtf8().toStdString()));
+    s.extra.set("tqQtScrollPages",
+                JsonValue(scrollPages->toPlainText().trimmed()
+                              .toUtf8().toStdString()));
     s.extra.set("tqQtCcliAuthor",
                 JsonValue(ccliAuthor->text().trimmed().toUtf8().toStdString()));
     s.extra.set("tqQtCcliArtist",
@@ -1323,6 +1415,50 @@ bool MainWindow::setPageTheme(int pageIdx, const QString& themeId) {
 QString MainWindow::pageThemeId(int pageIdx) const {
   auto it = pageThemes_.find(pageIdx);
   return it == pageThemes_.end() ? QString() : it->second;
+}
+
+int MainWindow::pageScrollMode(int pageIdx) const {
+  const auto m = parsePageScrollSpec(
+      QString::fromUtf8(extraStr(adv_, "tqQtPageScroll")));
+  auto it = m.find(pageIdx);
+  return it == m.end() ? -1 : (it->second ? 1 : 0);
+}
+bool MainWindow::setPageScroll(int pageIdx, int mode) {
+  if (pageIdx < 0) return false;
+  auto m = parsePageScrollSpec(
+      QString::fromUtf8(extraStr(adv_, "tqQtPageScroll")));
+  if (mode < 0) m.erase(pageIdx);
+  else m[pageIdx] = mode > 0;
+  adv_.extra.set("tqQtPageScroll",
+                 JsonValue(formatPageScrollSpec(m).toStdString()));
+  refreshPreview();
+  scheduleAutoSave();
+  return true;
+}
+bool MainWindow::addScrollTextPage(int afterRow, const QString& text) {
+  QString oneLine = text;
+  oneLine.replace(QRegularExpression(QStringLiteral("\\s+")),
+                  QStringLiteral(" "));
+  oneLine = oneLine.trimmed();
+  if (oneLine.isEmpty()) return false;
+  // 只加滚动页，不动全歌滚动开关/歌词歌名对象：歌名歌词不滚，
+  // 只有新增页恒滚（core isScrollPage 强制，参数用全歌滚动设置）。
+  QString spec = QString::fromUtf8(extraStr(adv_, "tqQtScrollPages"));
+  if (!spec.trimmed().isEmpty()) spec += QLatin1Char('\n');
+  spec += QString::number(afterRow + 1) + QLatin1Char('|') + oneLine;
+  adv_.extra.set("tqQtScrollPages", JsonValue(spec.toStdString()));
+  refreshPreview();
+  scheduleAutoSave();
+  showStatusKey(QStringLiteral("qt.scrollPageAdded"));
+  return true;
+}
+QStringList MainWindow::scrollPageMarkersAfter(int row) const {
+  QStringList out;
+  for (const auto& sp : parseScrollPagesSpec(
+           QString::fromUtf8(extraStr(adv_, "tqQtScrollPages"))))
+    if (sp.afterPage == row)
+      out << QString::fromUtf8(sp.text);
+  return out;
 }
 
 bool MainWindow::importProFile(const QString& path) {
@@ -1475,6 +1611,10 @@ bool MainWindow::exportProBundleTo(const QString& path) {
   opt.withPinyin = pinyinCheck_->isChecked();
   opt.pinyinWithTone = toneCheck_->isChecked();
   opt.withEnglish = !englishCheck_ || englishCheck_->isChecked();
+  if (!confirmTextFitExport()) {  // 审计14
+    showStatus(uiTr(QStringLiteral("qt.progressCancelled")));
+    return false;
+  }
   // 批3-A 真后台：.pro 生成→读背景媒体（可达 100MB）→打包→写
   // .part 三步真实步数；取消不落盘。旧实现零状态全程冻结（L7）。
   const OpToken token = beginOpProgress(
@@ -1490,6 +1630,7 @@ bool MainWindow::exportProBundleTo(const QString& path) {
   const QString stage = uiTr(QStringLiteral("qt.progressExporting"))
                             .arg(QStringLiteral(".probundle"));
   const QString partPath = mwdetail::exportPartPath(path);
+  QFile::remove(partPath);  // 清陈旧 .part（审计13）
   struct BundleResult {
     bool proEmpty = false;
     bool mediaTooBig = false;
@@ -1524,6 +1665,7 @@ bool MainWindow::exportProBundleTo(const QString& path) {
         const auto bundle = lyriccore::buildProBundle(
             bundleTitle, proBytes, mediaName, mediaBytes, posterName,
             posterBytes);
+        if (bundle.empty()) { result->proEmpty = true; return; }
         result->wr = mwdetail::writeFileBytes(partPath, bundle.data(),
                                               (qint64)bundle.size());
         reporter->report(stage, 3, 3);
@@ -1536,6 +1678,7 @@ bool MainWindow::exportProBundleTo(const QString& path) {
     return false;
   }
   if (result->proEmpty) {
+    QFile::remove(partPath);
     setErrorKey(QStringLiteral("qt.proGenFailed2"));
     endOpFrame(token, OpOutcome::Fail, statusText());
     return false;
@@ -2045,6 +2188,30 @@ void MainWindow::setupContextMenusAndAccessibility() {
                 addTheme(QString::fromUtf8(t.name), QString::fromUtf8(t.id));
               for (const auto& t : importedThemes_)
                 addTheme(QString::fromUtf8(t.name), QString::fromUtf8(t.id));
+              auto* scrollMenu =
+                  menu.addMenu(uiTr(QStringLiteral("qt.ctxPageScroll")));
+              const int curMode = pageScrollMode(row);
+              auto addScroll = [&](const QString& label, int mode) {
+                auto* a = scrollMenu->addAction(
+                    label, this, [this, row, mode] {
+                      setPageScroll(row, mode);
+                    });
+                a->setCheckable(true);
+                a->setChecked(mode == curMode);
+              };
+              addScroll(uiTr(QStringLiteral("qt.ctxFollowSong")), -1);
+              addScroll(uiTr(QStringLiteral("qt.ctxScrollOnPage")), 1);
+              addScroll(uiTr(QStringLiteral("qt.ctxScrollOffPage")), 0);
+              menu.addAction(
+                  uiTr(QStringLiteral("qt.ctxAddScrollPage")), this,
+                  [this, row] {
+                    bool ok = false;
+                    const QString text = QInputDialog::getText(
+                        this, uiTr(QStringLiteral("qt.ctxAddScrollPage")),
+                        uiTr(QStringLiteral("qt.scrollPagePrompt")),
+                        QLineEdit::Normal, QString(), &ok);
+                    if (ok) addScrollTextPage(row, text);
+                  });
               menu.addAction(uiTr(QStringLiteral("qt.menuCopyPaged")), this,
                              [this] { copyPagedText(); });
               menu.exec(preview_->mapToGlobal(pos));

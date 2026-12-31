@@ -152,6 +152,24 @@ std::vector<std::pair<std::string, double>> rtfParas(const std::string& rtf) {
   flush();
   return paras;
 }
+// 分组名归一（2026-12-31）：样件组名主歌1/2/3 与内部段落名
+// 主歌一/二/三是同一类，导入统一成内部名，再导出由 pro_export
+// 映射回样件名+共享 ID，不新建重复分组语义。
+std::string normalizeGroupName(const std::string& name) {
+  static const char* kCn[] = {"一","二","三","四","五",
+                              "六","七","八","九","十"};
+  const std::string prefix = "主歌";
+  if (name.rfind(prefix, 0) != 0) return name;
+  std::string rest = name.substr(prefix.size());
+  if (rest.empty() || rest.size() > 2) return name;
+  int n = 0;
+  for (char c : rest) {
+    if (c < '0' || c > '9') return name;
+    n = n * 10 + (c - '0');
+  }
+  if (n < 1 || n > 10) return name;
+  return prefix + kCn[n - 1];
+}
 std::string hotKeyText(double code) {
   // Electron proHotKeyText：1=A ... 26=Z（分组快捷键码）
   int c = (int)std::llround(code);
@@ -193,7 +211,7 @@ ProImportResult parseProImport(const std::vector<uint8_t>& bytes) {
     if (auto* gB = pbFirst(cgf, 1)) {
       std::vector<PbField> gf;
       if (pbDecode(*gB, &gf)) {
-        gName = pbStr(pbFirst(gf, 2));
+        gName = normalizeGroupName(pbStr(pbFirst(gf, 2)));
         std::string gUuid = pbUuidStr(pbFirst(gf, 1));
         if (!gUuid.empty()) groupNameByUuid[gUuid] = gName;
         if (auto* hkB = pbFirst(gf, 4)) {

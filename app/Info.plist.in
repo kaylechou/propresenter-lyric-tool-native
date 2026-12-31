@@ -8,6 +8,10 @@
 	<string>Pro Pages tool</string>
 	<key>CFBundleIdentifier</key>
 	<string>com.jkspace.propages</string>
+	<!-- 版本字段保留纯数字 PROJECT_VERSION:CFBundleShortVersionString 按
+	     Apple 规范须为点分数字,带 -beta.8 后缀不合规且 CI 硬断言两字段
+	     == PROJECT_VERSION;beta 号见产物名与 app 内界面版本
+	     (LYRICTOOL_DISPLAY_VERSION),Finder 显示 1.2.0 属取舍。 -->
 	<key>CFBundleVersion</key>
 	<string>@PROJECT_VERSION@</string>
 	<key>CFBundleShortVersionString</key>
@@ -18,8 +22,10 @@
 	<string>Pro Pages tool</string>
 	<key>CFBundleIconFile</key>
 	<string>app.icns</string>
+	<!-- LSMinimumSystemVersion 与 build.yml 钉的 deployment target 12.0 一致
+	     (Qt 6.8 最低 12.0;beta.8 写 11.0 与实际 minos 不符,审计 P1)。 -->
 	<key>LSMinimumSystemVersion</key>
-	<string>11.0</string>
+	<string>12.0</string>
 	<key>NSHighResolutionCapable</key>
 	<true/>
 	<key>CFBundleDocumentTypes</key>

@@ -60,10 +60,10 @@ CHECK(!parseCanvasSize("1920*1080"));
 CHECK(!parseCanvasSize("abcx1080"));
 CHECK(!parseCanvasSize("100x100"));
 CHECK(formatCanvasSize(CanvasSize{2560, 1440}) == "2560x1440");
-// 字号按高缩放：代码实际基准 84@720 -> 126@1080、89.6@768
-CHECK(near(zhSizeAtCanvas(kBaseZhSizeAt720, 720), 84));
-CHECK(near(zhSizeAtCanvas(kBaseZhSizeAt720, 1080), 126));
-CHECK(near(zhSizeAtCanvas(kBaseZhSizeAt720, 768), 89.6));
+// 字号按高缩放：基准 100@720 -> 150@1080、106.67@768（2026-12-31）
+CHECK(near(zhSizeAtCanvas(kBaseZhSizeAt720, 720), 100));
+CHECK(near(zhSizeAtCanvas(kBaseZhSizeAt720, 1080), 150));
+CHECK(near(zhSizeAtCanvas(kBaseZhSizeAt720, 768), 106.6666667));
 
 // ---- core：KV 持久化判定 + Settings.canvasSize 同步 ----
 MemoryKeyValueStore store;
@@ -203,9 +203,9 @@ win.setInputText(QStringLiteral("\n祢是真光\n照亮我心\n"));
 CHECK(win.runPipeline());
 CHECK(win.pageCount() >= 2);
 const struct { int w, h; double zh; const char* pptxCy;} kCases[] = {
-{1280, 720, 84, "cy=\"6858000\""},
-{1920, 1080, 126, "cy=\"6858000\""},
-{1024, 768, 89.6, "cy=\"9144000\""}, // 4:3
+{1280, 720, 100, "cy=\"6858000\""},
+{1920, 1080, 150, "cy=\"6858000\""},
+{1024, 768, 106.66666666666667, "cy=\"9144000\""}, // 4:3
 };
 QString txtFirst;
 for (const auto& c: kCases) {
@@ -268,8 +268,8 @@ QDialog* enDlg = win.createCanvasSetupDialog();
 CHECK(enDlg->windowTitle().contains(QStringLiteral("Canvas")));
 auto* desc = enDlg->findChild<QLabel*>(QStringLiteral("canvasDesc"));
 CHECK(desc!= nullptr);
-CHECK(desc->text().contains(QStringLiteral("84"))); // 720 高基准
-CHECK(desc->text().contains(QStringLiteral("126"))); // 1080 高
+CHECK(desc->text().contains(QStringLiteral("100"))); // 720 高基准默认100
+CHECK(desc->text().contains(QStringLiteral("150"))); // 1080 高
 delete enDlg;
 win.setUiLangCode(QStringLiteral("zh-CN"));
 

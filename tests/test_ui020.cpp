@@ -33,7 +33,7 @@ int main(int argc, char** argv) {
   win.show();
   CHECK(win.loadSettingsNow());  // 载入即启用自动落盘
   CHECK(win.autoSaveEnabled());
-  CHECK(win.appVersion() == QStringLiteral("1.2.0-beta.8"));
+  CHECK(win.appVersion() == QStringLiteral("1.2.0-beta.9"));
 
   // 菜单六项且歌词/编辑非空、帮助含说明/日志/关于、视图含缩放/全屏
   const QList<QAction*> top = win.menuBar()->actions();
@@ -153,7 +153,9 @@ int main(int argc, char** argv) {
     CHECK(d != nullptr);
     delete d;
   }
-  CHECK(!win2.runLogText().isEmpty() || true);  // 日志随状态事件累积
+  // 日志随状态事件累积（恒真断言改真）：首窗 loadDemo/导入/导出
+  // 等状态事件已进运行日志，格式 [INFO] status ...
+  CHECK(win.runLogText().contains(QStringLiteral("[INFO] status")));
 
   // offscreen 逐模块截图留档（可选）
   const QString shotDir = qEnvironmentVariable("LYRICTOOL_SHOT_DIR");

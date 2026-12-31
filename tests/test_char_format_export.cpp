@@ -151,21 +151,21 @@ int main(int argc, char** argv) {
   std::string ps = strOf(pro);
   CHECK(writeFile(proPath, pro));
   std::printf("wrote %s (%zu bytes)\n", proPath.c_str(), pro.size());
-  // 逐字首段：字体 \f1、不粗、斜体、fs=84*1.25*2=210、描边等比
-  // strokewidth=3.36*1.25*20=84、\cf4 红；\cb3 后分隔空格
-  CHECK(has(ps, "\\cb3 \\f1\\b0\\i\\fs210\\strokewidth84\\strokec2\\cf4\\u"));
-  // 回基准段：\f0 粗体非斜 fs168 描边 67 \cf1
-  CHECK(has(ps, "\\f0\\b\\i0\\fs168\\strokewidth67\\strokec2\\cf1\\u"));
+  // 逐字首段：字体 \f1、不粗、斜体、fs=100*1.25*2=250、描边等比
+  // strokewidth=4*1.25*20=100、\cf4 红；\cb3 后分隔空格
+  CHECK(has(ps, "\\cb3 \\f1\\b0\\i\\fs250\\strokewidth100\\strokec2\\cf4\\u"));
+  // 回基准段：\f0 粗体非斜 fs200 描边 80 \cf1
+  CHECK(has(ps, "\\f0\\b\\i0\\fs200\\strokewidth80\\strokec2\\cf1\\u"));
   CHECK(has(ps, "\\f1\\fnil KaiTi;"));
   CHECK(countOf(ps, "KaiTi") == 3);  // RTF 字体表 + original_font name/family
   CHECK(countOf(ps, "\\cf4") == 1);
   CHECK(has(ps, "\\red255\\green0\\blue0"));
   CHECK(has(ps, "\\csgenericrgb\\c100000\\c0\\c0\\c100000;"));   // 红进扩展表
   CHECK(has(ps, "\\csgenericrgb\\c100000\\c100000\\c100000\\c0;"));  // 背景透明
-  // 逐句折叠：绿色成元素基准色（扩展表第 1 项）、fs=42*2=84
+  // 逐句折叠：绿色成元素基准色（扩展表第 1 项）、fs=50*2=100
   CHECK(has(ps, "\\csgenericrgb\\c0\\c100000\\c0\\c100000;"));
-  CHECK(has(ps, "\\fs84"));
-  // 逐段：左对齐 \ql、行距 \sl360（1.5*240）、字号倍率 0.5 -> fs84
+  CHECK(has(ps, "\\fs100"));
+  // 逐段：左对齐 \ql、行距 \sl360（1.5*240）、字号倍率 0.5 -> fs100
   CHECK(countOf(ps, "\\ql") == 1);
   CHECK(countOf(ps, "\\sl360") == 1);
   // 英文首词不被吃、拼音层在
@@ -182,7 +182,7 @@ int main(int argc, char** argv) {
   CHECK(!has(gs, "\\cf4"));
   CHECK(!has(gs, "\\csgenericrgb\\c100000\\c0\\c0\\c100000;"));
   CHECK(!has(gs, "\\csgenericrgb\\c0\\c100000\\c0\\c100000;"));
-  CHECK(has(gs, "\\cb3 \\f1\\b0\\i\\fs210\\strokewidth84\\strokec2\\u"));
+  CHECK(has(gs, "\\cb3 \\f1\\b0\\i\\fs250\\strokewidth100\\strokec2\\u"));
   CHECK(proGrad.size() > pro.size());  // 渐变双处写使文件变大
 
   // ---- .pro 放大防溢出：整行 2 倍字号时整页 shrink 入框 ----
@@ -208,23 +208,23 @@ int main(int argc, char** argv) {
   std::string xs = strOf(pptx);
   CHECK(writeFile(pptxPath, pptx));
   std::printf("wrote %s (%zu bytes)\n", pptxPath.c_str(), pptx.size());
-  // 逐字两 run 分开成 a:t；首 run 红/斜/不粗/字号 105 单位=78.75pt sz7875
+  // 逐字两 run 分开成 a:t；首 run 红/斜/不粗/字号 125 单位=93.75pt sz9375
   CHECK(has(xs, ">圣灵</a:t>"));
   CHECK(has(xs, ">请祢来</a:t>"));
-  CHECK(has(xs, "sz=\"7875\" i=\"1\""));
+  CHECK(has(xs, "sz=\"9375\" i=\"1\""));
   CHECK(has(xs, "<a:srgbClr val=\"FF0000\"/>"));
   CHECK(has(xs, "typeface=\"KaiTi\""));
-  // 基准 run 白/粗 sz6300（84 单位=63pt）
-  CHECK(has(xs, "sz=\"6300\" b=\"1\""));
-  // 逐句整行单 run 绿/半号 sz3150；逐段半号同 sz3150 + 左对齐 + 行距 150%
+  // 基准 run 白/粗 sz7500（100 单位=75pt）
+  CHECK(has(xs, "sz=\"7500\" b=\"1\""));
+  // 逐句整行单 run 绿/半号 sz3750；逐段半号同 sz3750 + 左对齐 + 行距 150%
   CHECK(has(xs, ">充满这地</a:t>"));
   CHECK(has(xs, "<a:srgbClr val=\"00FF00\"/>"));
-  CHECK(countOf(xs, "sz=\"3150\"") == 3);  // 逐句 run + 副歌 run + 副歌 endPara
+  CHECK(countOf(xs, "sz=\"3750\"") == 3);  // 逐句 run + 副歌 run + 副歌 endPara
   CHECK(has(xs, "algn=\"l\""));
   CHECK(has(xs, "<a:spcPct val=\"150000\"/>"));
   // 框高含 1.58 行高余量且按最大逐字倍率重算（补丁 B）：
-  // 本页最大倍率 1.25，cy=1.58*84*1.25*9525=1580198（放大字不压层）
-  CHECK(has(xs, "cy=\"1580198\""));
+  // 本页最大倍率 1.25，cy=1.58*100*1.25*9525=1881188（放大字不压层）
+  CHECK(has(xs, "cy=\"1881188\""));
 
   // ---- 歌名页逐字格式（补丁 B）：模型/paginate 透传/pro/pptx 贯通 ----
   {
@@ -259,10 +259,11 @@ int main(int argc, char** argv) {
     auto tpro = exportPro(ts, tp, topt, uuids);
     std::string tps = strOf(tpro);
     CHECK(writeFile(proPath + ".title.pro", tpro));
-    // 歌名页 zh92（两行），歌名首段 fs=92*1.25*2=230、红进扩展表；
-    // 歌手首段 fs=92*1.5*2=276、蓝进扩展表；RTF 多段分隔空格在
-    CHECK(has(tps, "\\fs230"));
-    CHECK(has(tps, "\\fs276"));
+    // 歌名页 zh115（两行）+拼音/英文+逐字放大 1.5 倍整块 shrink
+    // 到 zh≈99.6：歌名首段 fs=99.6*1.25*2=249、红进扩展表；
+    // 歌手首段 fs=99.6*1.5*2=299、蓝进扩展表；RTF 多段分隔空格在
+    CHECK(has(tps, "\\fs249"));
+    CHECK(has(tps, "\\fs299"));
     CHECK(has(tps, "\\csgenericrgb\\c100000\\c0\\c0\\c100000;"));
     CHECK(has(tps, "\\csgenericrgb\\c0\\c0\\c100000\\c100000;"));
     CHECK(has(tps, "KaiTi"));
@@ -271,18 +272,18 @@ int main(int argc, char** argv) {
     tgopt.gradient = TextGradient{Rgb{1, 0, 0}, Rgb{0, 0, 1}, 315};
     std::string tgs = strOf(exportPro(ts, tp, tgopt, uuids));
     CHECK(!has(tgs, "\\cf4") && !has(tgs, "\\cf5"));
-    CHECK(has(tgs, "\\fs230"));
+    CHECK(has(tgs, "\\fs249"));
 
     PptxOptions txopt; txopt.withPinyin = true;
     auto tpptx = exportPptx(ts, tp, txopt);
     std::string txs = strOf(tpptx);
     CHECK(writeFile(pptxPath + ".title.pptx", tpptx));
-    // 歌名多 run：所有/的荣耀分开，首 run 137.5 单位 sz10313 红斜 KaiTi；
-    // 歌手多 run：约书/亚乐团，首 run 66 单位 sz4950 蓝
+    // 歌名多 run：所有/的荣耀分开，首 run 150 单位 sz11250 红斜 KaiTi；
+    // 歌手多 run：约书/亚乐团，首 run 72 单位 sz5400 蓝
     CHECK(has(txs, ">所有</a:t>") && has(txs, ">的荣耀</a:t>"));
-    CHECK(has(txs, "sz=\"10313\" i=\"1\""));
+    CHECK(has(txs, "sz=\"11250\" i=\"1\""));
     CHECK(has(txs, ">约书</a:t>") && has(txs, ">亚乐团</a:t>"));
-    CHECK(has(txs, "sz=\"4950\""));
+    CHECK(has(txs, "sz=\"5400\""));
     CHECK(has(txs, "<a:srgbClr val=\"0000FF\"/>"));
   }
 

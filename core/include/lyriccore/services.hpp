@@ -69,7 +69,8 @@ struct UpdateResult {
   std::string error;
   std::vector<std::string> attemptedUrls;  // 实际尝试顺序（测试/日志用）
 };
-// GET {base}/repos/{repo}/releases/latest：先直连；仅网络失败/5xx 时
+// GET {base}/repos/{repo}/releases?per_page=30（含 prerelease
+// beta，/releases/latest 不含预览版）：先直连；仅网络失败/5xx 时
 // 走备用线路；401 等明确拒绝不回退。repo/transport 缺失直接报错不发请求。
 UpdateResult checkForUpdate(const UpdateConfig& config,
                             const HttpTransport& transport);
@@ -81,7 +82,7 @@ UpdateResult checkForUpdate(const UpdateConfig& config,
 // 无匹配或 platform 为空时取首个非空地址；全空返回空串。
 std::string selectReleaseAssetUrl(const std::vector<ReleaseAsset>& assets,
                                   const std::string& platform);
-// 解析 releases/latest 响应体（tag_name/html_url/assets）；
+// 解析 releases 列表（跳 draft、取最高版含 beta）或单对象响应体；
 // usedRoute/attemptedUrls 由调用方填。解析失败 ok=false + error。
 UpdateResult parseUpdateReleaseJson(const std::string& body,
                                     const std::string& currentVersion,

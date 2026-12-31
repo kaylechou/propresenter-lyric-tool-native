@@ -117,7 +117,7 @@ BlockMetrics fitBlock(double canvasH, int lineCount, double baseZhSize,
   };
   canvasH = cl(canvasH, 240, 16384, 720);
   lineCount = std::clamp(lineCount, 0, 200);
-  baseZhSize = cl(baseZhSize, 1, 2000, 84);
+  baseZhSize = cl(baseZhSize, 1, 2000, kBaseZhSizeAt720);
   minZhSize = cl(minZhSize, 1, 500, 26);
   basePinSize = cl(basePinSize, 0, 2000, 0);
   baseEnSize = cl(baseEnSize, 0, 2000, 0);
@@ -125,12 +125,10 @@ BlockMetrics fitBlock(double canvasH, int lineCount, double baseZhSize,
   marginTop720 = cl(marginTop720, -400, 400, 0);
   marginBottom720 = cl(marginBottom720, -400, 400, 0);
   paraSpacing720 = cl(paraSpacing720, -100, 400, 0);
-  // 数值对齐 2026-12-15 对照版（PRO_EXPORT_GAPS.md §4.2）：zh=84 时
-  // 拼音 34 / 英文 42；框高中文 1.16、拼音 1.32、英文 1.38（留足
-  // 下行部）；层间拼音→中文 +2、中文→英文 +4、行间隙 26。
-  // 任务A 成组联动：间隙随 zh 等比（gap*ForZh），字号改到
-  // 100/150 或整块 shrink 时拼音位置/字号/间距同比例，不再固定
-  // 绝对间隙；zh=84（及画布等比 126@1080 等）时与对照版逐值一致。
+  // 数值对齐 2026-12-15 对照版比例（PRO_EXPORT_GAPS.md §4.2）：
+  // 拼音 zh*34/84、英文 zh*42/84；框高中文 1.16、拼音 1.32、
+  // 英文 1.38（留足下行部）；层间/行间隙同比例（gap*ForZh）。
+  // 基准 zh=100（2026-12-31）时 pin≈40.5/en=50，比例不变。
   // 取舍（明确修正，不照抄）：对照版单行块高公式含 +10s，但逐行实际推进
   // 只有 +2s+4s=+6s，total 每行高估 4s、整块略偏上、装饰 bottom 略偏下。
   // Qt 版块高只含实际层间隙（+6s），与对照版居中位置差 2s/行，须真机比对后定。
@@ -220,14 +218,9 @@ std::vector<TextFitIssue> assessTextFit(const std::vector<Page>& pages,
   if (canvasW <= 0 || canvasH <= 0 || baseZhSizeAt720 <= 0) return issues;
   const double s = canvasH / kCanvasBaseH;
   auto units = [](const std::string& t) {
+    // 与拼音锚点/导出估宽共用 charCellEm，另乘 1.02 安全系数。
     double u = 0;
-    for (size_t i = 0; i < t.size();) {
-      const unsigned char c = static_cast<unsigned char>(t[i]);
-      size_t len = c < 0x80 ? 1 : (c >> 5) == 0x6 ? 2 : (c >> 4) == 0xE ? 3 : 4;
-      if (i + len > t.size()) len = 1;
-      u += len == 1 ? (c == ' ' ? 0.3 : 0.55) : 1.02;
-      i += len;
-    }
+    for (char32_t cp : decodeUtf8(t)) u += charCellEm(cp) * 1.02;
     return u;
   };
   for (size_t pi = 0; pi < pages.size(); ++pi) {
@@ -243,10 +236,11 @@ std::vector<TextFitIssue> assessTextFit(const std::vector<Page>& pages,
     }
     auto m = page.isTitlePage
         ? fitBlock(canvasH, n,
-                   (n <= 1 ? 110.0 : 92.0) * s * baseZhSizeAt720 / 84.0,
+                   (n <= 1 ? kTitleZhSingleAt720 : kTitleZhMultiAt720) * s *
+                       baseZhSizeAt720 / kBaseZhSizeAt720,
                    withPinyin, en, 26.0,
-                   kTitlePinSizeAt720 * s * baseZhSizeAt720 / 84.0,
-                   kTitleEnSizeAt720 * s * baseZhSizeAt720 / 84.0,
+                   kTitlePinSizeAt720 * s * baseZhSizeAt720 / kAuxRatioBaseZh,
+                   kTitleEnSizeAt720 * s * baseZhSizeAt720 / kAuxRatioBaseZh,
                    maxCharSizeScale(page), marginTop720, marginBottom720,
                    paraSpacing720)
         : fitBlock(canvasH, n, baseZhSizeAt720 * s, withPinyin, en, 26.0,
@@ -266,7 +260,9 @@ std::vector<TextFitIssue> assessTextFit(const std::vector<Page>& pages,
     const double availW = canvasW - 140.0 * s;
     if (textW > availW && textW > 0 && availW > 0) zh *= availW / textW;
     const double zh720 = s > 0 ? zh / s : zh;
-    if (zh720 < 32.0)
+    if (zh720 < 20.0)
+      issues.push_back({(int)pi, TextFitIssueKind::Unreadable, zh720});
+    else if (zh720 < 32.0)
       issues.push_back({(int)pi, TextFitIssueKind::Tiny, zh720});
     else if (zh720 < 44.0)
       issues.push_back({(int)pi, TextFitIssueKind::Small, zh720});

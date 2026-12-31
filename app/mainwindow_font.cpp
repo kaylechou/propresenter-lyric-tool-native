@@ -89,6 +89,13 @@ class FontPopupFilter : public QObject {
     return false;
   }
 };
+// 字体枚举缓存（审计15）：60 秒自动失效 + 手动/打开下拉强制失效，
+// 主题「已安装」判定与字体下拉共用同一缓存，不再永不重枚举。
+struct FontFamilyCache { QStringList list; qint64 atMs = -1; qint64 gen = 0; };
+FontFamilyCache& fontFamilyCache() {
+  static FontFamilyCache cache;
+  return cache;
+}
 }  // namespace
 
 QWidget* MainWindow::buildFontPage(QWidget* stack) {
@@ -136,12 +143,15 @@ fontCombo_->setItemDelegate(new FontItemDelegate(fontCombo_));
 auto allFamsPtr = std::make_shared<QStringList>();
 auto allDispPtr = std::make_shared<QStringList>();
 auto famsAtPtr = std::make_shared<qint64>(0);
-auto ensureFams = [this, allFamsPtr, allDispPtr, famsAtPtr] {
-  // 字体重枚举（beta.8）：60 秒后重枚举，新装字体不用重启出现；
-  // systemFontFamilies 自身同口径缓存。
+auto famsGenPtr = std::make_shared<qint64>(-1);
+auto ensureFams = [this, allFamsPtr, allDispPtr, famsAtPtr, famsGenPtr] {
+  // 字体重枚举（审计15）：60 秒后重枚举，或缓存被强制失效（打开
+  // 下拉/主题页/手动刷新 gen 变化）立即重枚举，新装字体不重启可认。
   const qint64 nowMs = QDateTime::currentMSecsSinceEpoch();
-  if (!allFamsPtr->isEmpty() && nowMs - *famsAtPtr < 60000) return;
+  if (!allFamsPtr->isEmpty() && nowMs - *famsAtPtr < 60000 &&
+      *famsGenPtr == fontFamilyCache().gen) return;
   *famsAtPtr = nowMs;
+  *famsGenPtr = fontFamilyCache().gen;
   *allFamsPtr = systemFontFamilies();
   allDispPtr->clear();
   allDispPtr->reserve(allFamsPtr->size());
@@ -222,7 +232,9 @@ if (startupDeferHeavyWork()) {
   auto* filter = new FontPopupFilter();
   filter->setParent(fontCombo_);
   filter->onShow = [this, fillFonts, fontCount] {
-    // 每次展开都走 fillFonts：ensureFams 60 秒内缓存、过期重枚举
+    // 每次展开先失效字体缓存再 fillFonts（审计15）：新装字体
+    // 打开下拉即可见，不等 60 秒、不重启。
+    refreshSystemFontFamilies();
     if (true) {
       QString f;
       if (auto* search = findChild<QLineEdit*>(
@@ -261,7 +273,8 @@ connect(fontCombo_, &QComboBox::currentIndexChanged, this,
           refreshPreviewCanvas();
         });
 connect(zhSizeSpin_, &QDoubleSpinBox::valueChanged, this,
-        [this](double v){ setZhBaseSize(v); refreshFontPreview(); });
+        [this](double v){ setZhBaseSize(v); refreshFontPreview();
+                          refreshPreviewCanvas(); });  // 字号改后刷预览
 // 字号可选下拉 + 滑杆（beta.8 用户新规）：预设档 + 自定义值保留，
 // spin/下拉/滑杆三者同步（setZhBaseSize 统一回同步）。
 auto* zhSizeCombo = new QComboBox(page);
@@ -392,7 +405,24 @@ mkFx("strokeCheck", QStringLiteral("描边"), adv_.strokeOn,
 mkFx("shadowCheck", QStringLiteral("阴影"), adv_.shadowOn,
      [this](bool on) { adv_.shadowOn = on; });
 mkFx("gradientCheck", QStringLiteral("渐变"), adv_.textGradOn,
-     [this](bool on) { adv_.textGradOn = on; });
+     [this](bool on) {
+       adv_.textGradOn = on;
+       // 审计4 一致口径：显式开渐变接管纯色手选（清 manual.color），
+       // 与高级设置同口径；手选纯色则关渐变（markManualStyle）。
+       // 预览与 .pro/.pptx 因此同为渐变或同为纯色，不再双轨。
+       if (on) manual_.color = false;
+     });
+// 拼音/英文描边可选默认关（审计22）：存 adv extra tqQtAuxStrokeOn，
+// 导出传 Pro/PptxOptions.auxStrokeOn，预览拼音/英文同步。
+{
+  auto* aux = new QCheckBox(uiTr(QStringLiteral("qt.auxStroke")), page);
+  aux->setObjectName(QStringLiteral("auxStrokeCheck"));
+  aux->setChecked(auxStrokeOn());
+  connect(aux, &QCheckBox::toggled, this, [this](bool on) {
+    setAuxStrokeOn(on);
+  });
+  fxRow->addWidget(aux);
+}
 fxRow->addStretch();
 auto* fxLabel = new QLabel(QStringLiteral("字体效果"), page);
 fxLabel->setObjectName("fontEffectsLabel");
@@ -459,6 +489,11 @@ void MainWindow::refreshFontPreview() {
       QSignalBlocker block(colorEdit);
       colorEdit->setText(textColorHex_);
     }
+    // 审计2：信号阻断回填色值时色板收不到 textChanged，必须显式
+    // 同步色板/常用色下拉，套主题后不再显示旧色。
+    if (auto* pal = findChild<QComboBox*>(
+            QStringLiteral("textColorPalette")))
+      colorpalette::sync(pal, textColorHex_);
     // B08：非法色值红框提示，预览回退白色并在说明行明示。
     colorEdit->setStyleSheet(
         c.isValid() ? QString()
@@ -478,7 +513,8 @@ void MainWindow::refreshFontPreview() {
   }
   for (const auto& [name, on] : {std::pair{"strokeCheck", adv_.strokeOn},
                                  {"shadowCheck", adv_.shadowOn},
-                                 {"gradientCheck", adv_.textGradOn}}) {
+                                 {"gradientCheck", adv_.textGradOn},
+                                 {"auxStrokeCheck", auxStrokeOn()}}) {
     if (auto* box = findChild<QCheckBox*>(QLatin1String(name))) {
       QSignalBlocker block(box);
       box->setChecked(on);
@@ -532,10 +568,25 @@ void MainWindow::refreshFontPreview() {
           .arg(qRound(lineHeight_ * 100))
           .arg(escaped.join(QStringLiteral("<br/>"))));
   fontPreview_->setMinimumHeight(qBound(76, (int)(84 * lineHeight_), 180));
-  fontPreview_->setStyleSheet(
-      QStringLiteral("background:#20242c;color:%1;border-radius:10px;"
-                     "padding:12px")
-          .arg(c.isValid() ? c.name() : QStringLiteral("#ffffff")));
+  // 渐变开时字体页预览也按渐变起止色呈现（审计4 所见即所得）：
+  // QLabel 富文本不支持文字渐变，用渐变边框+起色文字明示渐变态，
+  // 画布/.pro/.pptx 为真文字渐变，口径一致。
+  if (adv_.textGradOn) {
+    const QColor g0(QString::fromUtf8(adv_.textGradFrom));
+    const QColor g1(QString::fromUtf8(adv_.textGradTo));
+    fontPreview_->setStyleSheet(
+        QStringLiteral(
+            "background:#20242c;color:%1;"
+            "border:2px solid qlineargradient(x1:0,y1:0,x2:1,y2:0,"
+            "stop:0 %1,stop:1 %2);border-radius:10px;padding:12px")
+            .arg(g0.isValid() ? g0.name() : QStringLiteral("#ffffff"),
+                 g1.isValid() ? g1.name() : QStringLiteral("#ffd54f")));
+  } else {
+    fontPreview_->setStyleSheet(
+        QStringLiteral("background:#20242c;color:%1;border-radius:10px;"
+                       "padding:12px")
+            .arg(c.isValid() ? c.name() : QStringLiteral("#ffffff")));
+  }
   if (auto* caption = findChild<QLabel*>(
           QStringLiteral("fontPreviewCaption"))) {
     const QString disp = QString::fromUtf8(
@@ -552,16 +603,35 @@ void MainWindow::refreshFontPreview() {
   }
 }
 
+int MainWindow::refreshSystemFontFamilies() {
+  // 审计15：强制失效并立即重枚举（打开字体下拉/主题页时调用）。
+  fontFamilyCache().atMs = -1;
+  ++fontFamilyCache().gen;
+  return (int)systemFontFamilies().size();
+}
+bool MainWindow::auxStrokeOn() const {
+  if (auto* v = adv_.extra.find("tqQtAuxStrokeOn"); v && v->isBool())
+    return v->boolValue;
+  return false;  // 默认关（2026-12-31 用户定）
+}
+void MainWindow::setAuxStrokeOn(bool on) {
+  adv_.extra.set("tqQtAuxStrokeOn", lyriccore::JsonValue(on));
+  if (auto* box = findChild<QCheckBox*>(QStringLiteral("auxStrokeCheck"))) {
+    QSignalBlocker block(box);
+    box->setChecked(on);
+  }
+  refreshPreviewCanvas();
+  scheduleAutoSave();
+}
 QStringList MainWindow::systemFontFamilies() const {
 // 批4集成性能：字体族枚举+排序结果进程内缓存（本机 1521 族实测
-// ~190ms/次，构造/字体过滤/主题字体可用性反复调）。运行中新装
-// 字体 60 秒后重枚举出现，不用重启；空库回退清单同样缓存。
-static QStringList kCached;
-static qint64 kCachedAtMs = -1;
+// ~190ms/次）。审计15：60 秒自动失效 + refreshSystemFontFamilies
+// 强制失效，新装字体不重启可认；空库回退清单同样缓存。
+auto& cache = fontFamilyCache();
 const qint64 nowMs = QDateTime::currentMSecsSinceEpoch();
-if (kCachedAtMs >= 0 && nowMs - kCachedAtMs < 60000) return kCached;
-kCachedAtMs = nowMs;
-kCached = [] {
+if (cache.atMs >= 0 && nowMs - cache.atMs < 60000) return cache.list;
+cache.atMs = nowMs;
+cache.list = [] {
 QStringList fams = QFontDatabase::families();
 if (fams.isEmpty())  // offscreen/无字体库环境：退回 Windows/WPS 自带清单，不给空下拉
   fams = {"Microsoft YaHei", "Microsoft YaHei UI", "SimHei", "SimSun",
@@ -577,7 +647,7 @@ for (const auto& f : lyriccore::sortFontFamilies(in))
   out << QString::fromUtf8(f);
 return out;
 }();
-return kCached;
+return cache.list;
 }
 bool MainWindow::isRecommendedFont(const QString& family) const {
 // Windows/WPS 自带清单（~/workspace/your_files/Windows系统自带字体清单.md 实读）
@@ -619,6 +689,7 @@ void MainWindow::fillManualPreviewOpt(PreviewCanvas::Options& opt) const {
   opt.marginL = adv_.marginL; opt.marginT = adv_.marginT;
   opt.marginR = adv_.marginR; opt.marginB = adv_.marginB;
   opt.gradientOn = adv_.textGradOn;
+  opt.auxStrokeOn = auxStrokeOn();
   opt.gradientFrom = QString::fromUtf8(adv_.textGradFrom);
   opt.gradientTo = QString::fromUtf8(adv_.textGradTo);
   opt.gradientAngle = adv_.textGradAngle;
@@ -660,7 +731,7 @@ if (fontHint_) fontHint_->setText(uiTr(isRecommendedFont(fontFamily_)
 refreshFontPreview();
 }
 void MainWindow::setZhBaseSize(double v) {
-if (!std::isfinite(v)) v = 84.0;
+if (!std::isfinite(v)) v = lyriccore::kBaseZhSizeAt720;  // 默认100
 zhBaseSize_ = qBound(20.0, v, 200.0);
 v = zhBaseSize_;
 if (zhSizeSpin_ && zhSizeSpin_->value() != v) {

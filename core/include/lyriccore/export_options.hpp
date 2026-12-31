@@ -107,6 +107,12 @@ struct PageStyleOverride {
   std::optional<TextAlign> align;
   std::optional<double> lineHeight;
   std::optional<std::optional<TextShadow>> shadow;
+  // 逐页滚动覆盖（用户定：不是所有分页都需要滚动）：未设=跟随全歌
+  // 滚动开关+对象；true=本页主文本强制滚动（全歌关也滚，用全歌
+  // 速度/方向/重复/淡化参数）；false=本页强制不滚（全歌开也不滚，
+  // 逐词 reveal 也不覆盖）。只管主文本，下一句/标签/自定义提示
+  // 仍按全歌对象开关。
+  std::optional<bool> scroll;
   std::string themeId;  // 主题形状几何按此 id（gen-*）
 };
 // 下一句提示位置（真机 2026-12-21）：bottom/top 为居中，
@@ -246,6 +252,18 @@ struct TimelineCueSettings {
   int pageIndex = -1;
   std::string name;
 };
+// 滚动文本分页（用户定：在该首歌添加一个需要滚动的文本分页）：
+// 导出时作为独立一页插入（.pro 该页主文本强制滚动、长文本不缩
+// 字号塞框；.pptx 静态成页、缩字号入画布）。afterPage 为原分页
+// 0 基页序（插在该页之后，含歌名页）；-1=歌末追加，-2=歌首
+// （歌名页之前慎用）；越界钳到歌末。label 为分组/段落名，空=
+// 「滚动文本」。text 空跳过不插。插入后逐页样式/译文索引自动
+// 按新页序重映射，原页设置不串页。
+struct ScrollTextPage {
+  int afterPage = -1;
+  std::string text;
+  std::string label;
+};
 struct ProOptions {
   double canvasW = kCanvasBaseW, canvasH = kCanvasBaseH;  // 画布随输出屏幕
   // 首次设置/设置里改画布后统一入口：只换画布尺寸，字号/装饰/防溢出
@@ -280,6 +298,9 @@ struct ProOptions {
   bool pinyinWithTone = true;            // 带调开关（默认带调）
   bool withEnglish = false;              // 英文译文行（浅蓝，中文下方，含歌名页；
                                          // 译文取 Page.translations，空行只占位不写元素）
+  bool auxStrokeOn = false;              // 拼音/英文描边可选（2026-12-31 用户定：
+                                         // 默认关、不豁免；true 才按对照版描边色/宽写，
+                                         // app UI 后续接 tqQtAuxStrokeOn）
   TransitionKind transition = TransitionKind::None;  // 只挂歌名页
   double transitionDuration = 1.0;                   // 秒
   DecorationKind decoration = DecorationKind::None;  // 每页装饰，放在文本之前
@@ -321,6 +342,7 @@ struct ProOptions {
   std::optional<Rgb> labelBgColor;
   std::optional<Rgb> labelTextColor;
   std::map<int, PageStyleOverride> pageStyles;  // 页序(0基,含歌名页)->覆盖
+  std::vector<ScrollTextPage> scrollPages;  // 滚动文本分页（插入导出）
   CcliSettings ccli;
   std::optional<MediaRef> backgroundMedia;  // 背景视频：每页挂载
   std::optional<MediaRef> media;                     // 只挂歌名页 cue；无则行为不变
@@ -370,6 +392,7 @@ struct PptxOptions {
   bool withPinyin = false;                // 逐字拼音（金色，汉字正上方居中）
   bool pinyinWithTone = true;             // 带调开关（默认带调，铁律）
   bool withEnglish = false;               // 英文译文行（浅蓝，中文正下方）
+  bool auxStrokeOn = false;               // 同 ProOptions：拼音/英文描边默认关、可选开
   // 英文译文：与 pages 平行的二维数组 translations[页][行]，可稀疏
   // （缺页/缺行/空串 = 该行无译文；某页任一行有译文时整页预留英文层高）。
   // 注：2026-12-16 写此文件时 model::Page 尚无 translations 字段
@@ -397,6 +420,7 @@ struct PptxOptions {
   std::optional<Rgb> labelBgColor;
   std::optional<Rgb> labelTextColor;
   std::map<int, PageStyleOverride> pageStyles;
+  std::vector<ScrollTextPage> scrollPages;  // 同 ProOptions（静态成页）
   std::vector<uint8_t> backgroundImage;  // 背景图字节（png/jpg）
   std::string backgroundImageExt;        // png/jpg
   std::optional<TextGradient> gradient;

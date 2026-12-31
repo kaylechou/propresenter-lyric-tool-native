@@ -138,6 +138,7 @@ void PreviewCanvas::paintEvent(QPaintEvent*) {
                   QString::number(opt_.nextLineSize, 'f', 3) +
                   QString::number(opt_.paraSpacing, 'f', 3) +
                   QString::number(opt_.nextLineStrokeFollow) +
+                  QString::number(opt_.auxStrokeOn) +
                   QString::number(opt_.songTextW, 'f', 2) +
                   QString::number(opt_.songBlockH, 'f', 2) +
                   QString::number(opt_.titleFollowsSongRule) +
@@ -336,17 +337,23 @@ void PreviewCanvas::paintContent(QPainter& p) {
   }
   const int nLines = static_cast<int>(page_.lines.size());
   const double s = lyriccore::canvasScaleH(ch);
+  // 歌名基准对齐 core（2026-12-31）：单行120/多行115 @720，
+  // 随歌词基准 zhBase/100 等比；拼音/英文按对照版比例锚 84。
   const double baseZh = page_.isTitlePage
-      ? (nLines <= 1 ? 110.0 : 92.0) * s * opt_.zhBaseSizeAt720 / 84.0
+      ? (nLines <= 1 ? lyriccore::kTitleZhSingleAt720
+                     : lyriccore::kTitleZhMultiAt720) *
+            s * opt_.zhBaseSizeAt720 / lyriccore::kBaseZhSizeAt720
       : opt_.zhBaseSizeAt720 * s;
   // 歌名拼音/英文随用户字号等比（任务A，同 .pro 口径；默认不变）
   auto m = lyriccore::fitBlock(
       ch, nLines, baseZh, withPin, withEn, 26.0,
       page_.isTitlePage
-          ? lyriccore::kTitlePinSizeAt720 * s * opt_.zhBaseSizeAt720 / 84.0
+          ? lyriccore::kTitlePinSizeAt720 * s * opt_.zhBaseSizeAt720 /
+              lyriccore::kAuxRatioBaseZh
           : 0.0,
       page_.isTitlePage
-          ? lyriccore::kTitleEnSizeAt720 * s * opt_.zhBaseSizeAt720 / 84.0
+          ? lyriccore::kTitleEnSizeAt720 * s * opt_.zhBaseSizeAt720 /
+              lyriccore::kAuxRatioBaseZh
           : 0.0,
       lyriccore::maxCharSizeScale(page_), opt_.marginT, opt_.marginB,
       opt_.paraSpacing);
@@ -357,13 +364,14 @@ void PreviewCanvas::paintContent(QPainter& p) {
     const auto& fmts = i < page_.charFormats.size()
         ? page_.charFormats[i]
         : std::vector<std::optional<lyriccore::CharFormat>>{};
-    const QString q = QString::fromUtf8(page_.lines[i]);
-    for (int c = 0; c < q.size(); ++c) {
+    const auto cps = QString::fromUtf8(page_.lines[i]).toUcs4();
+    for (int c = 0; c < (int)cps.size(); ++c) {
       double sc = 1.0;
       if (c < static_cast<int>(fmts.size()) && fmts[c] &&
           fmts[c]->sizeScale && *fmts[c]->sizeScale > 0)
         sc = *fmts[c]->sizeScale;
-      w += 1.02 * sc;
+      // 估宽与 core 共用 charCellEm（中英混排不按整字宽），1.02 安全系数
+      w += 1.02 * lyriccore::charCellEm(cps[c]) * sc;
     }
     textW = std::max(textW, w * m.zhSize);
   }
@@ -551,9 +559,12 @@ void PreviewCanvas::paintContent(QPainter& p) {
         if (c < fmts2.size() && fmts2[c] && fmts2[c]->sizeScale &&
             *fmts2[c]->sizeScale > 0)
           sc = *fmts2[c]->sizeScale;
-        double w = S(m.zhSize) * sc;
-        if (perChar[c].ch == " ") w *= 0.32;
-        else {
+        // 拼音锚点与 core 共用 charCellEm：汉字1.0/ASCII0.54/空格0.32，
+        // 中英混排拼音不再漂移（审计9 预览侧）。
+        const auto cps = QString::fromUtf8(perChar[c].ch).toUcs4();
+        double w = S(m.zhSize) * sc *
+                   (cps.empty() ? 1.0 : lyriccore::charCellEm(cps[0]));
+        if (perChar[c].ch != " ") {
           const double spacing = c < fmts2.size() && fmts2[c] &&
                                          fmts2[c]->charSpacing
                                      ? *fmts2[c]->charSpacing
@@ -624,8 +635,19 @@ void PreviewCanvas::paintContent(QPainter& p) {
             p.setPen(shadowColor);
             p.drawText(QPointF(px + 1, pyBase + 1), py);
           }
-          p.setPen(pinColor);
-          p.drawText(QPointF(px, pyBase), py);
+          if (opt_.auxStrokeOn) {
+            QPainterPath pp;
+            pp.addText(QPointF(px, pyBase), pinFont, py);
+            // 描边色/宽同 core 对照版（深棕，1.5@拼音34 等比）
+            p.setPen(QPen(QColor(0x40, 0x29, 0x00),
+                          std::max(0.6, S(1.5 * m.pinSize / 34.0))));
+            p.setBrush(pinColor);
+            p.drawPath(pp);
+            p.setBrush(Qt::NoBrush);
+          } else {
+            p.setPen(pinColor);
+            p.drawText(QPointF(px, pyBase), py);
+          }
         }
         x += slotW[c];
       }
@@ -871,8 +893,18 @@ void PreviewCanvas::paintContent(QPainter& p) {
         p.setPen(shadowColor);
         p.drawText(QPointF(x + 1, baseline + 1), t);
       }
-      p.setPen(enColor);
-      p.drawText(QPointF(x, baseline), t);
+      if (opt_.auxStrokeOn) {
+        QPainterPath ep;
+        ep.addText(QPointF(x, baseline), f, t);
+        p.setPen(QPen(QColor(0x00, 0x1f, 0x40),
+                      std::max(0.6, S(1.5 * m.enSize / 42.0))));
+        p.setBrush(enColor);
+        p.drawPath(ep);
+        p.setBrush(Qt::NoBrush);
+      } else {
+        p.setPen(enColor);
+        p.drawText(QPointF(x, baseline), t);
+      }
       y += enBoxH;
     }
     if (i + 1 < page_.lines.size()) y += m.lineGap + opt_.paraSpacing * s;

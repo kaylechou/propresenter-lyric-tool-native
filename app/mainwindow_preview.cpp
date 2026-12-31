@@ -16,6 +16,7 @@
 #include <QGroupBox>
 #include <QLineEdit>
 #include <QScrollArea>
+#include <QSplitter>
 #include <QPlainTextEdit>
 #include <QVBoxLayout>
 #include "lyriccore/pinyin.hpp"
@@ -24,34 +25,60 @@
 #include <QFileDialog>
 #include "preview_canvas.hpp"
 #include "color_palette.hpp"
+#include "font_combo.hpp"
+#include "lyriccore/font_names.hpp"
+#include <QMessageBox>
+#include <QSlider>
 
 QWidget* MainWindow::buildPreviewPage(QWidget* stack) {
 // 分页预览页（0.2.0 所见即所得）：左页列表（双击放大弹层），右主预览
 // 画布铺满整宽留边距（画主题/装饰/背景/拼音译文），下整块入画布校验
 // 与翻页/缩放/背景图/画布屏幕控件。previewDetail 保留为逐字格式文本
 // 详情（小字），画布为视觉主预览。
-auto* page = new QWidget(stack); auto* pl = new QVBoxLayout(page);
+auto* page = new QWidget(stack);
+// 审计7：整页可滚动——小窗口（1024x640）内容按最小高排布并滚动，
+// 不挤压重叠；大窗口正常铺满。
+auto* pageScroll = new QScrollArea(page);
+pageScroll->setObjectName(QStringLiteral("previewPageScroll"));
+pageScroll->setWidgetResizable(true);
+pageScroll->setFrameShape(QFrame::NoFrame);
+auto* pageInner = new QWidget(pageScroll);
+pageInner->setMinimumHeight(760);
+pageScroll->setWidget(pageInner);
+auto* pageOuter = new QVBoxLayout(page);
+pageOuter->setContentsMargins(0, 0, 0, 0);
+pageOuter->addWidget(pageScroll);
+auto* pl = new QVBoxLayout(pageInner);
 auto* mainRow = new QHBoxLayout();
-preview_->setMinimumWidth(240);
+preview_->setMinimumWidth(180);  // 小窗口不挤压右侧（审计7）
 preview_->setMaximumWidth(360);
 mainRow->addWidget(preview_, 1);
-auto* rightCol = new QVBoxLayout();
-previewCanvas_ = new PreviewCanvas(page);
+// 预览编辑框加大（用户定）：右列改上下可拖分隔——上画布、下编辑
+// 面板，默认编辑区明显高于旧固定 210px 滚动区，可拖分隔条再调，
+// 画布与编辑框互不挤死（childrenCollapsible 关）。
+auto* rightSplitter = new QSplitter(Qt::Vertical, page);
+rightSplitter->setObjectName(QStringLiteral("previewRightSplitter"));
+rightSplitter->setChildrenCollapsible(false);
+auto* topPane = new QWidget(rightSplitter);
+auto* rightCol = new QVBoxLayout(topPane);
+rightCol->setContentsMargins(0, 0, 0, 0);
+previewCanvas_ = new PreviewCanvas(topPane);
 rightCol->addWidget(previewCanvas_, 1);
-previewDetail_ = new QLabel(page); previewDetail_->setObjectName("previewDetail");
+previewDetail_ = new QLabel(topPane); previewDetail_->setObjectName("previewDetail");
 previewDetail_->setWordWrap(true);
 previewDetail_->setAlignment(Qt::AlignCenter);
 previewDetail_->setMaximumHeight(42);
 { QFont df = previewDetail_->font(); df.setPointSize(12);
   previewDetail_->setFont(df); }
 rightCol->addWidget(previewDetail_);
-previewFit_ = new QLabel(page); previewFit_->setObjectName("previewFit");
+previewFit_ = new QLabel(topPane); previewFit_->setObjectName("previewFit");
 previewFit_->setWordWrap(true);
 rightCol->addWidget(previewFit_);
+rightSplitter->addWidget(topPane);
 // 预览逐页逐句逐字编辑（beta.2）：点画布选字，Shift+点选整句；
 // 面板改文本/位置/字体/颜色/字号/描边/阴影/渐变/大小写/字距行距。
 {
-  auto* group = new QGroupBox(QStringLiteral("预览编辑（点选歌词）"), page);
+  auto* group = new QGroupBox(QStringLiteral("预览编辑（点选歌词）"), rightSplitter);
   group->setObjectName("previewEditGroup");
   auto* outer = new QVBoxLayout(group);
   auto* sel = new QLabel(QStringLiteral("未选中：点预览中的字；Shift+点选整句"), group);
@@ -59,11 +86,16 @@ rightCol->addWidget(previewFit_);
   sel->setWordWrap(true);
   outer->addWidget(sel);
   auto* scroll = new QScrollArea(group);
+  scroll->setObjectName(QStringLiteral("previewEditScroll"));
   scroll->setWidgetResizable(true);
-  scroll->setMaximumHeight(210);
+  scroll->setMinimumHeight(140);  // 审计7：小窗可滚动不重叠（大窗靠分隔拉高）
+  scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAsNeeded);
+  scroll->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
   auto* body = new QWidget(scroll);
   auto* form = new QFormLayout(body);
   form->setVerticalSpacing(4);
+  form->setRowWrapPolicy(QFormLayout::WrapLongRows);  // 小窗换行不重叠
+  form->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
   auto mkEdit = [&](const char* name, const QString& label,
                     const QString& value = QString()) {
     auto* e = new QLineEdit(value, body);
@@ -104,10 +136,75 @@ rightCol->addWidget(previewFit_);
     return e;
   };
   auto* whole = mkCheck("previewEditWholeLine", QStringLiteral("整句编辑"), false);
-  mkEdit("previewEditText", QStringLiteral("文本"));
-  mkEdit("previewEditFont", QStringLiteral("字体"));
+  auto* editText = mkEdit("previewEditText", QStringLiteral("文本"));
+  editText->setMinimumHeight(48);  // 文本编辑框加高+大字，好点选改字
+  { QFont ef = editText->font(); ef.setPointSize(14); editText->setFont(ef); }
+  auto* fontEdit = mkEdit("previewEditFont", QStringLiteral("字体"));
+  // 审计5：字体下拉可选（系统枚举/自身字体预览/拖动条/首次全显，
+  // 复用 font_combo）；手打字体名保留，应用时转 family。
+  auto* fontCombo = new QComboBox(body);
+  fontCombo->setObjectName(QStringLiteral("previewEditFontCombo"));
+  fontcombo::setupView(fontCombo,
+                       QStringLiteral("previewEditFontComboView"));
+  fontcombo::fillFamilies(fontCombo, systemFontFamilies(), fontFamily_);
+  {
+    auto* l = new QLabel(uiTr(QStringLiteral("qt.fontComboLabel")), body);
+    l->setObjectName(QStringLiteral("previewEditFontComboLabel"));
+    form->addRow(l, fontCombo);
+  }
+  {
+    auto* filter = new fontcombo::PopupFilter();
+    filter->setParent(fontCombo);
+    filter->onShow = [this, fontCombo, fontEdit] {
+      refreshSystemFontFamilies();  // 首次/每次展开全量+新装可认
+      fontcombo::fillFamilies(fontCombo, systemFontFamilies(),
+                              fontEdit->text().trimmed());
+    };
+    fontCombo->view()->window()->installEventFilter(filter);
+    fontCombo->view()->installEventFilter(filter);
+  }
+  connect(fontCombo, &QComboBox::activated, this,
+          [fontCombo, fontEdit](int i) {
+            const QString fam = fontCombo->itemData(i).toString();
+            if (!fam.isEmpty()) fontEdit->setText(fam);
+          });
+  connect(fontEdit, &QLineEdit::textChanged, this,
+          [fontCombo](const QString& t) {
+            fontcombo::syncFamily(fontCombo, t.trimmed());
+          });
   mkEdit("previewEditColor", QStringLiteral("颜色 #rrggbb"), QStringLiteral("#ffffff"));
-  mkSpin("previewEditScale", QStringLiteral("字号倍率"), 0.3, 3.0, 1.0, 0.05);
+  // 审计5：字号绝对口径（720 高基准）下拉+滑杆+数字框，内部换算
+  // 倍率 sizeScale=绝对字号/zhBaseSize_，不再让用户填倍数。
+  auto* sizeSpin = mkSpin("previewEditScale",
+                          QStringLiteral("字号（720高基准）"),
+                          12, 400, zhBaseSize_, 1.0);
+  auto* sizeCombo = new QComboBox(body);
+  sizeCombo->setObjectName(QStringLiteral("previewEditSizeCombo"));
+  fontcombo::fillSizes(sizeCombo, zhBaseSize_);
+  auto* sizeSlider = new QSlider(Qt::Horizontal, body);
+  sizeSlider->setObjectName(QStringLiteral("previewEditSizeSlider"));
+  sizeSlider->setRange(12, 400);
+  sizeSlider->setValue((int)zhBaseSize_);
+  {
+    auto* l = new QLabel(uiTr(QStringLiteral("qt.sizeComboLabel")), body);
+    l->setObjectName(QStringLiteral("previewEditSizeComboLabel"));
+    auto* row = new QHBoxLayout();
+    row->addWidget(sizeCombo);
+    row->addWidget(sizeSlider, 1);
+    form->addRow(l, row);
+  }
+  connect(sizeCombo, &QComboBox::activated, this,
+          [sizeCombo, sizeSpin](int i) {
+            sizeSpin->setValue(sizeCombo->itemData(i).toDouble());
+          });
+  connect(sizeSlider, &QSlider::valueChanged, this,
+          [sizeSpin](int v) { sizeSpin->setValue(v); });
+  connect(sizeSpin, &QDoubleSpinBox::valueChanged, this,
+          [sizeCombo, sizeSlider](double v) {
+            fontcombo::fillSizes(sizeCombo, v);
+            QSignalBlocker block(sizeSlider);
+            sizeSlider->setValue((int)std::lround(v));
+          });
   mkSpin("previewEditOffsetX", QStringLiteral("横向位置偏移"), -600, 600, 0);
   mkSpin("previewEditOffsetY", QStringLiteral("纵向位置偏移"), -360, 360, 0);
   mkCheck("previewEditBold", QStringLiteral("粗体"), true);
@@ -142,7 +239,13 @@ rightCol->addWidget(previewFit_);
   clear->setObjectName("previewEditClear");
   row->addWidget(apply); row->addWidget(clear); row->addStretch();
   outer->addLayout(row);
-  rightCol->addWidget(group);
+  rightSplitter->addWidget(group);
+  rightSplitter->setStretchFactor(0, 1);
+  rightSplitter->setStretchFactor(1, 1);
+  rightSplitter->setSizes({300, 300});  // 小窗自适应（审计7）
+  group->setMinimumHeight(0);
+  topPane->setMinimumHeight(140);
+  previewCanvas_->setMinimumSize(320, 120);
   connect(whole, &QCheckBox::toggled, this, [this](bool on) {
     previewSelWholeLine_ = on;
     refreshPreviewEditPanel();
@@ -162,11 +265,19 @@ rightCol->addWidget(previewFit_);
       return e && e->isChecked();
     };
     lyriccore::CharFormat fmt;
-    if (!edit("previewEditFont").isEmpty())
-      fmt.fontFamily = edit("previewEditFont").toStdString();
+    if (!edit("previewEditFont").isEmpty()) {
+      // 手打显示名（如「微软雅黑」）转 family；已是 family 原样。
+      const QString in = edit("previewEditFont");
+      fmt.fontFamily =
+          systemFontFamilies().contains(in)
+              ? in.toStdString()
+              : lyriccore::fontFamilyFromDisplay(in.toStdString());
+    }
     if (!edit("previewEditColor").isEmpty())
       fmt.colorHex = edit("previewEditColor").toStdString();
-    fmt.sizeScale = spin("previewEditScale");
+    fmt.sizeScale = zhBaseSize_ > 0
+                        ? spin("previewEditScale") / zhBaseSize_
+                        : 1.0;  // 绝对字号->倍率
     fmt.offsetX = spin("previewEditOffsetX");
     fmt.offsetY = spin("previewEditOffsetY");
     fmt.bold = check("previewEditBold");
@@ -199,7 +310,7 @@ rightCol->addWidget(previewFit_);
           });
 }
 
-mainRow->addLayout(rightCol, 3);
+mainRow->addWidget(rightSplitter, 3);
 pl->addLayout(mainRow, 1);
 auto* pvRow = new QHBoxLayout();
 auto* prevBtn = new QPushButton(QStringLiteral("上一页"), page);
@@ -275,7 +386,9 @@ QString MainWindow::textFitWarning() const {
            const lyriccore::TextFitIssue& b) {
           return a.zhSizeAt720 < b.zhSizeAt720;
         });
-    warn = uiTr(worst.kind == lyriccore::TextFitIssueKind::Tiny
+    warn = uiTr(worst.kind == lyriccore::TextFitIssueKind::Unreadable
+                    ? QStringLiteral("qt.previewFitUnreadable")
+                : worst.kind == lyriccore::TextFitIssueKind::Tiny
                     ? QStringLiteral("qt.previewFitTiny")
                     : QStringLiteral("qt.previewFitSmall"))
                .arg(worst.page + 1)
@@ -309,6 +422,37 @@ QString MainWindow::textFitWarning() const {
   }
   return warn;
 }
+bool MainWindow::confirmTextFitExport() {
+  // 审计14：Tiny/Unreadable（实际字号<32/<20@720）导出前必须弹窗
+  // 提示重分页/拆行，用户确认才继续，取消不导出、不静默成功。
+  const auto issues = lyriccore::assessTextFit(
+      pages_, canvas_.width, canvas_.height, zhBaseSize_,
+      pinyinCheck_ && pinyinCheck_->isChecked(),
+      !englishCheck_ || englishCheck_->isChecked(), adv_.marginT,
+      adv_.marginB, adv_.paraSpacing);
+  const lyriccore::TextFitIssue* worst = nullptr;
+  for (const auto& i : issues)
+    if (i.kind == lyriccore::TextFitIssueKind::Tiny ||
+        i.kind == lyriccore::TextFitIssueKind::Unreadable)
+      if (!worst || i.zhSizeAt720 < worst->zhSizeAt720) worst = &i;
+  if (!worst) return true;
+  const QString body =
+      uiTr(worst->kind == lyriccore::TextFitIssueKind::Unreadable
+               ? QStringLiteral("qt.previewFitUnreadable")
+               : QStringLiteral("qt.previewFitTiny"))
+          .arg(worst->page + 1)
+          .arg(QString::number(worst->zhSizeAt720, 'f', 0)) +
+      QStringLiteral("\n") +
+      uiTr(QStringLiteral("qt.textFitExportConfirm"));
+  // 测试钩子：property 预置决定时不弹模态框（自动化/离线测试）。
+  if (property("tqTextFitExportDecision").isValid())
+    return property("tqTextFitExportDecision").toBool();
+  if (property("tqSuppressConfirm").toBool()) return true;
+  const auto btn = QMessageBox::question(
+      this, uiTr(QStringLiteral("qt.textFitExportTitle")), body,
+      QMessageBox::Yes | QMessageBox::No, QMessageBox::No);
+  return btn == QMessageBox::Yes;
+}
 void MainWindow::renderPreviewFit() {
   if (!previewFit_ || previewFitKey_.isEmpty()) return;
   QString out = uiTr(previewFitKey_);
@@ -328,7 +472,8 @@ void MainWindow::refreshPreview() {
 preview_->clear();
 lyriccore::PinyinOptions popt{toneCheck_->isChecked()};
 QString prevSection;
-for (const auto& page: pages_) {
+for (size_t pageIdx = 0; pageIdx < pages_.size(); ++pageIdx) {
+const auto& page = pages_[pageIdx];
 QStringList lines;
 // 段落名标签只标一次：同一段落首个分组标，后续页不重复（1.1.1）。
 const bool sectionHead = !page.sectionName.empty() && !page.isTitlePage &&
@@ -348,6 +493,14 @@ if (englishCheck_ && englishCheck_->isChecked() && i < page.translations.size() 
 lines << QString::fromUtf8(page.translations[i]);
 }
 {
+const int scrollMode = pageScrollMode((int)pageIdx);
+if (scrollMode == 1)
+  lines << uiTr(QStringLiteral("qt.pageScrollMarkerOn"));
+else if (scrollMode == 0)
+  lines << uiTr(QStringLiteral("qt.pageScrollMarkerOff"));
+for (const QString& marker : scrollPageMarkersAfter((int)pageIdx))
+  lines << uiTr(QStringLiteral("qt.scrollPageMarker"))
+               .arg(marker.left(40));
 auto* item = new QListWidgetItem(lines.join('\n'), preview_);
 // 标签背景只刷段落首标页（审计 C③缺陷3，批2-D）：此前同段每页
 // 整项刷标签底色，整列深底与「只标一次」视觉矛盾、歌词可读性差；
@@ -359,8 +512,15 @@ if (sectionHead) {
 }
 }
 }
-if (!pages_.empty()) { preview_->setCurrentRow(0); selectPreviewPage(0); }
-else { currentPreviewPage_ = -1; refreshPreviewCanvas(); }
+// 审计3：操作后保持当前页（逐页滚动/加滚动文本页/下一句/套主题
+// 等经 refreshPreview 的操作不跳回第一页）；页序变化时钳制到最近
+// 有效页。首次/无当前页才落第 1 页。
+if (!pages_.empty()) {
+  const int keep = qBound(0, currentPreviewPage_,
+                          (int)pages_.size() - 1);
+  preview_->setCurrentRow(keep);
+  selectPreviewPage(keep);
+} else { currentPreviewPage_ = -1; refreshPreviewCanvas(); }
 refreshControlStates();
 }
 
@@ -447,7 +607,7 @@ if (en) {
     if (!tr.empty()) anyEn = true;
   en = anyEn;
 }
-// 与 .pro 同一几何（补丁 B）：歌名页基准 110/92 随 zhBaseSize、
+// 与 .pro 同一几何：歌名页基准 单行120/多行115 随 zhBaseSize、
 // 拼音/英文显式基准、逐字最大倍率进 fitBlock 自动缩整页字号。
 const int nLines = static_cast<int>(page.lines.size());
 // 画布随输出屏幕：字号/间隙按 s=canvasH/720 缩放，与 .pro 同一几何。
@@ -455,10 +615,14 @@ const double canvasH = canvas_.height;
 const double s = lyriccore::canvasScaleH(canvasH);
 auto m = page.isTitlePage
     ? lyriccore::fitBlock(canvasH, nLines,
-          (nLines <= 1 ? 110.0 : 92.0) * s * zhBaseSize_ / 84.0,
+          (nLines <= 1 ? lyriccore::kTitleZhSingleAt720
+                       : lyriccore::kTitleZhMultiAt720) * s *
+              zhBaseSize_ / lyriccore::kBaseZhSizeAt720,
           pinyinCheck_->isChecked(), en, 26.0,
-          lyriccore::kTitlePinSizeAt720 * s * zhBaseSize_ / 84.0,
-          lyriccore::kTitleEnSizeAt720 * s * zhBaseSize_ / 84.0,
+          lyriccore::kTitlePinSizeAt720 * s * zhBaseSize_ /
+              lyriccore::kAuxRatioBaseZh,
+          lyriccore::kTitleEnSizeAt720 * s * zhBaseSize_ /
+              lyriccore::kAuxRatioBaseZh,
           lyriccore::maxCharSizeScale(page), adv_.marginT, adv_.marginB,
           adv_.paraSpacing)
     : lyriccore::fitBlock(canvasH, nLines, zhBaseSize_ * s,
@@ -471,13 +635,13 @@ for (size_t i = 0; i < page.lines.size(); ++i) {
   const auto& fmts = i < page.charFormats.size()
       ? page.charFormats[i]
       : std::vector<std::optional<lyriccore::CharFormat>>{};
-  const QString q = QString::fromUtf8(page.lines[i]);
-  for (int c = 0; c < q.size(); ++c) {
+  const auto cps = QString::fromUtf8(page.lines[i]).toUcs4();
+  for (int c = 0; c < (int)cps.size(); ++c) {
     double scale = 1.0;
     if (c < static_cast<int>(fmts.size()) && fmts[c] && fmts[c]->sizeScale &&
         *fmts[c]->sizeScale > 0)
       scale = *fmts[c]->sizeScale;
-    w += 1.02 * scale;
+    w += 1.02 * lyriccore::charCellEm(cps[c]) * scale;
   }
   textW = std::max(textW, w * m.zhSize);
 }
@@ -532,8 +696,8 @@ refreshPreviewCanvas();
 void MainWindow::fillSongBasisPreviewOpt(
     PreviewCanvas::Options& opt) const {
   // 与 core exportPro 装饰基准同一口径：逐页 fitBlock（歌名页
-  // 110/92 基准、拼音/英文按开关上限）取最大 totalHeight；行宽
-  // 1.02em/字×逐字倍率×该页 zhSize 取最大。空白页跳过。
+  // 120/115 基准、拼音/英文按开关上限）取最大 totalHeight；行宽
+  // charCellEm×1.02×逐字倍率×该页 zhSize 取最大。空白页跳过。
   const double s = lyriccore::canvasScaleH(canvas_.height);
   const bool withPin = pinyinCheck_ && pinyinCheck_->isChecked();
   const bool withEn = !englishCheck_ || englishCheck_->isChecked();
@@ -543,10 +707,14 @@ void MainWindow::fillSongBasisPreviewOpt(
     const int nn = static_cast<int>(pg.lines.size());
     const auto mm = pg.isTitlePage
         ? lyriccore::fitBlock(canvas_.height, nn,
-              (nn <= 1 ? 110.0 : 92.0) * s * zhBaseSize_ / 84.0,
+              (nn <= 1 ? lyriccore::kTitleZhSingleAt720
+                       : lyriccore::kTitleZhMultiAt720) * s *
+              zhBaseSize_ / lyriccore::kBaseZhSizeAt720,
               withPin, withEn, 26.0,
-              lyriccore::kTitlePinSizeAt720 * s * zhBaseSize_ / 84.0,
-              lyriccore::kTitleEnSizeAt720 * s * zhBaseSize_ / 84.0,
+              lyriccore::kTitlePinSizeAt720 * s * zhBaseSize_ /
+              lyriccore::kAuxRatioBaseZh,
+              lyriccore::kTitleEnSizeAt720 * s * zhBaseSize_ /
+              lyriccore::kAuxRatioBaseZh,
               lyriccore::maxCharSizeScale(pg), adv_.marginT, adv_.marginB,
               adv_.paraSpacing)
         : lyriccore::fitBlock(canvas_.height, nn, zhBaseSize_ * s,
@@ -559,13 +727,13 @@ void MainWindow::fillSongBasisPreviewOpt(
       const auto& fmts = i < pg.charFormats.size()
           ? pg.charFormats[i]
           : std::vector<std::optional<lyriccore::CharFormat>>{};
-      const QString q = QString::fromUtf8(pg.lines[i]);
-      for (int c = 0; c < q.size(); ++c) {
+      const auto cps = QString::fromUtf8(pg.lines[i]).toUcs4();
+      for (int c = 0; c < (int)cps.size(); ++c) {
         double scale = 1.0;
         if (c < static_cast<int>(fmts.size()) && fmts[c] &&
             fmts[c]->sizeScale && *fmts[c]->sizeScale > 0)
           scale = *fmts[c]->sizeScale;
-        w += 1.02 * scale;
+        w += 1.02 * lyriccore::charCellEm(cps[c]) * scale;
       }
       songTextW = std::max(songTextW, w * mm.zhSize);
     }
@@ -658,7 +826,7 @@ void MainWindow::refreshPreviewEditPanel() {
   setEdit("previewEditText", text);
   setEdit("previewEditFont", fontFamily_);
   setEdit("previewEditColor", textColorHex_);
-  setSpin("previewEditScale", 1.0);
+  setSpin("previewEditScale", zhBaseSize_);
   setSpin("previewEditOffsetX", 0); setSpin("previewEditOffsetY", 0);
   setCheck("previewEditBold", bold_);
   setCheck("previewEditItalic", italic_);
@@ -691,7 +859,8 @@ void MainWindow::refreshPreviewEditPanel() {
   const auto& f = *fmts[previewSelChar_];
   if (f.fontFamily) setEdit("previewEditFont", QString::fromUtf8(*f.fontFamily));
   if (f.colorHex) setEdit("previewEditColor", QString::fromUtf8(*f.colorHex));
-  if (f.sizeScale) setSpin("previewEditScale", *f.sizeScale);
+  if (f.sizeScale) setSpin("previewEditScale",
+                               *f.sizeScale * zhBaseSize_);
   if (f.offsetX) setSpin("previewEditOffsetX", *f.offsetX);
   if (f.offsetY) setSpin("previewEditOffsetY", *f.offsetY);
   if (f.bold) setCheck("previewEditBold", *f.bold);

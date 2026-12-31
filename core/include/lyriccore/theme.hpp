@@ -64,13 +64,13 @@ double themeMainPt(const ThemeStyle& theme);
 // 覆盖等其余字段不动——覆盖是用户单独改的歌名页样式，换主题不冲掉；
 // 主题无渐变/无阴影时清掉 options 对应项，防上一主题残留）。
 // 写入的是全歌样式：歌名页与歌词页同步生效（不分跟随档）。
-// 字号不套主题：core 几何基准（歌词 84s、歌名 110s/92s，s=canvasH/720）
+// 字号不套主题：core 几何基准（歌词 100s、歌名 120s/115s，s=canvasH/720）
 // 不变，theme.size 只用于描边等比换算与 .proTheme 基准层原值。
 // 描边换算（等比于字号，照铁律）：
 //   ProOptions.strokeWidthAt720 = 100 * strokeWidth / size
-//     （导出时再按 zhActual/100 缩放，zh=84 时描边 = 84*strokeWidth/size）
-//   PptxOptions.strokeWidthPt   = 63 * strokeWidth / size
-//     （63pt = 84 画布单位在 720 高/7.5inch 下的 pt 值）
+//     （导出时再按 zhActual/100 缩放，zh=100 时描边 = 100*strokeWidth/size）
+//   PptxOptions.strokeWidthPt   = 75 * strokeWidth / size
+//     （75pt = 100 画布单位在 720 高/7.5inch 下的 pt 值）
 // 字体名：ProOptions.fontName = fontFamily 去空格（如 CMGSans，照样件
 // Font.name=MicrosoftYaHei 口径）、fontFamily = fontFamily 原值；
 // PptxOptions.fontName = fontFamily 原值（PowerPoint typeface 名）。

@@ -89,6 +89,7 @@ struct Page {
   std::vector<int> sourceSections{};
   std::vector<int> sourceLines{};
   bool isTitlePage = false;
+  bool isScrollPage = false;  // 滚动文本分页（导出时插入，见 ScrollTextPage）
   ParaFormat format{};                                // 所属段落格式透传（歌名页默认）
   bool blank() const { return lines.empty(); }
 };

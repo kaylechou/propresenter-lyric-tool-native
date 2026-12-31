@@ -40,11 +40,11 @@ for f in "$ORT_ROOT"/lib/libonnxruntime*.dylib; do
 done
 # The dylib's install name decides what paddle_ocr looks for at
 # runtime; assert it is @rpath-based (official ORT osx builds are).
-install_name="$(otool -D "$ROOT/ocr/lib/libonnxruntime.${ORT_VERSION}.dylib" 2>/dev/null | tail -1 || true)"
+install_name="$(otool -D "$ROOT/ocr/lib/libonnxruntime.${ORT_VERSION}.dylib" | tail -1)"
 echo "libonnxruntime install name: $install_name"
 case "$install_name" in
   @rpath/*) ;;
-  *) echo "::warning::unexpected ORT install name '$install_name'; rpath may not resolve" ;;
+  *) echo "unexpected ORT install name '$install_name'; rpath will not resolve"; exit 1 ;;
 esac
 # Ensure the symlink the install name points at exists.
 case "$install_name" in
@@ -68,7 +68,7 @@ case "$archs" in *arm64*) ;; *) echo "missing arm64 slice"; exit 1;; esac
 case "$archs" in *x86_64*) ;; *) echo "missing x86_64 slice"; exit 1;; esac
 otool -L "$ROOT/ocr/bin/paddle_ocr"
 
-codesign --force --sign - "$ROOT/ocr/lib/libonnxruntime.${ORT_VERSION}.dylib" || true
+codesign --force --sign - "$ROOT/ocr/lib/libonnxruntime.${ORT_VERSION}.dylib"
 codesign --force --sign - "$ROOT/ocr/bin/paddle_ocr"
 "$ROOT/ocr/bin/paddle_ocr" --version
 find "$ROOT/ocr/paddle" -type f -exec ls -lh {} +

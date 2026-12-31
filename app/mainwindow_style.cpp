@@ -28,6 +28,7 @@
 #include <QSignalBlocker>
 #include "lyriccore/protheme_export.hpp"
 #include "lyriccore/theme.hpp"
+#include "color_palette.hpp"
 #include <algorithm>
 #include <functional>
 
@@ -426,14 +427,12 @@ void MainWindow::refreshThemePreview() {
   if (auto* state = findChild<QLabel*>(QStringLiteral("themeStateLabel"))) {
     const bool applied = id == themeId_;
     const QString fam = QString::fromUtf8(t->fontFamily);
-    // 批4集成性能：不再每次刷新全量枚举字体库，查缓存族集合。
-    static const QSet<QString> kInstalled = [this] {
-      QSet<QString> set;
-      for (const QString& f : systemFontFamilies())
-        set.insert(f.toLower());
-      return set;
-    }();
-    const bool installed = kInstalled.contains(fam.toLower());
+    // 审计15：已安装判定按当前枚举（缓存60秒失效/打开主题页强制
+    // 重枚举），不再 static 永不更新——新装字体不重启可认。
+    QSet<QString> installedSet;
+    for (const QString& f : systemFontFamilies())
+      installedSet.insert(f.toLower());
+    const bool installed = installedSet.contains(fam.toLower());
     state->setText(
         uiTr(QStringLiteral("qt.themeStateFmt"))
             .arg(applied ? uiTr(QStringLiteral("qt.themeStateApplied"))
@@ -475,6 +474,26 @@ void MainWindow::setThemeId(const QString& id) {
   refreshThemeCards();
   refreshThemePreview();
   refreshFontPreview();
+  // 审计2：套主题后所有色板/色值框/常用色下拉同步刷新——逐个
+  // *Palette 下拉按其对应 hex 框当前值同步（信号阻断回填不触发
+  // textChanged 的入口在此兜底），不再显示旧色。
+  for (auto* pal : findChildren<QComboBox*>()) {
+    const QString name = pal->objectName();
+    if (!name.endsWith(QStringLiteral("Palette"))) continue;
+    const QString base = name.left(name.size() - 7);
+    if (auto* hex = findChild<QLineEdit*>(base)) {
+      colorpalette::sync(pal, hex->text());
+    } else if (auto* hex = findChild<QLineEdit*>(
+                   base + QStringLiteral("HexEdit"))) {
+      colorpalette::sync(pal, hex->text());
+    } else if (auto* hex = findChild<QLineEdit*>(
+                   base + QStringLiteral("SwatchHexEdit"))) {
+      // 标签类色板 hex 名为 xxxSwatchHexEdit（审计2 补齐）
+      colorpalette::sync(pal, hex->text());
+    } else if (base == QStringLiteral("textColor")) {
+      colorpalette::sync(pal, textColorHex_);
+    }
+  }
   refreshPreview();
   scheduleAutoSave();
   if (manual_.any())
@@ -540,6 +559,10 @@ bool MainWindow::exportProThemeTo(const QString& dirPath) {
   } opGuard{this};
   QDir dir(dirPath);
   if (!dir.exists()) { setErrorKey(QStringLiteral("qt.targetDirMissing")); return false; }
+  if (!confirmTextFitExport()) {  // 审计14
+    showStatus(uiTr(QStringLiteral("qt.progressCancelled")));
+    return false;
+  }
   const OpToken token = beginOpProgress(
       uiTr(QStringLiteral("qt.progressExporting"))
           .arg(QStringLiteral(".proTheme")),
@@ -573,6 +596,10 @@ bool MainWindow::exportProThemeTo(const QString& dirPath) {
        effItalic, effAlign, effLineHeight, pagesCopy, songTitle, fontFamily, size,
        canvasW, canvasH, dirPath, stage](const OpToken& tok) {
         const QDir outDir(dirPath);
+        // 审计13：先在内存生成全部页，任一为空先失败且不写任何
+        // 新文件/不覆盖原文件；全生成成功才统一落盘。
+        struct Pending { QString name; std::vector<uint8_t> bytes; };
+        std::vector<Pending> pending;
         for (size_t i = 0; i < pagesCopy.size(); ++i) {
           if (tok && tok->isCancelled()) return;
           lyriccore::ProThemeEffectiveStyle eff;
@@ -597,18 +624,24 @@ bool MainWindow::exportProThemeTo(const QString& dirPath) {
           const QString name = QStringLiteral("%1-p%2.proTheme")
                                    .arg(safeName)
                                    .arg((int)i + 1);
+          if (bytes.empty()) { result->failName = name; return; }
+          pending.push_back({name, std::move(bytes)});
+          reporter->report(stage, (int)i + 1, (int)pagesCopy.size());
+        }
+        for (size_t i = 0; i < pending.size(); ++i) {
+          if (tok && tok->isCancelled()) return;
           const QString partPath =
-              mwdetail::exportPartPath(outDir.filePath(name));
-          if (bytes.empty() ||
-              mwdetail::writeFileBytes(partPath, bytes.data(),
-                                       (qint64)bytes.size()) != 0 ||
-              mwdetail::renameExportPart(outDir.filePath(name)) != 0) {
+              mwdetail::exportPartPath(outDir.filePath(pending[i].name));
+          QFile::remove(partPath);
+          if (mwdetail::writeFileBytes(partPath, pending[i].bytes.data(),
+                                       (qint64)pending[i].bytes.size()) != 0 ||
+              mwdetail::renameExportPart(
+                  outDir.filePath(pending[i].name)) != 0) {
             QFile::remove(partPath);
-            result->failName = name;
+            result->failName = pending[i].name;
             return;
           }
           result->written = (int)i + 1;
-          reporter->report(stage, result->written, (int)pagesCopy.size());
         }
       },
       reporter);

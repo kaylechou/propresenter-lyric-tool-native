@@ -1,5 +1,23 @@
 # CHANGELOG
 
+## 1.2.0-beta.9（2026-12-31，验收版 pre-release；整合审计P0/P1+三项决定+滚动按页+安装包审计）
+> 2026-12-31 整合审计（外部复审 beta.8 + 我方五路审计 beta.8/未发版 + 安装包审计）修复批，含此前未发版三项（滚动按页、预览框加大、更新含 beta）。
+- [启动进度百分比] 启动屏加阶段文案+进度百分比（单调不回退、钳 100、完成 100%），构造各段经进度钩子回报；app 测试锁定单调/钳制。
+- [滚动按页+滚动文本分页] 不是所有分页都需要滚动：预览页列表右键「本页滚动」三档（跟随全歌/本页滚动全歌关也滚/本页不滚动全歌开也不滚，逐词 reveal 不覆盖显式不滚），高级设置「逐页滚动」可写 2,4-6 / !3（页码含歌名页）。「在此页后添加滚动文本分页」/高级设置「滚动文本分页」每行 页码|文本 插入独立一页：歌名歌词不滚、只有新增页恒滚（不打开全歌滚动，速度/方向/重复/淡化用全歌滚动参数），长文本不缩字号靠滚动呈现，不进装饰基准/拼音/英文/下一句；.pptx 静态成页。插入后逐页样式/译文索引重映射不串页，文件夹批量其它歌不串当前歌页序设置。
+- [预览编辑框加大] 预览页右列改上下可拖分隔（画布/编辑面板），编辑滚动区可滚动、文本编辑框加高大字；1024×640 小窗入口不溢出不重叠（清单7）。预览编辑/逐字格式字体改下拉（自身字体预览、全量）、字号改绝对值下拉+滑杆，不再手填字体名/倍数（清单5）。
+- [检查更新含预览版] 此前查 /releases/latest 不含 prerelease 且版本比较剥 beta 后缀，beta 版查不到新 beta。改查 releases 列表（跳 draft 取最高版）+ semver 预发布排序（beta.9>beta.8、正式>同核心 beta）；core/app 同口径，services 测试更新。
+- [P0/大小写变换字段] .pro 把 textTransform 写进 Text.transform（分行变换）致全小写变每词一行、首字母大写变每字一行：改走 capitalization + RTF \caps，全小写/首字母大写在 RTF 文本层生效，Text.transform 不写；.pro/.pptx 一致，真解析回归锁定。
+- [P1/操作路径] 套主题后色板同步主题色不显示旧色（2）；逐页滚动/加滚动文本页/下一句/套主题后停留当前页不跳回第一页（3）；手选色与渐变后操作者胜、预览与导出一致（4）；段落页下一句行 1024 宽不溢出、「位置」下拉可达（6）；长操作弹窗可关不重弹、嵌套失败不只剩状态栏（8，嵌套 QEventLoop 本体 O1 仍排架构期）。
+- [P1/样件对照] 中英混排拼音锚点按真实推进宽计算、极端长行拼音不出画布（9）；.pptx/.pro/.proTheme/.txt 共用净化删 U+FFFE/U+FFFF 等非法 XML 字符，PowerPoint 不再弹修复（10）；.proTheme 保留主题渐变（元素级+逐段级，生效层纯色覆盖仍优先）（11）。
+- [P1/异常] 坏 PDF/截断/超 128MB/加密明确报错不转 OCR、不整份读内存、不误报扫描型；core pdfShouldFallbackToOcr 改白名单（仅无文本层/ToUnicode 乱码转 OCR，加密文案不再拼「没有文本层」），PDF 质量门复用 decodeUtf8 去重复解析（12/B3，app 预校验+core 双层）；控制字符歌词净化后为空守卫，四导出失败不生成空壳、不覆盖删除原文件（13）；超长单行缩到不可读时预览/导出明确提示并确认（14）；字体进字体/样式页重枚举，新装字体不必重启（15）。
+- [三项决定] 21 默认字号对齐样件：歌词 84→100@720、歌名 92→120（带歌手 115），拼音/英文按比例；22 拼音/英文描边改可选、默认关（高级设置开关，预览/.pro/.pptx 一致）；23 分组对齐样件：主歌一/二/三导出「主歌1/2/3」带样件共享分组 ID 与快捷键（用户色/键优先），导入归一不新建重复分组。
+- [低风险顺手修] fallback 版本与当前版一致 beta.9（B1/16）；macOS pdftoppm 冒烟去 `|| true` 断言退出码与产物非空（B2/17）；取消 lambda 传 QPointer 并判空（B4/18）。
+- [安装包] Mac 主程序部署目标钉 macOS 12.0（beta.8 包 minos=15.0、低于 15 打不开，Info.plist LSMinimumSystemVersion 同步 12.0）；Win 包根补 VC 运行库 msvcp140/vcruntime140/vcruntime140_1；LICENSE+THIRD_PARTY_NOTICES.md 随包（Win 包根/Mac Resources）；卸载删 7 个扩展名 OpenWithProgids 值不残留；CI 硬断言：版本一致性（资产名/fallback/包内版本串）、.sha256 实算、zip CRC、VC 运行库、LICENSE 随包、ocr 核心 DLL、Info.plist/minos≤12、NSIS 双快捷方式/.lnk 目标/注册表/ARP 版本/覆盖安装/卸载全清、Mac 主程序双架构+签名+offscreen 启动。CI 首跑前 pwsh 冒烟与 Mac 启动断言未在本机执行。
+- [测试/文档] 新增 audit1231 core/app 回归（P0/9/10/11/13/14/21/22/23 与清单 2–8/12–15/启动百分比/预览框/滚动入口）；scroll_pages 三处弱断言加强为真解析（逐页颜色重映射、pptx slide 部件与文本、下一句逐页与 RTF 内容）；恒真断言 2 处改真（themeShapes 非 gen 为空、运行日志累积）；五语 USER_GUIDE 同步 beta.8+未发版正文（英文补 beta.8 说明，ja/ko/zh-TW 同步翻译、母语未校对）；docs/COMPARISON.md 标注快照失效并更新当前口径；README 数字同步。ctest 45 套件、❓注册 456。
+- [残留缺口] 第三方许可证原文未随包（Qt LGPL/FFmpeg/OpenSSL 等随包组件原文不在包内，THIRD_PARTY_NOTICES.md 已注明，待补原文或补全组件行；Win 缺 LICENSE-freetype.txt）；NSIS 安装器与 Win exe 无 VS_VERSION_INFO 版本资源（属性页文件版本为空）；换管理员提权安装时 HKCU 文件关联/当前用户快捷方式落管理员账户（待产品决定改 HKLM 或 per-user）；Paddle ONNX Runtime 门槛 macOS 13.3，12.0–13.2 增强识别降级表现未验；Mac Info.plist 版本无 beta 后缀。P2 与 O1–O5/N6 架构项排 beta.9 之后。
+- [版本] LYRICTOOL_DISPLAY_VERSION 1.2.0-beta.9，产物 ProPagesTool-1.2.0-beta.9-*，pre-release。
+- [未验] Win/Mac 真机（安装/卸载/快捷方式/图标/Gatekeeper/SmartScreen、macOS 12–14 启动、Apple Silicon）、ProPresenter 21.4.2 真机渲染（尤其 P0 字段与分组 ID 实际表现）、PowerPoint 真机、真实 GitHub 更新检查、ja/ko 母语校对。
+
 ## 1.2.0-beta.8（2026-12-30，验收版 pre-release；色板/字号/歌名字体可选+审计P0/P1+异常净化+21.4.2对齐）
 - [app/所有颜色色板可选] 字体页文字色、段落页逐字/逐句/歌名/歌手共用色与下一句色（新增 hex 框）、预览逐字编辑色/描边色/阴影色/渐变两端色、高级设置描边/阴影/渐变/歌名/形状填充与描边色统一预设色板下拉（24 色）+自定义取色+hex 保留三路同步（app/color_palette.hpp 共享）；段落标签逐类色沿用 beta.7 色板，高级多行标签色文本表保留逐段精确覆盖。
 - [app/字体大小下拉+滑杆] 字体页字号新增预设下拉（36/48/60/72/84/92/100/110/120/140/160/180/200）+水平滑杆（20–200），与数值框经 setZhBaseSize 三者同步；非预设自定义值首项保留不跳档。

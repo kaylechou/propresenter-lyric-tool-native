@@ -48,7 +48,7 @@ bool sameSongContent(const LibSong& a, const LibSong& b) {
 std::optional<std::vector<long long>> parseVersion(const std::string& v) {
   std::string s = trim(v);
   if (!s.empty() && (s[0] == 'v' || s[0] == 'V')) s.erase(s.begin());
-  std::size_t cut = s.find_first_of("-+");  // 预发布/构建后缀不参与比较
+  std::size_t cut = s.find_first_of("-+");  // 核心数字部分（后缀另比）
   if (cut != std::string::npos) s = s.substr(0, cut);
   if (s.empty()) return std::nullopt;
   std::vector<long long> parts;
@@ -73,6 +73,34 @@ std::optional<std::vector<long long>> parseVersion(const std::string& v) {
   }
   return parts;
 }
+namespace {
+// 预发布标识串（-beta.8 的 beta.8）；无后缀返回空 + has=false。
+// 构建元数据（+build）按 semver 不参与比较，先剥掉。
+std::vector<std::string> prereleaseIds(const std::string& v, bool* has) {
+  std::string s = trim(v);
+  if (!s.empty() && (s[0] == 'v' || s[0] == 'V')) s.erase(s.begin());
+  if (auto plus = s.find('+'); plus != std::string::npos)
+    s = s.substr(0, plus);
+  auto dash = s.find('-');
+  *has = dash != std::string::npos;
+  if (!*has) return {};
+  std::vector<std::string> ids;
+  std::size_t pos = dash + 1;
+  while (pos <= s.size()) {
+    std::size_t dot = s.find('.', pos);
+    ids.push_back(s.substr(pos, dot == std::string::npos
+                                    ? std::string::npos : dot - pos));
+    if (dot == std::string::npos) break;
+    pos = dot + 1;
+  }
+  return ids;
+}
+bool allDigits(const std::string& s) {
+  return !s.empty() && std::all_of(s.begin(), s.end(), [](unsigned char c) {
+    return std::isdigit(c) != 0;
+  });
+}
+}  // namespace
 int compareVersions(const std::string& a, const std::string& b) {
   auto pa = parseVersion(a), pb = parseVersion(b);
   if (!pa || !pb) return 0;
@@ -81,6 +109,29 @@ int compareVersions(const std::string& a, const std::string& b) {
     long long x = i < pa->size() ? (*pa)[i] : 0;
     long long y = i < pb->size() ? (*pb)[i] : 0;
     if (x != y) return x < y ? -1 : 1;
+  }
+  // semver 预发布排序（检查更新含 beta，用户定）：正式版 >
+  // 同核心预发布版；beta.8 > beta.7；数字标识按数值、数字 <
+  // 非数字、逐段比、前缀相同短者小。此前后缀被剥掉，beta.7
+  // 查不到 beta.8（且 /releases/latest 本就不含 prerelease）。
+  bool ha = false, hb = false;
+  auto ia = prereleaseIds(a, &ha), ib = prereleaseIds(b, &hb);
+  if (!ha && !hb) return 0;
+  if (!ha) return 1;
+  if (!hb) return -1;
+  for (std::size_t i = 0; i < std::max(ia.size(), ib.size()); ++i) {
+    if (i >= ia.size()) return -1;
+    if (i >= ib.size()) return 1;
+    const bool da = allDigits(ia[i]), db = allDigits(ib[i]);
+    if (da && db) {
+      long long x = 0, y = 0;
+      try { x = std::stoll(ia[i]); y = std::stoll(ib[i]); } catch (...) {}
+      if (x != y) return x < y ? -1 : 1;
+    } else if (da != db) {
+      return da ? -1 : 1;
+    } else if (ia[i] != ib[i]) {
+      return ia[i] < ib[i] ? -1 : 1;
+    }
   }
   return 0;
 }
@@ -138,7 +189,27 @@ UpdateResult parseUpdateReleaseJson(const std::string& body,
   UpdateResult result;
   std::string err;
   auto json = parseJson(body, &err);
-  const JsonValue* tag = json ? json->find("tag_name") : nullptr;
+  // releases 列表（含 prerelease beta，用户定）：跳 draft，取
+  // 版本最高者（semver 预发布排序）；单对象（旧 latest 形状）
+  // 兼容。/releases/latest 不含 prerelease，故检查更新改查列表。
+  const JsonValue* picked = nullptr;
+  if (json && json->isArray()) {
+    std::string bestTag;
+    for (const auto& item : json->arrayValue) {
+      if (!item.isObject()) continue;
+      if (const JsonValue* d = item.find("draft");
+          d && d->isBool() && d->boolValue) continue;
+      const JsonValue* t = item.find("tag_name");
+      if (!t || !t->isString() || t->stringValue.empty()) continue;
+      if (!parseVersion(t->stringValue)) continue;
+      if (!picked || compareVersions(t->stringValue, bestTag) > 0) {
+        picked = &item; bestTag = t->stringValue;
+      }
+    }
+    if (!picked) { result.error = "发布信息无法解析"; return result; }
+  }
+  const JsonValue& root = picked ? *picked : (json ? *json : JsonValue{});
+  const JsonValue* tag = json ? root.find("tag_name") : nullptr;
   if (!json || !tag || !tag->isString() || tag->stringValue.empty()) {
     result.error = "发布信息无法解析";
     return result;
@@ -149,9 +220,9 @@ UpdateResult parseUpdateReleaseJson(const std::string& body,
     latest.erase(latest.begin());
   result.latestVersion = latest;
   result.updateAvailable = isNewerVersion(latest, currentVersion);
-  if (const JsonValue* url = json->find("html_url"); url && url->isString())
+  if (const JsonValue* url = root.find("html_url"); url && url->isString())
     result.releaseUrl = url->stringValue;
-  if (const JsonValue* assets = json->find("assets");
+  if (const JsonValue* assets = root.find("assets");
       assets && assets->isArray()) {
     std::vector<ReleaseAsset> list;
     for (const auto& asset : assets->arrayValue) {
@@ -194,7 +265,7 @@ UpdateResult checkForUpdate(const UpdateConfig& config,
     HttpRequest req;
     req.method = "GET";
     req.url = routes[i].base + "/repos/" + trim(config.repo) +
-              "/releases/latest";
+              "/releases?per_page=30";  // 含 prerelease beta
     req.headers["Accept"] = "application/vnd.github+json";
     result.attemptedUrls.push_back(req.url);
     HttpResponse resp = transport(req);

@@ -8,9 +8,9 @@ namespace lyriccore {
 // 装饰几何（预览/.pro/.pptx 共用同一公式，2026-12-16 用户细节要求）：
 // 字体大小变化时，装饰括号「」之间的距离与「」本身大小（臂长、线宽、
 // 与文本块间距）都要随字号/文本块等比变大变小，不只随画布缩放。
-// 基准：720 高画布、歌词字号 84 时与对照版数值一致（四角 L=150、
+// 基准：720 高画布、歌词字号 100（2026-12-31）时 k=1（四角 L=150、
 // 厚 5.333、上下外扩 30；横线长 900 厚 5 外扩 28；竖线厚 6.707）；
-// 缩放因子 k = zhSize/(84*s)，s=canvasH/720，钳制 [0.4, 2.5] 防极端。
+// 缩放因子 k = zhSize/(100*s)，s=canvasH/720，钳制 [0.4, 2.5] 防极端。
 // 装饰尺寸基准统一取整首歌最长行/最大文本块（调用方传全歌最大宽高），
 // 全歌各页一致不跳动；左右距离按文本实际宽包住文本块（gapH 随 k），
 // 不压字（装饰行恒在文本块上下之外，左右恒在文本宽之外或画布边内）。
@@ -46,7 +46,7 @@ inline DecoGeometry computeDecoration(DecorationKind kind, double canvasW,
   canvasW=cl(canvasW,320,16384,1280); canvasH=cl(canvasH,240,16384,720);
   blockTop=cl(blockTop,-canvasH,canvasH*2,0);
   totalHeight=cl(totalHeight,0,canvasH*2,0);
-  zhSize=cl(zhSize,1,2000,84); textWidth=cl(textWidth,0,canvasW*4,0);
+  zhSize=cl(zhSize,1,2000,kBaseZhSizeAt720); textWidth=cl(textWidth,0,canvasW*4,0);
   const double W = canvasW, H = canvasH, s = H / kCanvasBaseH;
   const double k = std::clamp(zhSize / (kBaseZhSizeAt720 * s), 0.4, 2.5);
   g.scaleK = k;
@@ -154,7 +154,7 @@ inline DecoFit fitDecoration(DecorationKind kind, double canvasW,
   if (!std::isfinite(canvasH)||canvasH<=0) canvasH=720;
   if (!std::isfinite(blockTop)) blockTop=0;
   if (!std::isfinite(totalHeight)||totalHeight<0) totalHeight=0;
-  if (!std::isfinite(zhSize)||zhSize<=0) zhSize=84;
+  if (!std::isfinite(zhSize)||zhSize<=0) zhSize=kBaseZhSizeAt720;
   if (!std::isfinite(textWidth)||textWidth<0) textWidth=0;
   const double s = canvasH / kCanvasBaseH;
   const double safe = safeMargin >= 0 ? safeMargin : 12 * s;
@@ -214,7 +214,7 @@ inline double decorationTextBoxWidth(DecorationKind kind, double canvasW,
                                      double canvasH, double zhSize) {
   if (!std::isfinite(canvasW)||canvasW<=0) canvasW=1280;
   if (!std::isfinite(canvasH)||canvasH<=0) canvasH=720;
-  if (!std::isfinite(zhSize)||zhSize<=0) zhSize=84;
+  if (!std::isfinite(zhSize)||zhSize<=0) zhSize=kBaseZhSizeAt720;
   const double s = canvasH / kCanvasBaseH;
   if (kind != DecorationKind::Corners && kind != DecorationKind::VerticalLine)
     return canvasW - 140 * s;

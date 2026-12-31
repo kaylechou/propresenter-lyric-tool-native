@@ -25,7 +25,8 @@ class PreviewCanvas : public QWidget {
     bool withPinyin = true;
     bool pinyinTone = true;
     bool withEnglish = true;
-    double zhBaseSizeAt720 = 84.0;
+    double zhBaseSizeAt720 = lyriccore::kBaseZhSizeAt720;  // 默认100
+    bool auxStrokeOn = false;  // 拼音/英文描边可选默认关（审计22）
     QString fontFamily = QStringLiteral("Microsoft YaHei");
     QString textColorHex = QStringLiteral("#ffffff");
     bool bold = true;

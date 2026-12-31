@@ -10,8 +10,9 @@ Pro Pages tool 本身为专有软件（见 [LICENSE](LICENSE)）。软件包中�
 | 组件 | 版本（钉版） | 许可证 | 使用方式 | 源码获取 |
 |---|---|---|---|---|
 | Qt（Widgets 等模块） | 6.8.3 | LGPL-3.0-only（Qt 开源版） | **动态链接**：Qt 库以独立共享库随包分发，未静态链接、未修改 Qt 本身；使用者可按 LGPL 替换为兼容版本的 Qt 库 | https://download.qt.io/official_releases/qt/6.8/6.8.3/ 及 https://code.qt.io/cgit/qt/ |
+| FFmpeg（libavcodec/libavformat/libavutil/libswresample/libswscale） | 7.1（n7.1，libavcodec 61.19.100；随 Qt 6.8.3 的 Qt Multimedia 后端分发，beta.8 随包 DLL 内版本/配置字符串实证） | LGPL-2.1-or-later（构建配置无 `--enable-gpl`，DLL 内 license 字符串为 LGPL 2.1 or later） | **动态链接**：独立共享库随包（Windows 包根 `avcodec-61.dll` 等、macOS `Contents/Frameworks/libavcodec.61.dylib` 等），未修改 FFmpeg 本身；许可证原文暂未随包（仓库/Qt 前缀无来源，待补） | https://ffmpeg.org/download.html （7.1 版源码） |
 | Poppler（pdftoppm） | 24.08.0 | GPL-2.0-or-later | **独立进程**：仅以随包的 `pdftoppm` 可执行文件形式被调用（扫描 PDF 转图片），未与本软件链接或合并代码；许可证原文 `ocr/LICENSE-poppler.txt` | https://poppler.freedesktop.org/releases.html （poppler-24.08.0 源码包）；Windows 预构建来自 https://github.com/oschwartz10612/poppler-windows ，macOS 由 `tools/ci/build_pdf_renderer_macos.sh` 以同版本源码构建 |
-| FreeType | 2.13.3 | FreeType License（FTL，与 GPL 双许可，本包按 FTL 分发） | Poppler 的字体渲染依赖，随 pdftoppm 构建/分发；许可证原文 `ocr/LICENSE-freetype.txt` | https://download.savannah.gnu.org/releases/freetype/ |
+| FreeType | 2.13.3 | FreeType License（FTL，与 GPL 双许可，本包按 FTL 分发） | Poppler 的字体渲染依赖，随 pdftoppm 构建/分发；许可证原文 macOS 包内 `ocr/LICENSE-freetype.txt`；Windows 包内暂缺（Poppler 预构建包带 `freetype.dll` 但 CI 未生成该许可证文件，待补） | https://download.savannah.gnu.org/releases/freetype/ |
 | Tesseract OCR | 5.5.3 | Apache-2.0 | 独立进程：随包 `tesseract` 可执行文件 + 同目录库；许可证原文 `ocr/LICENSE-tesseract.txt` | https://github.com/tesseract-ocr/tesseract/releases/tag/5.5.3 |
 | Leptonica | 1.87.0 | BSD-2-Clause 风格（Leptonica License） | Tesseract 的图像处理依赖，随包分发；许可证原文 `ocr/LICENSE-leptonica.txt` | https://github.com/DanBloomberg/leptonica/releases/tag/1.87.0 |
 | tessdata_fast 语言数据（chi_sim / eng 等） | commit `87416418657359cb625c412a48b6e1d6d41c29bd` | Apache-2.0 | 随包数据文件 `ocr/tessdata/*.traineddata`；许可证原文 `ocr/LICENSE-tessdata.txt` | https://github.com/tesseract-ocr/tessdata_fast/tree/87416418657359cb625c412a48b6e1d6d41c29bd |
@@ -23,6 +24,10 @@ Pro Pages tool 本身为专有软件（见 [LICENSE](LICENSE)）。软件包中�
 | libjpeg-turbo | 3.0.4 | IJG / BSD-3-Clause / zlib 三重许可（按其 LICENSE.md） | 同上（JPEG 解码）；许可证原文 `ocr/LICENSE-libjpeg-turbo.txt` | https://github.com/libjpeg-turbo/libjpeg-turbo/tree/3.0.4 |
 | libtiff / libwebp | 4.7.0 / 1.4.0 | BSD 风格（libtiff License）/ BSD-3-Clause | Windows 版 Tesseract 官方安装包内含的传递依赖，随包分发 | https://gitlab.com/libtiff/libtiff/-/tags ；https://github.com/webmproject/libwebp/releases |
 | zlib | 系统/随包版本 | zlib License | 压缩库依赖（macOS 用系统 SDK 版，Windows 随 Tesseract/Poppler 预构建包） | https://zlib.net/ |
+| OpenSSL（libcrypto） | 3.3.2（beta.8 Windows 包 `ocr/poppler/bin/libcrypto-3-x64.dll` 内版本字符串实证） | Apache-2.0 | Windows 版 Poppler 预构建包的传递依赖，随包分发；许可证原文暂未随包（待补） | https://github.com/openssl/openssl/releases/tag/openssl-3.3.2 |
+| libcurl | 8.10.1（Windows `ocr/poppler/bin/libcurl.dll`，Poppler 预构建传递依赖）/ 8.21.0（Windows `ocr/libcurl-4.dll`，Tesseract 官方安装包传递依赖；均为 beta.8 随包 DLL 内版本字符串实证） | curl License（MIT 风格） | 随预构建包分发，本软件未直接链接；许可证原文暂未随包（待补） | https://curl.se/download.html |
+| Brotli | 随预构建包版本（未钉版；Windows `ocr/libbrotlicommon.dll`、`ocr/libbrotlidec.dll`，Tesseract 官方安装包传递依赖） | MIT | 随预构建包分发；许可证原文暂未随包（待补） | https://github.com/google/brotli |
+| Expat | 2.8.2（beta.8 Windows 包 `ocr/libexpat-1.dll` 内版本字符串实证，Tesseract 官方安装包传递依赖） | MIT | 随预构建包分发；许可证原文暂未随包（待补） | https://libexpat.github.io/ |
 | OpenCC 词典数据（简繁转换表） | 经 opencc-js 完整版提取的数据表 | 词典数据 Apache-2.0（BYVoid/OpenCC）；opencc-js 代码 MIT（nk2028），其 JS 代码未随包，仅提取词典数据编入 `core/src/opencc_data.inc` | 数据表编入本软件 | https://github.com/BYVoid/OpenCC ；https://github.com/nk2028/opencc-js |
 
 ## 源码获取方式说明

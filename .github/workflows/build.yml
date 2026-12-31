@@ -204,6 +204,48 @@ jobs:
           infos = zf.infolist()
           names = [i.filename for i in infos]
           print("\n".join(names))
+          # 安装包审计（2026-12-31）：版本一致性 + sha256 实算 + zip CRC。
+          # 此前只验文件名存在，fallback 版本差一版、.sha256 缺失/对不上、
+          # zip 数据损坏都能绿着过。
+          import hashlib, re
+          cmake_txt = open("CMakeLists.txt", encoding="utf-8").read()
+          display = re.search(r'LYRICTOOL_DISPLAY_VERSION "([^"]+)"',
+                              cmake_txt).group(1)
+          for artifact in zips + exes:
+              assert display in os.path.basename(artifact), \
+                  f"artifact name lacks DISPLAY_VERSION {display}: {artifact}"
+              digest = hashlib.sha256(open(artifact, "rb").read()).hexdigest()
+              sidecar = artifact + ".sha256"
+              assert os.path.isfile(sidecar), f"missing checksum file: {sidecar}"
+              recorded = open(sidecar, encoding="utf-8").read().split()[0]
+              assert recorded == digest, \
+                  f"sha256 mismatch {artifact}: file={recorded} actual={digest}"
+              print(f"sha256 ok {artifact}: {digest}")
+          svc = open("app/mainwindow_services.cpp", encoding="utf-8").read()
+          fb = re.search(r'#define LYRICTOOL_VERSION "([^"]+)"', svc)
+          if fb:
+              assert fb.group(1) == display, \
+                  f"fallback version {fb.group(1)} != DISPLAY_VERSION {display}"
+          assert zf.testzip() is None, "zip CRC check failed"
+          root = names[0].split("/")[0]
+          lower = {n.lower(): n for n in names}
+          # 主 exe 导入 MSVCP140/VCRUNTIME140(_1)：必须在包根目录
+          # （ocr/ 子目录里的副本 exe 搜不到）。beta.8 实测包根缺失，
+          # 无 VC++ redist 的机器打不开；windeployqt --compiler-runtime
+          # 未把 DLL 拷进来，须在 CMake install 规则补齐后此断言才过。
+          for dll in ("msvcp140.dll", "vcruntime140.dll",
+                      "vcruntime140_1.dll"):
+              assert f"{root}/{dll}" in lower, \
+                  f"VC runtime missing at package root: {dll}"
+          # 自有 LICENSE + THIRD_PARTY_NOTICES 必须随包（LICENSE 条款
+          # 要求原样分发含两文件；beta.8 两包均缺，须 CMake install 补）。
+          for doc in ("LICENSE", "THIRD_PARTY_NOTICES.md"):
+              assert f"{root}/{doc}".lower() in lower, \
+                  f"license doc missing in package: {doc}"
+          exe_entry = [i for i in infos
+                       if i.filename.endswith("/Pro Pages tool.exe")][0]
+          assert display.encode("utf-16le") in zf.read(exe_entry.filename), \
+              f"exe does not contain DISPLAY_VERSION {display}"
           required = ["Pro Pages tool.exe", "Qt6Core.dll", "Qt6Widgets.dll",
                       "platforms/qwindows.dll"]
           for r in required:
@@ -225,8 +267,11 @@ jobs:
           print(f"ocr DLLs: {len(dlls)}")
           for d in dlls:
               print(f"  {d.filename}: {d.file_size} B")
-          if not dlls:
-              print("::warning::no ocr/*.dll in zip (static tesseract build?)")
+          assert dlls, "no ocr/*.dll in zip: tesseract.exe cannot start"
+          for core_dll in ("/ocr/libtesseract-5.dll",
+                           "/ocr/libleptonica-6.dll"):
+              assert any(n.endswith(core_dll) for n in names), \
+                  f"missing OCR core DLL in zip: {core_dll}"
           # pdftoppm 随包硬断言（1.1.0 起必须随包+许可证）
           pdf_hits = [i for i in infos
                       if i.filename.endswith("/ocr/poppler/bin/pdftoppm.exe")]
@@ -321,25 +366,91 @@ jobs:
           foreach ($f in @("Pro Pages tool.exe", "ProPagesTool.ico", "Qt6Widgets.dll", "platforms\qwindows.dll")) {
             if (-not (Test-Path (Join-Path $dest $f))) { throw "installed file missing: $f" }
           }
-          $lnks = @(
+          $desktopLnks = @(
             (Join-Path ([Environment]::GetFolderPath("Desktop")) "Pro Pages tool.lnk"),
-            (Join-Path $env:PUBLIC "Desktop\Pro Pages tool.lnk"),
-            (Join-Path ([Environment]::GetFolderPath("Programs")) "Pro Pages tool.lnk"))
+            (Join-Path $env:PUBLIC "Desktop\Pro Pages tool.lnk"))
+          $programsLnk = Join-Path ([Environment]::GetFolderPath("Programs")) "Pro Pages tool.lnk"
+          $publicProgramsLnk = "C:\ProgramData\Microsoft\Windows\Start Menu\Programs\Pro Pages tool.lnk"
           Start-Sleep -Seconds 3
-          $found = $lnks | Where-Object { Test-Path $_ }
-          Write-Host "shortcuts found: $($found -join '; ')"
+          $foundDesktop = @($desktopLnks | Where-Object { Test-Path $_ })
+          Write-Host "desktop shortcuts found: $($foundDesktop -join '; ')"
           Write-Host "desktop=$([Environment]::GetFolderPath('Desktop')) programs=$([Environment]::GetFolderPath('Programs')) public=$env:PUBLIC user=$env:USERNAME"
           Get-ChildItem "C:\Users","C:\ProgramData\Microsoft\Windows\Start Menu" -Recurse -Filter "Pro Pages tool.lnk" -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "lnk anywhere: $($_.FullName)" }
-          if (-not $found) { throw "no desktop/start-menu shortcut created" }
+          # 桌面与开始菜单必须都有（此前任一存在即过，缺一处查不出）
+          if (-not $foundDesktop) { throw "no desktop shortcut created" }
+          if (-not ((Test-Path $programsLnk) -or (Test-Path $publicProgramsLnk))) {
+            throw "no start-menu shortcut created"
+          }
+          # .lnk 目标必须指向已安装 exe（图标位置指向随包 ico）
+          $shell = New-Object -ComObject WScript.Shell
+          $lnkObj = $shell.CreateShortcut($foundDesktop[0])
+          Write-Host "lnk target=$($lnkObj.TargetPath) icon=$($lnkObj.IconLocation)"
+          if ($lnkObj.TargetPath -ne (Join-Path $dest "Pro Pages tool.exe")) {
+            throw "desktop shortcut target mismatch: $($lnkObj.TargetPath)"
+          }
+          # 文件关联 + 卸载项注册表（HKCU ProgId/OpenWithProgids；
+          # ARP DisplayVersion 须与 CMake DISPLAY_VERSION 一致）
+          $progId = Get-ItemProperty -Path "HKCU:\Software\Classes\ProPagesTool.LyricFile\shell\open\command" -ErrorAction SilentlyContinue
+          if (-not $progId) { throw "file association ProgId not registered" }
+          Write-Host "assoc command: $($progId.'(default)')"
+          foreach ($ext in @(".txt", ".md", ".lrc", ".srt", ".vtt", ".ass", ".pdf")) {
+            $owp = Get-ItemProperty -Path "HKCU:\Software\Classes\$ext\OpenWithProgids" -Name "ProPagesTool.LyricFile" -ErrorAction SilentlyContinue
+            if ($null -eq $owp) { throw "OpenWithProgids missing for $ext" }
+          }
+          $display = (Select-String -Path CMakeLists.txt -Pattern 'LYRICTOOL_DISPLAY_VERSION "([^"]+)"').Matches[0].Groups[1].Value
+          $arp = Get-ChildItem "HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall" |
+            ForEach-Object { Get-ItemProperty $_.PSPath } |
+            Where-Object { $_.DisplayName -like "Pro Pages tool*" } |
+            Select-Object -First 1
+          if (-not $arp) { throw "uninstall (ARP) entry not registered" }
+          Write-Host "ARP DisplayName=$($arp.DisplayName) DisplayVersion=$($arp.DisplayVersion) UninstallString=$($arp.UninstallString)"
+          if ($arp.DisplayVersion -ne $display) {
+            throw "ARP DisplayVersion $($arp.DisplayVersion) != DISPLAY_VERSION $display"
+          }
+          # 覆盖安装（升级路径）：同目录再静默装一次，
+          # ENABLE_UNINSTALL_BEFORE_INSTALL 应先静默卸旧再装新，
+          # 装完 exe/快捷方式/关联仍齐全（此前从未测过升级）
+          $proc2 = Start-Process $installer -ArgumentList "/S", "/D=$dest" -Wait -PassThru
+          if ($proc2.ExitCode -ne 0) { throw "NSIS reinstall (upgrade) exit $($proc2.ExitCode)" }
+          Start-Sleep -Seconds 3
+          if (-not (Test-Path (Join-Path $dest "Pro Pages tool.exe"))) {
+            throw "exe missing after reinstall"
+          }
+          if (-not ($desktopLnks | Where-Object { Test-Path $_ })) {
+            throw "desktop shortcut missing after reinstall"
+          }
           $env:QT_QPA_PLATFORM = "offscreen"
           $app = Start-Process (Join-Path $dest "Pro Pages tool.exe") -PassThru
           Start-Sleep -Seconds 8
           if ($app.HasExited) { throw "installed exe exited early, code $($app.ExitCode)" }
           Stop-Process -Id $app.Id -Force
+          # 静默卸载必须真断言：退出码、exe/快捷方式/ProgId/OpenWithProgids
+          # 全部清掉（此前只打印退出码，卸不干净也绿；OpenWithProgids
+          # 残留即在此暴露，须 CMake EXTRA_UNINSTALL 补 DeleteRegValue）
           $un = Get-ChildItem $dest -Filter "Uninstall*.exe" | Select-Object -First 1
-          if ($un) {
-            $up = Start-Process $un.FullName -ArgumentList "/S" -Wait -PassThru
-            Write-Host "uninstall exit $($up.ExitCode)"
+          if (-not $un) { throw "uninstaller not found in $dest" }
+          $up = Start-Process $un.FullName -ArgumentList "/S" -Wait -PassThru
+          Write-Host "uninstall exit $($up.ExitCode)"
+          if ($up.ExitCode -ne 0) { throw "silent uninstall exit $($up.ExitCode)" }
+          # 卸载器会自复制到临时目录再删本体，-Wait 返回时可能还没删完，轮询等
+          for ($i = 0; $i -lt 30 -and (Test-Path (Join-Path $dest "Pro Pages tool.exe")); $i++) {
+            Start-Sleep -Seconds 1
+          }
+          if (Test-Path (Join-Path $dest "Pro Pages tool.exe")) {
+            throw "exe still present after uninstall"
+          }
+          if ($desktopLnks | Where-Object { Test-Path $_ }) {
+            throw "desktop shortcut still present after uninstall"
+          }
+          if ((Test-Path $programsLnk) -or (Test-Path $publicProgramsLnk)) {
+            throw "start-menu shortcut still present after uninstall"
+          }
+          if (Test-Path "HKCU:\Software\Classes\ProPagesTool.LyricFile") {
+            throw "ProgId still present after uninstall"
+          }
+          foreach ($ext in @(".txt", ".md", ".lrc", ".srt", ".vtt", ".ass", ".pdf")) {
+            $owp = Get-ItemProperty -Path "HKCU:\Software\Classes\$ext\OpenWithProgids" -Name "ProPagesTool.LyricFile" -ErrorAction SilentlyContinue
+            if ($null -ne $owp) { throw "OpenWithProgids residue for $ext after uninstall" }
           }
           Write-Host "NSIS install smoke OK"
 
@@ -427,10 +538,11 @@ jobs:
           case "$darch" in *x86_64*) ;; *) echo "pdftoppm missing x86_64"; exit 1;; esac
           python3 tools/ci/make_pdf_smoke.py "$RUNNER_TEMP/smoke.pdf"
           test -f ocr/share/poppler/cidToUnicode/Adobe-CNS1
-          ocr/bin/pdftoppm -png -r 100 "$RUNNER_TEMP/smoke.pdf" "$RUNNER_TEMP/smoke-page" 2>"$RUNNER_TEMP/smoke.err" || true
+          rc=0; ocr/bin/pdftoppm -png -r 100 "$RUNNER_TEMP/smoke.pdf" "$RUNNER_TEMP/smoke-page" 2>"$RUNNER_TEMP/smoke.err" || rc=$?
+          if [ "$rc" -ne 0 ]; then echo "pdftoppm render failed (exit $rc)"; cat "$RUNNER_TEMP/smoke.err"; exit 1; fi
           cat "$RUNNER_TEMP/smoke.err"
           if grep -q "Missing language pack" "$RUNNER_TEMP/smoke.err"; then echo "poppler language-pack data not found (Chinese would vanish)"; exit 1; fi
-          test -f "$RUNNER_TEMP/smoke-page-1.png"
+          test -s "$RUNNER_TEMP/smoke-page-1.png"
           du -sh ocr
           find ocr -type f -exec ls -lh {} +
 
@@ -447,10 +559,14 @@ jobs:
       # universal2：arm64 + x86_64 一包通吃（Qt 官方 mac 包本身是 universal）。
       # 若 universal 链接在 CI 出问题，退路是去掉该 flag 只出 arm64，
       # 产物名会自动变 macos-arm64（见根 CMakeLists CPACK_SYSTEM_NAME）。
+      # 部署目标必须钉 12.0（与 Qt 6.8 / ocr 构建脚本一致）：不钉时
+      # 主程序 minos 跟随 runner SDK（beta.8 实测双切片 minos=15.0，
+      # macOS <15 直接打不开，而 Info.plist 还写 11.0）。
       - name: Configure
         run: >
           cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
           -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64"
+          -DCMAKE_OSX_DEPLOYMENT_TARGET=12.0
           -DLYRICTOOL_DEPLOY_QT=ON -DLYRICTOOL_TEST_ALLOW_OBF=ON
 
       - name: Build
@@ -486,6 +602,72 @@ jobs:
           infos = zf.infolist()
           names = [i.filename for i in infos]
           print("\n".join(names))
+          # 安装包审计（2026-12-31）：版本/sha256/CRC/Info.plist/minos。
+          # beta.8 主程序双切片 minos=15.0（未钉部署目标跟随 runner
+          # SDK），macOS <15 打不开；Configure 已钉 12.0，此处硬断言
+          # 防回退。LSMinimumSystemVersion 现写 11.0 与 Qt 12.0/ORT
+          # 13.3 不符（app/Info.plist.in，待改 12.0），先警告不拦。
+          import hashlib, plistlib, re, struct
+          cmake_txt = open("CMakeLists.txt", encoding="utf-8").read()
+          display = re.search(r'LYRICTOOL_DISPLAY_VERSION "([^"]+)"',
+                              cmake_txt).group(1)
+          proj = re.search(r'project\(ProPagesTool VERSION ([0-9.]+)',
+                           cmake_txt).group(1)
+          assert display in os.path.basename(zips[0]), \
+              f"artifact name lacks DISPLAY_VERSION {display}: {zips[0]}"
+          digest = hashlib.sha256(open(zips[0], "rb").read()).hexdigest()
+          sidecar = zips[0] + ".sha256"
+          assert os.path.isfile(sidecar), f"missing checksum file: {sidecar}"
+          recorded = open(sidecar, encoding="utf-8").read().split()[0]
+          assert recorded == digest, \
+              f"sha256 mismatch: file={recorded} actual={digest}"
+          print(f"sha256 ok {zips[0]}: {digest}")
+          svc = open("app/mainwindow_services.cpp", encoding="utf-8").read()
+          fb = re.search(r'#define LYRICTOOL_VERSION "([^"]+)"', svc)
+          if fb:
+              assert fb.group(1) == display, \
+                  f"fallback version {fb.group(1)} != DISPLAY_VERSION {display}"
+          assert zf.testzip() is None, "zip CRC check failed"
+          plist_name = [n for n in names
+                        if n.endswith(".app/Contents/Info.plist")][0]
+          plist = plistlib.loads(zf.read(plist_name))
+          print("Info.plist:", plist)
+          assert plist["CFBundleShortVersionString"] == proj, \
+              f"plist short version {plist['CFBundleShortVersionString']} != project {proj}"
+          assert plist["CFBundleVersion"] == proj
+          ls_min = plist.get("LSMinimumSystemVersion", "")
+          if tuple(int(x) for x in ls_min.split(".")) < (12, 0):
+              print(f"::warning::LSMinimumSystemVersion={ls_min} below Qt "
+                    "6.8 minimum 12.0 (fix app/Info.plist.in)")
+          assert any(n.endswith(".app/Contents/Resources/LICENSE")
+                     for n in names), "LICENSE missing in .app Resources"
+          assert any(n.endswith(
+              ".app/Contents/Resources/THIRD_PARTY_NOTICES.md")
+              for n in names), "THIRD_PARTY_NOTICES.md missing in .app"
+          main_name = [n for n in names
+                       if n.endswith(".app/Contents/MacOS/Pro Pages tool")][0]
+          main_data = zf.read(main_name)
+          assert main_data[:4] == bytes.fromhex("cafebabe"), \
+              "main executable is not a fat (universal) binary"
+          nslices = struct.unpack(">I", main_data[4:8])[0]
+          assert nslices == 2, f"main executable slices={nslices}, want 2"
+          for j in range(nslices):
+              cpu, _sub, off, _sz, _al = struct.unpack(
+                  ">IIIII", main_data[8 + j * 20:28 + j * 20])
+              arch = {0x01000007: "x86_64", 0x0100000C: "arm64"}.get(cpu, hex(cpu))
+              d = main_data[off:]
+              assert d[:4] == bytes.fromhex("cffaedfe"), f"{arch} not Mach-O 64"
+              ncmds = struct.unpack("<I", d[16:20])[0]
+              p, minos = 32, None
+              for _ in range(ncmds):
+                  cmd, cmdsize = struct.unpack("<II", d[p:p + 8])
+                  if cmd == 0x32:  # LC_BUILD_VERSION
+                      v = struct.unpack("<I", d[p + 12:p + 16])[0]
+                      minos = (v >> 16, (v >> 8) & 255, v & 255)
+                  p += cmdsize
+              print(f"main {arch} minos={minos}")
+              assert minos is not None and minos <= (12, 0, 0), \
+                  f"main {arch} minos {minos} above deployment target 12.0"
           required = [".app/Contents/MacOS/Pro Pages tool",
                       ".app/Contents/Resources/app.icns",
                       ".app/Contents/Frameworks/QtCore.framework/",
@@ -585,6 +767,25 @@ jobs:
           case "$archs" in *x86_64*) ;; *) echo "missing x86_64 slice"; exit 1;; esac
           codesign --verify --verbose "$tess"
           codesign --verify --verbose "$app"
+          # 主程序本体：双架构 + 签名 + offscreen 真启动存活断言
+          # （此前 CI 只跑包内 ocr 工具，主程序从未启动过；runner 为
+          # macos-15-intel，实跑的是 x86_64 切片，arm64 靠 lipo 断言，
+          # Apple Silicon 真机仍未验）
+          main_exe="$app/Contents/MacOS/Pro Pages tool"
+          test -x "$main_exe"
+          march="$(lipo -archs "$main_exe")"
+          echo "packaged main archs: $march"
+          case "$march" in *arm64*) ;; *) echo "main missing arm64"; exit 1;; esac
+          case "$march" in *x86_64*) ;; *) echo "main missing x86_64"; exit 1;; esac
+          codesign --verify --verbose "$main_exe"
+          QT_QPA_PLATFORM=offscreen "$main_exe" >"$RUNNER_TEMP/app-launch.log" 2>&1 &
+          app_pid=$!
+          sleep 8
+          if ! kill -0 "$app_pid" 2>/dev/null; then
+            echo "packaged app exited early"; cat "$RUNNER_TEMP/app-launch.log"; exit 1
+          fi
+          kill "$app_pid" || true
+          echo "packaged app launch OK (pid $app_pid)"
           "$tess" --version
           "$tess" --list-langs --tessdata-dir "$app/Contents/Resources/ocr/tessdata" | tee "$RUNNER_TEMP/ocr-langs-pkg.txt"
           grep -qx chi_sim "$RUNNER_TEMP/ocr-langs-pkg.txt"
@@ -612,10 +813,11 @@ jobs:
           case "$darch" in *arm64*) ;; *) echo "packaged pdftoppm missing arm64"; exit 1;; esac
           case "$darch" in *x86_64*) ;; *) echo "packaged pdftoppm missing x86_64"; exit 1;; esac
           codesign --verify --verbose "$pdftoppm"
-          "$pdftoppm" -png -r 100 "$RUNNER_TEMP/smoke.pdf" "$RUNNER_TEMP/pkg-page" 2>"$RUNNER_TEMP/pkg.err" || true
+          rc=0; "$pdftoppm" -png -r 100 "$RUNNER_TEMP/smoke.pdf" "$RUNNER_TEMP/pkg-page" 2>"$RUNNER_TEMP/pkg.err" || rc=$?
+          if [ "$rc" -ne 0 ]; then echo "packaged pdftoppm render failed (exit $rc)"; cat "$RUNNER_TEMP/pkg.err"; exit 1; fi
           cat "$RUNNER_TEMP/pkg.err"
           if grep -q "Missing language pack" "$RUNNER_TEMP/pkg.err"; then echo "packaged poppler language-pack data not found"; exit 1; fi
-          test -f "$RUNNER_TEMP/pkg-page-1.png"
+          test -s "$RUNNER_TEMP/pkg-page-1.png"
           du -sh "$app/Contents/Resources/ocr" "$app"
 
       - name: Upload artifacts

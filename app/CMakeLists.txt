@@ -61,6 +61,43 @@ set_target_properties(ProPagesTool PROPERTIES
   MACOSX_BUNDLE_INFO_PLIST ${CMAKE_CURRENT_BINARY_DIR}/Info.plist)
 if(WIN32)
   target_sources(ProPagesTool PRIVATE app.rc)
+  # VERSIONINFO 版本资源（审计 P2：beta.8 exe 资源只有图标+manifest，
+  # 资源管理器属性文件版本为空）。app.rc 只有图标、无 VERSIONINFO，
+  # 故在此按单一版本来源生成 version.rc 一并编译：FILEVERSION/
+  # PRODUCTVERSION 用 PROJECT_VERSION 数字版逗号式，字符串版用
+  # LYRICTOOL_DISPLAY_VERSION（含 -beta 后缀，Windows 字符串字段允许）。
+  # 字符串全 ASCII，避开 rc 默认代码页对中文的转码风险。
+  string(REPLACE "." "," _lyrictool_rc_version "${PROJECT_VERSION}")
+  file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/version.rc"
+"1 VERSIONINFO\n"
+" FILEVERSION ${_lyrictool_rc_version},0\n"
+" PRODUCTVERSION ${_lyrictool_rc_version},0\n"
+" FILEFLAGSMASK 0x3fL\n"
+" FILEFLAGS 0x0L\n"
+" FILEOS 0x40004L\n"
+" FILETYPE 0x1L\n"
+" FILESUBTYPE 0x0L\n"
+"BEGIN\n"
+"    BLOCK \"StringFileInfo\"\n"
+"    BEGIN\n"
+"        BLOCK \"040904b0\"\n"
+"        BEGIN\n"
+"            VALUE \"CompanyName\", \"JK SPACE\"\n"
+"            VALUE \"FileDescription\", \"Pro Pages tool\"\n"
+"            VALUE \"FileVersion\", \"${LYRICTOOL_DISPLAY_VERSION}\"\n"
+"            VALUE \"InternalName\", \"Pro Pages tool\"\n"
+"            VALUE \"OriginalFilename\", \"Pro Pages tool.exe\"\n"
+"            VALUE \"ProductName\", \"Pro Pages tool\"\n"
+"            VALUE \"ProductVersion\", \"${LYRICTOOL_DISPLAY_VERSION}\"\n"
+"        END\n"
+"    END\n"
+"    BLOCK \"VarFileInfo\"\n"
+"    BEGIN\n"
+"        VALUE \"Translation\", 0x409, 1200\n"
+"    END\n"
+"END\n")
+  target_sources(ProPagesTool PRIVATE
+    "${CMAKE_CURRENT_BINARY_DIR}/version.rc")
 elseif(APPLE)
   target_sources(ProPagesTool PRIVATE icons/app.icns)
   set_source_files_properties(icons/app.icns PROPERTIES
@@ -68,7 +105,8 @@ elseif(APPLE)
 endif()
 
 # ---- 打包白名单（install 规则，详见 PACKAGING.md）----
-# 只装三样：app 本体、Qt 运行时（部署工具拷入）、ocr/ 预留目录。
+# 只装白名单几样：app 本体、Qt 运行时（部署工具拷入）、ocr/ 预留目录、
+# LICENSE/THIRD_PARTY_NOTICES.md、Win VC 运行库（包根）。
 # 绝不 install(DIRECTORY ${CMAKE_SOURCE_DIR}/...) 整树拷贝——
 # Electron 时代默认 files 误打包 dist-/staging 备份目录（asar 19GB）的教训：
 # 这里没有任何规则会碰 .qt/、.sysroot/、build*/、.aqt-tools/、备份目录，
@@ -86,6 +124,53 @@ install(TARGETS ProPagesTool
 # 按 exe 路径命中旧图标缓存（beta.2 真机桌面仍旧图，exe 内嵌实为新图）。
 if(WIN32)
   install(FILES icons/app.ico DESTINATION . RENAME ProPagesTool.ico)
+endif()
+
+# 自有 LICENSE + THIRD_PARTY_NOTICES.md 随包（审计 P1：beta.8 两包均缺，
+# 与 LICENSE「原样分发须含两文件」自相矛盾；CI 已加硬断言）。
+# Win/Linux 装包根（NSIS 与便携 zip 共用同一 install 白名单）；
+# Mac 装 .app/Contents/Resources（CI 断言该路径；本规则声明在下方
+# macdeployqt -codesign=- 之前，bundle 封存时已含两文件）。
+# 注：Qt/FFmpeg 等许可证原文不在仓库、CI 生成物或 Qt 前缀里，
+# 本规则无来源可装，THIRD_PARTY_NOTICES.md 对应行已注明原文未随包；
+# ocr/ 下 LICENSE-*.txt 随 ocr 目录整装（见下）。
+if(APPLE)
+  set(_lyrictool_license_dest "Pro Pages tool.app/Contents/Resources")
+else()
+  set(_lyrictool_license_dest ".")
+endif()
+install(FILES
+  "${CMAKE_SOURCE_DIR}/LICENSE"
+  "${CMAKE_SOURCE_DIR}/THIRD_PARTY_NOTICES.md"
+  DESTINATION "${_lyrictool_license_dest}")
+
+# VC 运行库随包到包根（审计 P1：主 exe 导入 MSVCP140/VCRUNTIME140(_1)，
+# beta.8 包根一个都没有、只有 ocr/ 子目录副本，exe 搜不到，无 VC++
+# redist 的机器打不开；windeployqt --compiler-runtime 因 aqt Qt 无
+# redist 目录实际没拷）。改用 CMake 官方 InstallRequiredSystemLibraries：
+# 按当前 MSVC 工具链定位运行库 DLL，装到包根（与 exe 同级，
+# NSIS/便携 zip 共用）。UCRT 是 Win10+ 系统组件（api-ms-* 转发），不随包。
+if(WIN32 AND MSVC)
+  set(CMAKE_INSTALL_SYSTEM_RUNTIME_DESTINATION ".")
+  set(CMAKE_INSTALL_UCRT_LIBRARIES FALSE)
+  include(InstallRequiredSystemLibraries)
+  # configure 期自检：三件必需 DLL 不在官方清单里就大声警告
+  # （CI 包校验另有包根硬断言兜底，不在此 FATAL 以免误杀本地异构构建）。
+  set(_lyrictool_vc_found "")
+  foreach(_lyrictool_vc_lib IN LISTS CMAKE_INSTALL_SYSTEM_RUNTIME_LIBS)
+    get_filename_component(_lyrictool_vc_name "${_lyrictool_vc_lib}" NAME)
+    string(TOLOWER "${_lyrictool_vc_name}" _lyrictool_vc_name)
+    list(APPEND _lyrictool_vc_found "${_lyrictool_vc_name}")
+  endforeach()
+  foreach(_lyrictool_vc_req IN ITEMS
+      msvcp140.dll vcruntime140.dll vcruntime140_1.dll)
+    if(NOT _lyrictool_vc_req IN_LIST _lyrictool_vc_found)
+      message(WARNING
+        "VC runtime ${_lyrictool_vc_req} not in "
+        "CMAKE_INSTALL_SYSTEM_RUNTIME_LIBS="
+        "${CMAKE_INSTALL_SYSTEM_RUNTIME_LIBS}; package root may miss it")
+    endif()
+  endforeach()
 endif()
 
 # ocr/ 随包：CI 在 configure 之前生成工程根 ocr/（Win 官方安装包解压
@@ -164,7 +249,9 @@ if(LYRICTOOL_DEPLOY_QT AND (WIN32 OR APPLE))
   get_target_property(_lyrictool_qmake Qt6::qmake IMPORTED_LOCATION)
   get_filename_component(_lyrictool_qt_bin "${_lyrictool_qmake}" DIRECTORY)
   if(WIN32)
-    # --compiler-runtime：VC 运行库 DLL 随包（便携版免装 VC redist；NSIS 同一份）
+    # --compiler-runtime 保留作双保险，但 aqt Qt 无 redist 目录时它实际
+    # 不拷任何 VC 运行库（beta.8 实测包根缺失）；VC 运行库正路是上方
+    # InstallRequiredSystemLibraries 装到包根，勿只靠此开关。
     install(CODE "
       message(STATUS \"windeployqt: 拷 Qt 运行时到 \${CMAKE_INSTALL_PREFIX}\")
       execute_process(

@@ -81,6 +81,12 @@ class MainWindow : public QMainWindow {
   int librarySongCount() const { return static_cast<int>(library_.songs.size()); }
   // 字体/拆页/段落/样式/翻译·拼音/分页预览模块（连接测试驱动）
   QStringList systemFontFamilies() const;
+  // 字体重枚举（审计15）：失效缓存并立即重枚举，新装字体不重启可认；
+  // 打开字体下拉/主题页时自动调用，也可手动调。返回族数。
+  int refreshSystemFontFamilies();
+  int currentPreviewPage() const { return currentPreviewPage_; }
+  bool auxStrokeOn() const;
+  void setAuxStrokeOn(bool on);
   bool isRecommendedFont(const QString& family) const;
   void setFontFamily(const QString& family);
   void setZhBaseSize(double sizeAt720);
@@ -449,6 +455,13 @@ class MainWindow : public QMainWindow {
   lyriccore::Settings& advSettings() { return adv_; }
   void applyAdvancedToExports();  // 标记高级设置已改（导出/预览刷新）
   bool setPageTheme(int pageIdx, const QString& themeId);  // 空=清除逐页主题
+  // 逐页滚动（用户定）：mode -1=跟随全歌 0=本页不滚 1=本页滚
+  bool setPageScroll(int pageIdx, int mode);
+  int pageScrollMode(int pageIdx) const;
+  // 在 afterRow 页后添加滚动文本分页（歌名歌词不滚、只有该页滚；
+  // 不打开全歌滚动开关）。文本压成单行，空返回 false。
+  bool addScrollTextPage(int afterRow, const QString& text);
+  QStringList scrollPageMarkersAfter(int row) const;
   QString pageThemeId(int pageIdx) const;
   bool importProFile(const QString& path);
   bool importProThemeFile(const QString& path);
@@ -627,6 +640,11 @@ class MainWindow : public QMainWindow {
   QPushButton* opDialogCancel_ = nullptr;
   QPushButton* opDialogClose_ = nullptr;
   QTimer* opDialogAutoClose_ = nullptr;
+  // 审计8：用户关掉长操作弹窗后本轮不再因进度更新重弹（进度转状态栏）；
+  // 嵌套失败持久记录，外层结束时合并弹窗，不被外层阶段覆盖。
+  bool opDialogDismissed_ = false;
+  bool opFailureShowing_ = false;
+  QStringList pendingOpFailures_;
   void ensureOpFeedbackDialog();
   void syncOpFeedbackDialog();
   QTimer* opTimer_ = nullptr;
@@ -752,7 +770,7 @@ class MainWindow : public QMainWindow {
   bool repaginate();
   // ---- 字体模块 ----
   QString fontFamily_ = QStringLiteral("Microsoft YaHei");
-  double zhBaseSize_ = 84.0;  // 720 高基准中文歌词字号
+  double zhBaseSize_ = lyriccore::kBaseZhSizeAt720;  // 默认100@720（2026-12-31 用户定）
   QComboBox* fontCombo_ = nullptr;
   QDoubleSpinBox* zhSizeSpin_ = nullptr;
   QLabel* fontHint_ = nullptr;
@@ -815,6 +833,8 @@ class MainWindow : public QMainWindow {
   void renderPreviewFit();
   // expand-to-fit 超限提示（beta.7）：全歌评估，空串=无问题。
   QString textFitWarning() const;
+  // 审计14：Tiny/Unreadable 导出前弹窗确认（重分页/拆行），取消不导出。
+  bool confirmTextFitExport();
   // ---- 歌库模块 ----
   lyriccore::Library library_;
   QListWidget* libraryList_ = nullptr;

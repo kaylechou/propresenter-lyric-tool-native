@@ -417,7 +417,8 @@ int main() {
     for (int i = 0; i < 60; ++i) longLine += "赞";
     auto iss = assessTextFit(mkPages(1, longLine, false),
                              1280, 720, 84, false, false);
-    CHECK(iss.size() == 1 && iss[0].kind == TextFitIssueKind::Tiny);
+    // 60 字缩到约 18.6@720，低于可读下限 20（2026-12-31 新档）
+    CHECK(iss.size() == 1 && iss[0].kind == TextFitIssueKind::Unreadable);
     // 多行 + 拼音 + 英文叠排
     iss = assessTextFit(mkPages(6, "祢的慈爱永远长存直到万代", true),
                         1280, 720, 84, true, true);

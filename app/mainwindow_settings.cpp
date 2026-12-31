@@ -118,12 +118,14 @@ void MainWindow::syncAdvFromUi() {
       ? std::to_string(canvas_.width) + "x" + std::to_string(canvas_.height)
       : std::string();
   a.titleSlideOn = titlePage_;
-  // titlePt = 720 基准歌名 pt；导出歌名基准 110（zh=84 时）*scale，
+  // titlePt = 720 基准歌名 pt；导出歌名基准 单行120（zh=100 时）*scale，
   // scale 存 extra tqQtTitleSizeScale（高级对话框）。与现值一致时
   // 保留 titlePt 不变（往返稳定），不一致按 scale 重算。
   {
     const double scale = extraNumOf(a, "tqQtTitleSizeScale", 1.0);
-    const double derived = 110.0 * zhBaseSize_ / 84.0 * scale;
+    const double derived =
+        lyriccore::kTitleZhSingleAt720 * zhBaseSize_ /
+        lyriccore::kBaseZhSizeAt720 * scale;
     if (!nearEq(a.titlePt, derived) &&
         a.extra.find("tqQtTitleSizeScale"))
       a.titlePt = derived;
@@ -211,11 +213,15 @@ void MainWindow::syncUiFromAdv(const QStringList& presentFields) {
     // presentFields 含 titlePt 且预设未带 extra 倍率，此时必须生效：
     // 以「倍率算出值与 titlePt 差 >0.5pt」判定。
     const double scale = extraNumOf(a, "tqQtTitleSizeScale", 1.0);
-    const double derived = 110.0 * zhBaseSize_ / 84.0 * scale;
+    const double derived =
+        lyriccore::kTitleZhSingleAt720 * zhBaseSize_ /
+        lyriccore::kBaseZhSizeAt720 * scale;
     if (std::abs(derived - a.titlePt) > 0.5)
-      adv_.extra.set("tqQtTitleSizeScale",
-                     lyriccore::JsonValue(a.titlePt * 84.0 /
-                                          (110.0 * zhBaseSize_)));
+      adv_.extra.set(
+          "tqQtTitleSizeScale",
+          lyriccore::JsonValue(
+              a.titlePt * lyriccore::kBaseZhSizeAt720 /
+              (lyriccore::kTitleZhSingleAt720 * zhBaseSize_)));
   }
   if (has("useTranslate") && englishCheck_) {
     QSignalBlocker block(englishCheck_);
@@ -967,8 +973,8 @@ QDialog* MainWindow::createCanvasSetupDialog() {
   auto* desc = new QLabel(dialog);
   desc->setObjectName(QStringLiteral("canvasDesc"));
   desc->setWordWrap(true);
-  // 文案数字取代码实际基准：zhBaseSize_ 为 720 高口径（默认 84），
-  // 1080 高按高比例即 zhBaseSize_*1.5（默认 126）。
+  // 文案数字取代码实际基准：zhBaseSize_ 为 720 高口径（默认 100），
+  // 1080 高按高比例即 zhBaseSize_*1.5（默认 150）。
   desc->setText(uiTr(QStringLiteral("qt.canvasDesc"))
       .arg(QString::number(zhBaseSize_, 'f', 0),
            QString::number(lyriccore::zhSizeAtCanvas(zhBaseSize_, 1080),

@@ -993,23 +993,29 @@ if (!lyriccore::hasExportableLyricPages(pages_)) {
   setErrorKey(QStringLiteral("qt.emptyLyrics"));
   return false;
 }
+if (!confirmTextFitExport()) {  // 审计14
+  showStatus(uiTr(QStringLiteral("qt.progressCancelled")));
+  return false;
+}
 const OpToken token = beginOpProgress(
     uiTr(QStringLiteral("qt.progressExporting"))
         .arg(QStringLiteral(".txt")),
     0, 2);
 const auto pagesCopy = pages_;
 const std::string labelLang = effectiveLabelLang().toStdString();
-auto wrBox = std::make_shared<int>(0);
+auto wrBox = std::make_shared<int>(-1);  // -1未写 3空结果（审计13）
 auto reporter = std::make_shared<OpReporter>();
 const QString exportStage = uiTr(QStringLiteral("qt.progressExporting"))
                                 .arg(QStringLiteral(".txt"));
 const QString partPath = mwdetail::exportPartPath(path);
+QFile::remove(partPath);  // 清陈旧 .part，空结果不误改名旧文件
 runOpInBackground(
     [wrBox, reporter, pagesCopy, labelLang, exportStage, partPath](
         const OpToken& tok) {
       const std::string txt = lyriccore::exportTxt(pagesCopy, labelLang);
       reporter->report(exportStage, 1, 2);
-      if ((tok && tok->isCancelled()) || txt.empty()) return;
+      if (tok && tok->isCancelled()) return;
+      if (txt.empty()) { *wrBox = 3; return; }  // 净化后为空=失败
       *wrBox = mwdetail::writeFileBytes(partPath, txt.data(),
                                         (qint64)txt.size());
       reporter->report(exportStage, 2, 2);
@@ -1021,7 +1027,9 @@ if (token->isCancelled()) {
   endOpFrame(token, OpOutcome::Cancelled, statusText());
   return false;
 }
-if (!lyriccore::hasExportableLyricPages(pagesCopy)) {
+if (*wrBox == 3 || *wrBox < 0 ||
+    !lyriccore::hasExportableLyricPages(pagesCopy)) {
+  // 审计13：空结果弹窗报错，绝不写新文件/覆盖/删除原文件。
   QFile::remove(partPath);
   setErrorKey(QStringLiteral("qt.emptyLyrics"));
   endOpFrame(token, OpOutcome::Fail, statusText());
@@ -1080,6 +1088,11 @@ if (!lyriccore::hasExportableLyricPages(pages_)) {
 }
 opt.withPinyin = pinyinCheck_->isChecked();
 opt.pinyinWithTone = toneCheck_->isChecked();
+if (!confirmTextFitExport()) {  // 审计14
+  showStatus(uiTr(QStringLiteral("qt.progressCancelled")));
+  endOpFrame(token, OpOutcome::Cancelled, statusText());
+  return false;
+}
 // 批3-A：.pro 生成（含拼音逐字）在后台，取消不落盘（.part 改名）。
 const auto songCopy = song_;
 const auto pagesCopy = pages_;
@@ -1089,6 +1102,7 @@ auto reporter = std::make_shared<OpReporter>();
 const QString exportStage = uiTr(QStringLiteral("qt.progressExporting"))
                                 .arg(QStringLiteral(".pro"));
 const QString partPath = mwdetail::exportPartPath(path);
+QFile::remove(partPath);  // 清陈旧 .part（审计13）
 runOpInBackground(
     [bytesBox, wrBox, reporter, songCopy, pagesCopy, opt, exportStage,
      partPath](const OpToken& tok) {
@@ -1106,7 +1120,7 @@ if (token->isCancelled()) {
   endOpFrame(token, OpOutcome::Cancelled, statusText());
   return false;
 }
-if (bytesBox->empty()) { setErrorKey(QStringLiteral("qt.proGenFailed")); endOpFrame(token, OpOutcome::Fail, statusText()); return false;}
+if (bytesBox->empty()) { QFile::remove(partPath); setErrorKey(QStringLiteral("qt.proGenFailed")); endOpFrame(token, OpOutcome::Fail, statusText()); return false;}
 const int wr = *wrBox == 0 ? mwdetail::renameExportPart(path) : *wrBox;
 if (wr == 1) { QFile::remove(partPath); setErrorKey(QStringLiteral("qt.cannotWrite"), {path}); endOpFrame(token, OpOutcome::Fail, statusText()); return false; }
 if (wr == 2) { QFile::remove(partPath); setErrorKey(QStringLiteral("qt.writeFailed"), {path}); endOpFrame(token, OpOutcome::Fail, statusText()); return false; }
@@ -1136,6 +1150,37 @@ bool MainWindow::importFile(const QString& path) {
                        lowerExt == QStringLiteral("gif") ||
                        lowerExt == QStringLiteral("bmp") ||
                        lowerExt == QStringLiteral("webp");
+  // 审计12：PDF 先判大小/魔数/尾标记，坏/超限直接明确报错，
+  // 不转 OCR、不整份读内存（core pdfShouldFallbackToOcr 对坏
+  // 文件也返回 true，app 调用侧拦截；core 残留见报告）。
+  if (lowerExt == QStringLiteral("pdf")) {
+    const QFileInfo fi(path);
+    QString pdfErr;
+    if (!fi.exists() || !fi.isFile())
+      pdfErr = uiTr(QStringLiteral("qt.pdfNotFound"));
+    else if (fi.size() > 128LL * 1024 * 1024)
+      pdfErr = uiTr(QStringLiteral("qt.pdfTooLarge"))
+                   .arg(QString::number(fi.size() / 1048576.0, 'f', 1));
+    else if (fi.size() < 64)
+      pdfErr = uiTr(QStringLiteral("qt.pdfBad"));
+    else {
+      QFile pf(path);
+      if (!pf.open(QIODevice::ReadOnly)) {
+        pdfErr = uiTr(QStringLiteral("qt.pdfNotFound"));
+      } else {
+        const QByteArray head = pf.read(1024);
+        pf.seek(qMax<qint64>(0, fi.size() - 2048));
+        const QByteArray tail = pf.read(2048);
+        if (!head.contains("%PDF-") || !tail.contains("%%EOF"))
+          pdfErr = uiTr(QStringLiteral("qt.pdfBad"));
+      }
+    }
+    if (!pdfErr.isEmpty()) {
+      lastError_ = pdfErr;
+      showStatus(pdfErr);
+      return false;
+    }
+  }
   const OpToken token = beginOpProgress(
       uiTr(isImage ? QStringLiteral("qt.progressOcrFile")
                    : QStringLiteral("qt.progressImporting"))
@@ -1199,12 +1244,15 @@ bool MainWindow::importFile(const QString& path) {
   // 页图逐页识别；加密 PDF 不转。渲染工具/OCR 引擎/渲染失败三类
   // 原因分别报错，不假装已识别。
   if (!r.ok && ext == QStringLiteral("pdf")) {
-    QFile pf(path);
-    if (pf.open(QIODevice::ReadOnly)) {
-      const QByteArray bytes = pf.readAll();
-      auto pdf = lyriccore::extractPdfText(
-          std::vector<uint8_t>(bytes.begin(), bytes.end()));
-      if (lyriccore::pdfShouldFallbackToOcr(pdf)) {
+    // 审计12：预校验已过（魔数/尾标记/大小），core 首次解析已
+    // 判无文本层/ToUnicode 乱码才转 OCR；不再整份 readAll 重复
+    // 解析，坏文件已被拦截、不误报扫描型，加密不转。
+    const QString coreErr = QString::fromUtf8(r.error);
+    const bool shouldOcr =
+        coreErr.contains(QStringLiteral("没有文本层")) ||
+        coreErr.contains(QStringLiteral("ToUnicode"));
+    if (shouldOcr) {
+      {
         const auto renderer = lyriccore::resolvePdfRenderer(
             QCoreApplication::applicationDirPath()
                 .toUtf8()
@@ -1216,7 +1264,7 @@ bool MainWindow::importFile(const QString& path) {
                     "引擎不可用：" +
                     ocr.unavailableReason();
         } else if (!tmpDir.isValid()) {
-          r.error = "扫描型 PDF 渲染临时目录创建失败，请重试或把页面"
+          r.error = "PDF 渲染临时目录创建失败，请重试或把页面"
                     "导出为图片后导入。";
         } else {
           QStringList args;
@@ -1279,7 +1327,7 @@ bool MainWindow::importFile(const QString& path) {
           }
           if (!renderDone || proc.exitCode() != 0) {
             r.error = renderTimedOut
-                ? "扫描型 PDF 渲染超时（120 秒），已停止；请把页面"
+                ? "PDF 页面渲染超时（120 秒），已停止；请把页面"
                   "导出为图片后导入。"
                 : "扫描型 PDF 渲染失败（pdftoppm 退出码 " +
                       std::to_string(proc.exitCode()) +
@@ -1341,7 +1389,7 @@ bool MainWindow::importFile(const QString& path) {
                            .toUtf8()
                            .toStdString();
               r.notice =
-                  pdf.error.find("ToUnicode") != std::string::npos
+                  r.error.find("ToUnicode") != std::string::npos
                       ? "PDF 字体没有 ToUnicode 映射，文本层是乱码，"
                         "已自动转 OCR 识别，请人工校对。"
                       : "扫描型 PDF 已自动转 OCR 识别，请人工校对。";
@@ -1412,6 +1460,11 @@ if (!lyriccore::hasExportableLyricPages(pages_)) {
 opt.withPinyin = pinyinCheck_->isChecked();
 opt.pinyinWithTone = toneCheck_->isChecked();
 opt.withEnglish = !englishCheck_ || englishCheck_->isChecked();
+if (!confirmTextFitExport()) {  // 审计14
+  showStatus(uiTr(QStringLiteral("qt.progressCancelled")));
+  endOpFrame(token, OpOutcome::Cancelled, statusText());
+  return false;
+}
 for (const auto& page : pages_) opt.translations.push_back(page.translations);
 const auto songCopy = song_;
 const auto pagesCopy = pages_;
@@ -1421,6 +1474,7 @@ auto reporter = std::make_shared<OpReporter>();
 const QString exportStage = uiTr(QStringLiteral("qt.progressExporting"))
                                 .arg(QStringLiteral(".pptx"));
 const QString partPath = mwdetail::exportPartPath(path);
+QFile::remove(partPath);  // 清陈旧 .part（审计13）
 runOpInBackground(
     [bytesBox, wrBox, reporter, songCopy, pagesCopy, opt, exportStage,
      partPath](const OpToken& tok) {
@@ -1438,7 +1492,7 @@ if (token->isCancelled()) {
   endOpFrame(token, OpOutcome::Cancelled, statusText());
   return false;
 }
-if (bytesBox->empty()) { setErrorKey(QStringLiteral("qt.pptxGenFailed")); endOpFrame(token, OpOutcome::Fail, statusText()); return false;}
+if (bytesBox->empty()) { QFile::remove(partPath); setErrorKey(QStringLiteral("qt.pptxGenFailed")); endOpFrame(token, OpOutcome::Fail, statusText()); return false;}
 const int wr = *wrBox == 0 ? mwdetail::renameExportPart(path) : *wrBox;
 if (wr == 1) { QFile::remove(partPath); setErrorKey(QStringLiteral("qt.cannotWrite"), {path}); endOpFrame(token, OpOutcome::Fail, statusText()); return false; }
 if (wr == 2) { QFile::remove(partPath); setErrorKey(QStringLiteral("qt.writeFailed"), {path}); endOpFrame(token, OpOutcome::Fail, statusText()); return false; }

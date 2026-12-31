@@ -368,3 +368,30 @@ target_link_libraries(beta8_tests PRIVATE lyriccore)
 add_test(NAME beta8_tests COMMAND beta8_tests)
 set_tests_properties(beta8_tests PROPERTIES
   LABELS "core;export-pro;export-pptx;export-txt;search;import")
+
+# 滚动按页 + 滚动文本分页（歌名歌词不滚、新增页滚、逐页强制）
+add_executable(scroll_pages_tests test_scroll_pages.cpp)
+target_link_libraries(scroll_pages_tests PRIVATE lyriccore)
+add_test(NAME scroll_pages_tests COMMAND scroll_pages_tests)
+set_tests_properties(scroll_pages_tests PROPERTIES
+  LABELS "core;export-pro;export-pptx")
+
+# 2026-12-31 整合审计 core 回归（P0/9/10/11/13/14/21/22/23）
+add_executable(audit1231_core_tests test_audit1231_core.cpp)
+target_link_libraries(audit1231_core_tests PRIVATE lyriccore)
+add_test(NAME audit1231_core_tests COMMAND audit1231_core_tests)
+set_tests_properties(audit1231_core_tests PROPERTIES
+  LABELS "core;export-pro;export-pptx;export-protheme;export-txt;pinyin;paginate")
+
+# 2026-12-31 整合审计 app 层回归（清单2/3/4/5/6/7/8/12/13/14/15/22）
+if(TARGET mainwindow)
+  find_package(Qt6 COMPONENTS Test QUIET)
+  if(Qt6Test_FOUND)
+    add_executable(audit1231_app_tests test_audit1231_app.cpp)
+    target_link_libraries(audit1231_app_tests PRIVATE mainwindow Qt6::Test)
+    add_test(NAME audit1231_app_tests COMMAND audit1231_app_tests)
+    set_tests_properties(audit1231_app_tests PROPERTIES
+      ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+      LABELS "app;controls;export-txt;export-pro;import;i18n")
+  endif()
+endif()

@@ -308,18 +308,71 @@ int main() {
     CHECK(pdfShouldFallbackToOcr(raw));
     CHECK(!importPdfBytes(pdf).ok);
   }
-  // ---- PDF 降级：无文本层 / 加密 / 非 PDF ----
+  // ---- PDF 降级：无文本层转 OCR；加密/坏/截断/超限不转（清单12/B3）----
   {
     auto noText = makePdf({{"/Type /Page", "q 1 0 0 1 0 0 cm /Im1 Do Q"}});
     auto r = importPdfBytes(noText);
     CHECK(!r.ok);
     CHECK_CONTAINS(r.error, "OCR");
+    CHECK(pdfShouldFallbackToOcr(extractPdfText(noText)));  // 真扫描型
     auto enc = makePdf({{"/Type /Page", "BT (x) Tj ET"}},
                        "9 0 obj\n<< /Filter /Standard >>\nendobj\n"
                        "trailer2 << /Encrypt 9 0 R >>\n");
+    auto encRaw = extractPdfText(enc);
+    CHECK(!encRaw.ok);
+    CHECK_CONTAINS(encRaw.error, "加密");
+    CHECK_NOT_CONTAINS(encRaw.error, "没有文本层");  // 不误判扫描型
+    CHECK(!pdfShouldFallbackToOcr(encRaw));
     CHECK(!importPdfBytes(enc).ok);
-    CHECK(!importPdfBytes(toBytes("not a pdf")).ok);
+    // 坏文件：非 PDF / 空 / 头不在前 1024 字节
+    for (auto bad : {toBytes("not a pdf"), Bytes{},
+                     toBytes(std::string(2000, 'x') + "%PDF-1.4\n%%EOF")}) {
+      auto raw = extractPdfText(bad);
+      CHECK(!raw.ok);
+      CHECK_CONTAINS(raw.error, "不转 OCR");
+      CHECK(!pdfShouldFallbackToOcr(raw));
+      CHECK(!importPdfBytes(bad).ok);
+    }
+    // 截断：有头无 %%EOF（尾部 2048 内）、完整 PDF 砍掉尾巴
+    auto trunc = toBytes("%PDF-1.4\n" + std::string(200, 'x'));
+    auto truncRaw = extractPdfText(trunc);
+    CHECK(!truncRaw.ok);
+    CHECK_CONTAINS(truncRaw.error, "截断");
+    CHECK(!pdfShouldFallbackToOcr(truncRaw));
+    auto whole = makePdf({{"/Type /Page",
+                           "BT /F1 24 Tf 72 720 Td (Amazing grace) Tj ET"}});
+    CHECK(extractPdfText(whole).ok);
+    whole.resize(whole.size() - 10);  // 砍掉 %%EOF
+    auto cutRaw = extractPdfText(whole);
+    CHECK(!cutRaw.ok);
+    CHECK(!pdfShouldFallbackToOcr(cutRaw));
+    // 超限：>128MB 在整份拷贝前拒绝（向量本身即入参，只验判定）
+    Bytes big(128u * 1024 * 1024 + 1, 0);
+    auto bigRaw = extractPdfText(big);
+    CHECK(!bigRaw.ok);
+    CHECK_CONTAINS(bigRaw.error, "128MB");
+    CHECK(!pdfShouldFallbackToOcr(bigRaw));
+    // 未知错误/空错误不转 OCR（白名单）
+    PdfTextResult unknown; unknown.ok = false; unknown.error = "未知失败";
+    CHECK(!pdfShouldFallbackToOcr(unknown));
+    PdfTextResult empty; empty.ok = false;
+    CHECK(!pdfShouldFallbackToOcr(empty));
+    PdfTextResult okRes; okRes.ok = true; okRes.error = "没有文本层";
+    CHECK(!pdfShouldFallbackToOcr(okRes));
     CHECK(BuiltinPdfTextExtractor().available());
+  }
+  // ---- PDF 质量门（decodeUtf8 口径）：少量乱码不误转、占比高转 OCR ----
+  {
+    auto few = makePdf({{"/Type /Page",
+                         "BT /F1 24 Tf 72 720 Td "
+                         "(Amazing grace how sweet the sound) Tj ET"}});
+    CHECK(extractPdfText(few).ok);
+    auto many = makePdf({{"/Type /Page",
+                          "BT /F1 24 Tf 72 720 Td "
+                          "(\\001\\001\\001\\001ab) Tj ET"}});
+    auto manyRaw = extractPdfText(many);
+    CHECK(!manyRaw.ok);
+    CHECK(pdfShouldFallbackToOcr(manyRaw));
   }
   // ---- importFile 分发 ----
   {

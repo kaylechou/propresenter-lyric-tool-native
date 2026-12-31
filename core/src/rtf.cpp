@@ -173,13 +173,29 @@ std::string makeRtfRuns(const std::vector<RtfRun>& runsIn, const RtfStyle& st) {
       if (hp == 0) ctrl += "\\nosupersub";
     }
     const int transform = x.run->textTransform.value_or(0);
+    // 大小写口径（2026-12-31 P0）：1 全大写走 RTF \caps（+ .pro
+    // capitalization=1）；2 全小写/3 首字母大写无 RTF 控制字、
+    // capitalization 枚举亦无此值（样件只见 0/1），对 RTF 文本
+    // 本身做 ASCII 变换（与 .pptx 同口径），不写 Text.transform。
     if (transform != curTransform)
       ctrl += transform == 1 ? "\\caps" : "\\caps0";
     o += ctrl;
     // 控制字以字母结尾（\b/\i）时补分隔空格，否则与紧跟的英文首词
     // 粘连成未知控制字、首词被吃（与 \cb3 分隔空格同一坑）。
     if (!ctrl.empty() && ctrl.back() >= 'a' && ctrl.back() <= 'z') o += " ";
-    o += esc(x.run->text);
+    std::string runText = x.run->text;
+    if (transform == 2) {
+      for (char& c : runText)
+        if (c >= 'A' && c <= 'Z') c = char(c - 'A' + 'a');
+    } else if (transform == 3) {
+      bool wordStart = true;
+      for (char& c : runText) {
+        if (c >= 'a' && c <= 'z' && wordStart) c = char(c - 'a' + 'A');
+        wordStart = !(c >= 'a' && c <= 'z') && !(c >= 'A' && c <= 'Z') &&
+                    !(c >= '0' && c <= '9') && (unsigned char)c < 0x80;
+      }
+    }
+    o += esc(runText);
     curCf = x.cf; curFont = x.font; curBold = x.bold;
     curItalic = x.italic; curSize = x.size; curStrokeCf = x.strokeCf;
     curOffsetY = x.run->offsetY; curSpacing = spacing;
